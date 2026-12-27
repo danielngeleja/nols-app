@@ -5,6 +5,8 @@ import { ActivityIndicator, Alert, Image, ImageSourcePropType, Pressable, StyleS
 import * as WebBrowser from "expo-web-browser";
 
 import {
+  LoadProblem,
+  PageLoading,
   AmountText,
   AppButton,
   AppCard,
@@ -15,8 +17,7 @@ import {
   CodeText,
   MnoPhoneStatus,
   SafeScreen,
-  ScreenHeader,
-  StateView
+  ScreenHeader
 } from "../components";
 import { useSecureScreen } from "../lib/secureScreen";
 import { ApiError } from "../lib/apiClient";
@@ -328,7 +329,7 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Payment" onBack={() => navigation.goBack()} />
         <View style={styles.centerFill}>
-          <ActivityIndicator color={colors.primary} />
+          <PageLoading label="Loading your payment" />
         </View>
       </SafeScreen>
     );
@@ -339,7 +340,7 @@ export function TourBookingPaymentScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Payment" onBack={() => navigation.goBack()} />
         <View style={styles.centerFill}>
-          <StateView title="Could not load payment" message={loadError || "Tour booking not found."} actionLabel="Try again" onAction={load} />
+          <LoadProblem what="Your payment" message={loadError || "Tour booking not found."} onRetry={load} />
         </View>
       </SafeScreen>
     );

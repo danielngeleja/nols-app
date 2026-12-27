@@ -10,10 +10,7 @@ import {
   ExternalLink,
   FileText,
   Globe,
-  Headphones,
   Home,
-  Mail,
-  Phone,
   RefreshCcw,
   ShieldCheck,
   Sparkles,
@@ -22,10 +19,10 @@ import {
 } from "lucide-react-native";
 import * as WebBrowser from "expo-web-browser";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
-import { AppButton, AppCard, AppStack, AppText, SafeScreen, ScreenHeader } from "../components";
-import { apiRequest } from "../lib/apiClient";
+import { PageLoading, AppButton, AppCard, AppStack, AppText, SafeScreen, ScreenHeader } from "../components";
+import { SupportWays } from "../components/SupportWays";
 import { webOrigin } from "../lib/webOrigin";
 import { RootStackParamList } from "../navigation/types";
 import { PolicyFeed, PolicySummary, fetchPolicies, isRecentlyUpdated, loadSavedPolicies, shortPolicyDate } from "../policies";
@@ -123,7 +120,7 @@ export function AccountResourcesScreen({ route, navigation }: Props) {
       ? "Always the latest version from the NoLSAF website."
       : mode === "help"
         ? "Guides for rides, stays, tours, payments, accounts, and refunds."
-        : "Use the official support channels connected to NoLSAF settings.";
+        : "Choose the way that is easy for you.";
 
   return (
     <SafeScreen contentStyle={styles.screen}>
@@ -149,7 +146,7 @@ export function AccountResourcesScreen({ route, navigation }: Props) {
         {selectedPolicy ? <PolicyReader policy={selectedPolicy} /> : null}
         {!selectedPolicy && mode === "policies" ? <PoliciesPanel onSelect={setSelectedPolicy} /> : null}
         {!selected && mode === "help" ? <ResourceList items={HELP_ITEMS} onSelect={setSelected} /> : null}
-        {mode === "support" ? <SupportPanel /> : null}
+        {mode === "support" ? <SupportWays onHelp={() => navigation.push("AccountResources", { mode: "help" })} /> : null}
       </AppStack>
     </SafeScreen>
   );
@@ -262,7 +259,7 @@ function PoliciesPanel({ onSelect }: { onSelect: (policy: PolicySummary) => void
   if (!feed) {
     return (
       <View style={styles.policyLoading}>
-        <ActivityIndicator color={colors.primary} />
+        <PageLoading label="Loading policies" />
       </View>
     );
   }
@@ -415,77 +412,6 @@ function PolicyReader({ policy }: { policy: PolicySummary }) {
   );
 }
 
-function SupportPanel() {
-  const [loading, setLoading] = useState(true);
-  const [support, setSupport] = useState<{ supportEmail?: string | null; supportPhone?: string | null } | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setSupport(await apiRequest<{ supportEmail?: string | null; supportPhone?: string | null }>("/api/public/support"));
-    } catch {
-      setSupport({ supportEmail: "support@nolsaf.com", supportPhone: "+255736766726" });
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const email = support?.supportEmail || "support@nolsaf.com";
-  const phone = support?.supportPhone || "+255736766726";
-  const cleanPhone = phone.replace(/[^\d+]/g, "");
-  const whatsappNumber = cleanPhone.replace(/^\+/, "");
-
-  return (
-    <AppStack gap={4}>
-      <AppCard style={styles.supportHero}>
-        <View style={styles.heroRow}>
-          <View style={styles.heroIcon}>
-            <Headphones color={colors.primary} size={22} />
-          </View>
-          <View style={styles.flex}>
-            <AppText variant="titleSm" weight="extraBold">
-              NoLSAF customer support
-            </AppText>
-            <AppText variant="bodySmall" tone="muted">
-              Contact details are loaded from NoLSAF system settings.
-            </AppText>
-          </View>
-          {loading ? <ActivityIndicator color={colors.primary} /> : null}
-        </View>
-      </AppCard>
-
-      <ResourceContact Icon={Mail} title="Email support" value={email} onPress={() => Linking.openURL(`mailto:${email}`)} />
-      <ResourceContact Icon={Phone} title="Call support" value={phone} onPress={() => Linking.openURL(`tel:${cleanPhone}`)} />
-      <ResourceContact Icon={CircleHelp} title="WhatsApp support" value={phone} onPress={() => Linking.openURL(`https://wa.me/${whatsappNumber}`)} />
-
-      <AppButton title="Open Help Center" variant="secondary" onPress={() => openWeb("/help")} icon={<BookOpen color={colors.primary} size={16} />} />
-    </AppStack>
-  );
-}
-
-function ResourceContact({ Icon, title, value, onPress }: { Icon: IconType; title: string; value: string; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.contactRow, pressed && styles.pressed]}>
-      <View style={styles.rowIcon}>
-        <Icon color={colors.primary} size={19} />
-      </View>
-      <View style={styles.flex}>
-        <AppText variant="bodySmall" weight="extraBold">
-          {title}
-        </AppText>
-        <AppText variant="caption" tone="muted">
-          {value}
-        </AppText>
-      </View>
-      <ChevronRight color={colors.softText} size={18} />
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   screen: {
     paddingBottom: spacing[8]
@@ -533,10 +459,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.brand[100]
   },
-  supportHero: {
-    borderColor: colors.brand[100],
-    backgroundColor: "#f7fffc"
-  },
   heroRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -552,17 +474,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.brand[50],
     borderWidth: 1,
     borderColor: colors.brand[100]
-  },
-  contactRow: {
-    minHeight: 72,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[3]
   },
   flexShrink: { flexShrink: 1, minWidth: 0 },
   centerText: { textAlign: "center" },

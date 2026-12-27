@@ -2,60 +2,29 @@ import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
 import {
   ArrowLeft,
-  Beer,
   Bookmark,
   BadgeCheck,
-  Bath,
   BedDouble,
-  Building2,
-  CalendarDays,
-  Car,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
-  ChevronUp,
   Cigarette,
   Clock3,
-  ConciergeBell,
-  Coffee,
   CreditCard,
-  Dumbbell,
-  DoorClosed,
   ExternalLink,
-  FireExtinguisher,
-  Fuel,
-  Gamepad2,
   Images,
-  Bus,
-  TrainFront,
   Landmark,
   Layers,
-  LucideIcon,
   MapPin,
-  Navigation,
   PawPrint,
-  Plane,
-  QrCode,
-  Route,
-  ShoppingBag,
   ShieldCheck,
   Star,
-  Stethoscope,
-  Tags,
-  Thermometer,
-  Utensils,
   UtensilsCrossed,
-  Users,
-  WashingMachine,
-  Waves,
   Wallet,
-  Wind,
   XCircle
 } from "lucide-react-native";
-import { Fragment, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
-  ActivityIndicator,
   FlatList,
   Image,
   ImageSourcePropType,
@@ -70,14 +39,23 @@ import {
   View
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Circle, Defs, Line, LinearGradient, Rect, Stop } from "react-native-svg";
+import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import { useAuth } from "../auth";
+import { StayDates } from "../components/StayDates";
+import { BedroomPlan, RoomBeds } from "../components/BedroomPlan";
+import { BuildingFloors } from "../components/BuildingFloors";
+import { NearbyRoad } from "../components/NearbyRoad";
+import { StayFactsLine } from "../components/StayFactsLine";
+import { StayOffersCard } from "../components/StayOffersCard";
 import { LongStayPropertyContent } from "../components/LongStayPropertyContent";
+import { LeaseSizes } from "../components/LeaseMoments";
 import { LongStayEnquiryActions } from "../components/LongStayEnquiryActions";
 import { PropertyDescriptionBlock } from "../components/PropertyDescriptionBlock";
 import { stayDateWindow } from "../properties/longStayDates";
 import {
+  LoadProblem,
+  PageLoading,
   RoomAmenities,
   AppButton,
   AppCard,
@@ -87,9 +65,16 @@ import {
   CalendarRangeSheet,
   LocationMapCard,
   ReviewSheet,
+  StayBookingBar,
   StayPrice,
-  StateView
+  StayTrustCard
 } from "../components";
+import { leaseOf } from "../properties/monthlyHome";
+import { building } from "../properties/building";
+import { stayFacts } from "../properties/stayFacts";
+import { sleepWords } from "../properties/sleeping";
+import { sameText } from "../properties/textBlocks";
+import { kindOfType } from "../properties/stayFilters";
 import airtelLogo from "../../assets/payments/airtel.png";
 import halopesaLogo from "../../assets/payments/halopesa.png";
 import mixxLogo from "../../assets/payments/mixx.png";
@@ -104,7 +89,6 @@ import {
   fetchPropertyDetail,
   fetchPropertyReviews,
   countSeparateUnits,
-  getStayBookingMode,
   getStayBookingStyle,
   normalizeRoom,
   NormalizedRoom,
@@ -118,7 +102,7 @@ import {
 import { extractNrmsMenuToken, fetchNrmsActiveRoomOrdering, NrmsActiveRoomOrdering } from "../nrms";
 import { fetchSystemCommission } from "../bookings/checkoutApi";
 import { getPropertyCommission, priceWithCommission } from "../bookings/priceUtils";
-import { colors, lineHeight, radius, shadows, spacing } from "../theme";
+import { colors, radius, shadows, spacing } from "../theme";
 import { PhotoTour } from "../components/PhotoTour";
 
 type Props = NativeStackScreenProps<RootStackParamList, "PropertyDetail">;
@@ -141,25 +125,6 @@ const REVIEW_CATEGORIES: Array<{ key: string; label: string }> = [
   { key: "reality", label: "Reality" },
   { key: "comfort", label: "Comfort" }
 ];
-
-function facilityIcon(type: string): { Icon: LucideIcon; color: string; bg: string } {
-  const t = (type || "").toLowerCase();
-  if (t.includes("hospital") || t.includes("clinic") || t.includes("pharmac") || t.includes("health")) {
-    return { Icon: Stethoscope, color: "#dc2626", bg: "#fee2e2" };
-  }
-  if (t.includes("petrol") || t.includes("fuel") || t.includes("gas")) {
-    return { Icon: Fuel, color: "#b45309", bg: "#fff8e6" };
-  }
-  if (t.includes("airport")) return { Icon: Plane, color: "#1d4ed8", bg: "#eaf2ff" };
-  if (t.includes("train") || t.includes("rail") || t.includes("sgr")) return { Icon: TrainFront, color: "#0f766e", bg: "#e6f6f4" };
-  if (t.includes("bus") || t.includes("station")) return { Icon: Bus, color: "#b45309", bg: "#fff8e6" };
-  if (t.includes("road")) return { Icon: Route, color: colors.mutedText, bg: "#f1f5f9" };
-  if (t.includes("police")) return { Icon: ShieldCheck, color: "#4f46e5", bg: "#eef2ff" };
-  if (t.includes("center") || t.includes("centre") || t.includes("conference")) {
-    return { Icon: Building2, color: colors.primary, bg: colors.brand[50] };
-  }
-  return { Icon: MapPin, color: colors.primary, bg: colors.brand[50] };
-}
 
 function ratingLabel(avg: number): string {
   if (avg >= 4.5) return "Excellent";
@@ -201,9 +166,9 @@ function buildPaymentRows(modes: string[]): PaymentRow[] {
     });
 }
 
-function formatPretty(ymd: string): string {
-  const d = new Date(`${ymd}T00:00:00`);
-  return isNaN(d.getTime()) ? ymd : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+function todayYmd(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
 function formatVerificationDate(value: string | null | undefined): string {
@@ -274,7 +239,7 @@ function normalizeVerificationRecord(detail: PublicPropertyDetail): PublicProper
           verifiedAt: null,
           verifiedBy: null,
           verifiedByRole: null,
-          method: "Site visit and listing review",
+          method: "Listing review",
           note: "This stay has passed NoLSAF listing review and is available for booking.",
           checklist: []
         }
@@ -304,90 +269,24 @@ function normalizeVerificationRecord(detail: PublicPropertyDetail): PublicProper
 
 function PhysicalVerificationCard({
   record,
-  onOpenCertificate,
-  compact = false
+  onOpenCertificate
 }: {
   record?: PublicPropertyDetail["physicalVerification"];
   onOpenCertificate: (verificationUrl: string) => void;
-  compact?: boolean;
 }) {
-  const [checksExpanded, setChecksExpanded] = useState(false);
   const [certificateVisible, setCertificateVisible] = useState(false);
   const verifiedBy = record?.verifiedBy?.trim();
   const verifiedAt = formatVerificationDate(record?.verifiedAt);
   if (!record) return null;
-  const checklist = record?.checklist?.length
-    ? record.checklist
-    : ["Location confirmed on-site", "Property photos reviewed", "Rooms and amenities checked", "Host details matched"];
 
   return (
-    <View style={styles.trustCard}>
-      <View style={[styles.trustHero, compact && styles.trustHeroCompact]}>
-        {!compact ? (
-          <View style={styles.trustIcon}>
-            <ShieldCheck color={colors.primary} size={20} />
-          </View>
-        ) : null}
-        <AppText variant="caption" weight="bold" tone="primary" style={styles.trustEyebrow}>
-          NoLSAF trust check
-        </AppText>
-        <AppText variant="titleSm" weight="bold" style={styles.trustTitle}>
-          Physical verification
-        </AppText>
-        <View style={styles.trustSteps}>
-          {["Reviewed", "Verified", "Approved"].map((label, index) => (
-            <View key={label} style={styles.trustStepWrap}>
-              <View style={styles.trustStep}>
-                <CheckCircle2 color={colors.primary} size={13} />
-                <AppText variant="caption" weight="bold" tone="primary">
-                  {label}
-                </AppText>
-              </View>
-              {index < 2 ? <View style={styles.trustStepLine} /> : null}
-            </View>
-          ))}
-        </View>
-      </View>
-
-      <VerificationCertificateButton record={record} compact={compact} onPress={() => setCertificateVisible(true)} />
-
-      <View style={[styles.trustChecklist, compact && styles.trustChecklistCompact]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={checksExpanded ? "Hide NoLSAF checks" : "Show NoLSAF checks"}
-          onPress={() => setChecksExpanded((value) => !value)}
-          style={styles.trustChecklistToggle}
-        >
-          <AppText variant="body" weight="bold" style={styles.flex}>
-            What NoLSAF checked
-          </AppText>
-          <View style={styles.trustChecklistChevron}>
-            {checksExpanded ? <ChevronUp color={colors.ink} size={20} /> : <ChevronDown color={colors.ink} size={20} />}
-          </View>
-        </Pressable>
-
-        {checksExpanded ? (
-          <>
-            <View style={styles.trustChecklistGrid}>
-              {checklist.map((item) => (
-                <View key={item} style={styles.trustChecklistItem}>
-                  <CheckCircle2 color={colors.primary} size={17} />
-                  <AppText variant="bodySmall" tone="muted" style={styles.flex}>
-                    {item}
-                  </AppText>
-                </View>
-              ))}
-            </View>
-
-            <View style={styles.trustFooter}>
-              <CheckCircle2 color={colors.primary} size={17} />
-              <AppText variant="caption" tone="muted" style={styles.flex}>
-                Verification details are maintained by NoLSAF and refreshed when a property is inspected again.
-              </AppText>
-            </View>
-          </>
-        ) : null}
-      </View>
+    <>
+      <StayTrustCard
+        pending={record.status === "PENDING"}
+        checklist={record.checklist}
+        checkedOn={verifiedAt}
+        onCertificate={record.verificationUrl || record.qrCodeDataUrl ? () => setCertificateVisible(true) : undefined}
+      />
 
       <VerificationCertificateModal
         visible={certificateVisible}
@@ -397,7 +296,7 @@ function PhysicalVerificationCard({
         onClose={() => setCertificateVisible(false)}
         onOpenCertificate={onOpenCertificate}
       />
-    </View>
+    </>
   );
 }
 
@@ -439,40 +338,6 @@ function NrmsMenuCard({
         </AppText>
       </View>
       <ChevronRight color={colors.primary} size={18} />
-    </Pressable>
-  );
-}
-
-function VerificationCertificateButton({
-  record,
-  onPress,
-  compact = false
-}: {
-  record: NonNullable<PublicPropertyDetail["physicalVerification"]>;
-  onPress: () => void;
-  compact?: boolean;
-}) {
-  if (!record.verificationUrl && !record.qrCodeDataUrl) return null;
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="View property verification certificate"
-      onPress={onPress}
-      style={[styles.certificateButton, compact && styles.certificateButtonCompact]}
-    >
-      <View style={[styles.certificateButtonIcon, compact && styles.certificateButtonIconCompact]}>
-        <QrCode color={colors.primary} size={20} />
-      </View>
-      <View style={styles.flex}>
-        <AppText variant="bodySmall" weight="bold">
-          View verification certificate
-        </AppText>
-        <AppText variant="caption" tone="muted">
-          Scan or open the public NoLSAF certificate.
-        </AppText>
-      </View>
-      <ExternalLink color={colors.primary} size={18} />
     </Pressable>
   );
 }
@@ -581,74 +446,8 @@ function VerificationInfo({
   );
 }
 
-function ServiceTile({ item, scroll }: { item: string; scroll?: boolean }) {
-  const { Icon, color } = serviceIcon(item);
-
-  return (
-    <View style={[styles.includedTile, scroll && styles.includedTileScroll]}>
-      <Icon color={color} size={16} />
-      <AppText variant="caption" weight="bold" numberOfLines={1} style={styles.flex}>
-        {labelize(item)}
-      </AppText>
-    </View>
-  );
-}
-
-function serviceIcon(label: string): { Icon: LucideIcon; color: string } {
-  const n = label.toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (n.includes("restaurant")) return { Icon: Utensils, color: "#e11d48" };
-  if (n.includes("bar")) return { Icon: Beer, color: "#7c3aed" };
-  if (n.includes("pool") || n.includes("swim")) return { Icon: Waves, color: "#0891b2" };
-  if (n.includes("sauna")) return { Icon: Thermometer, color: "#ea580c" };
-  if (n.includes("laundry") || n.includes("washing") || n.includes("washer")) return { Icon: WashingMachine, color: "#4f46e5" };
-  if (n.includes("roomservice")) return { Icon: ConciergeBell, color: "#047857" };
-  if (n.includes("security")) return { Icon: ShieldCheck, color: "#0f766e" };
-  if (n.includes("firstaid") || n.includes("clinic") || n.includes("medical")) return { Icon: Stethoscope, color: "#dc2626" };
-  if (n.includes("fireextinguisher") || n.includes("fire")) return { Icon: FireExtinguisher, color: "#dc2626" };
-  if (n.includes("onsiteshop") || n.includes("shop")) return { Icon: ShoppingBag, color: "#9333ea" };
-  if (n.includes("sport") || n.includes("game")) return { Icon: Gamepad2, color: "#4f46e5" };
-  if (n.includes("gym") || n.includes("fitness")) return { Icon: Dumbbell, color: "#334155" };
-  if (n.includes("parking") || n.includes("garage")) return { Icon: Car, color: colors.primary };
-  if (n.includes("breakfast") || n.includes("coffee")) return { Icon: Coffee, color: colors.warning };
-  if (n.includes("wifi") || n.includes("internet")) return { Icon: Tags, color: colors.primary };
-  if (n.includes("airconditioning") || n.includes("aircondition") || n.includes("aircon")) return { Icon: Wind, color: "#2563eb" };
-  return { Icon: CheckCircle2, color: colors.primary };
-}
-
-function StayOffersCard({ included, available }: { included: string[]; available: string[] }) {
-  const [expanded, setExpanded] = useState(false);
-  const safety = available.filter((item) => /security|guard|first aid|fire|extinguisher|smoke|alarm|cctv|emergency|safe\b/i.test(item));
-  const extras = available.filter((item) => !safety.includes(item));
-  if (!included.length && !available.length) return null;
-  const shownExtras = expanded ? extras : extras.slice(0, 6);
-  const shortIncluded = included.map((item) => item.replace(/\b(free|included|inclusive|complimentary)\b/gi, "").replace(/\s+/g, " ").trim() || item);
-
-  return (
-    <AppCard>
-      <AppStack gap={3}>
-        <AppText variant="body" weight="bold">What this place offers</AppText>
-        {included.length > 0 ? <View style={styles.offerGroup}>
-          <AppText variant="caption" weight="bold" tone="success">In your price</AppText>
-          <View style={styles.includedGrid}>{shortIncluded.map((item, index) => <ServiceTile key={`${item}-${index}`} item={item} />)}</View>
-        </View> : null}
-        {extras.length > 0 ? <View style={styles.offerGroup}>
-          <AppText variant="caption" weight="bold" tone="muted">Also on site · may cost extra</AppText>
-          <View style={styles.includedGrid}>{shownExtras.map((item) => <ServiceTile key={item} item={item} />)}</View>
-          {extras.length > 6 ? <Pressable accessibilityRole="button" onPress={() => setExpanded((value) => !value)}>
-            <AppText variant="caption" weight="bold" tone="primary">{expanded ? "Show less" : `Show ${extras.length - 6} more`}</AppText>
-          </Pressable> : null}
-        </View> : null}
-        {safety.length > 0 ? <View style={styles.offerGroup}>
-          <AppText variant="caption" weight="bold" tone="muted">Safety</AppText>
-          <View style={styles.includedGrid}>{safety.map((item) => <ServiceTile key={item} item={item} />)}</View>
-        </View> : null}
-      </AppStack>
-    </AppCard>
-  );
-}
-
 export function PropertyDetailScreen({ navigation, route }: Props) {
-  const { width, height, fontScale } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const compactLandscape = width > height && height < 600;
   const { token } = useAuth();
   const { savedIds, toggleSave } = useSavedProperties(token);
@@ -663,6 +462,10 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
   const [calendarVisible, setCalendarVisible] = useState(false);
   const [availRooms, setAvailRooms] = useState<number | null | undefined>(undefined);
   const [availLoading, setAvailLoading] = useState(false);
+  const newestDates = useRef(0);
+  const page = useRef<ScrollView>(null);
+  const pageTop = useRef<View>(null);
+  const checkCard = useRef<View>(null);
   const [reviews, setReviews] = useState<PropertyReviewsResponse | null>(null);
   const [reviewsLoading, setReviewsLoading] = useState(true);
   const [reviewSheetVisible, setReviewSheetVisible] = useState(false);
@@ -764,24 +567,28 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
     setCheckIn(ci);
     setCheckOut(co);
     setCalendarVisible(false);
+    // Days are touched quickly; only the answer for the last ones counts.
+    const turn = ++newestDates.current;
     setAvailLoading(true);
     setAvailRooms(undefined);
+    let left: number | null = null;
     try {
-      const res = await fetchAvailabilityRange(id, ci, co);
-      setAvailRooms(res.items[0]?.roomsAvailable ?? null);
+      left = (await fetchAvailabilityRange(id, ci, co)).items[0]?.roomsAvailable ?? null;
     } catch {
-      setAvailRooms(null);
-    } finally {
-      setAvailLoading(false);
+      // Shown as "could not check", with a way to try again.
     }
+    if (turn !== newestDates.current) return;
+    setAvailRooms(left);
+    setAvailLoading(false);
   }
 
-  function nightsBetween(ci: string, co: string): number {
-    const a = new Date(`${ci}T00:00:00`).getTime();
-    const b = new Date(`${co}T00:00:00`).getTime();
-    return Math.max(1, Math.round((b - a) / (24 * 60 * 60 * 1000)));
-  }
+  // Dates chosen on the list are already chosen here.
+  useEffect(() => {
+    if (route.params.checkIn && route.params.checkOut) void applyDates(route.params.checkIn, route.params.checkOut);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
+  const [leaseRoom, setLeaseRoom] = useState<string | null>(null);
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -801,10 +608,10 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
   }, [load]);
 
   useEffect(() => {
-    if (!startBooking || !detail || detail.rentalMode === "LONG_STAY" || bookingPromptShown.current) return;
+    if (!startBooking || !detail || detail.rentalMode === "LONG_STAY" || route.params.monthly || bookingPromptShown.current) return;
     bookingPromptShown.current = true;
     setCalendarVisible(true);
-  }, [detail, startBooking]);
+  }, [detail, route.params.monthly, startBooking]);
 
   useEffect(() => {
     loadReviews();
@@ -813,10 +620,7 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator color={colors.primary} />
-        <AppText variant="bodySmall" tone="muted">
-          Loading stay...
-        </AppText>
+        <PageLoading label="Loading stay" />
       </View>
     );
   }
@@ -826,12 +630,13 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
       <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
         <FloatingBack onPress={() => navigation.goBack()} top={0} />
         <View style={styles.center}>
-          <StateView title="Could not load stay" message={error ?? "Unknown error"} actionLabel="Try again" onAction={load} />
+          <LoadProblem what="This stay" message={error ?? "Unknown error"} onRetry={load} />
         </View>
       </SafeAreaView>
     );
   }
 
+  const lease = leaseOf(detail, Boolean(route.params.monthly), leaseRoom);
   const location = [
     detail.locationPrecision === "EXACT" ? detail.street : null,
     detail.ward,
@@ -841,10 +646,9 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
   ].filter(Boolean).join(", ");
   const parsed = parsePropertyServices(detail.services);
   // Closest first; "near airport" style labels already shown as a named place are not repeated.
-  const nearbyFacilities = [...parsed.nearbyFacilities].sort((a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity));
   const nearKey = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
   const nearbyExtras = Array.from(new Set(parsed.nearby.map(labelize))).filter(
-    (label) => !nearbyFacilities.some((f) => [f.type, f.name].some((v) => v && nearKey(v).includes(nearKey(label))))
+    (label) => !parsed.nearbyFacilities.some((f) => [f.type, f.name].some((v) => v && nearKey(v).includes(nearKey(label))))
   );
   const verificationRecord = normalizeVerificationRecord(detail);
   const houseRules = parsed.houseRules;
@@ -865,11 +669,14 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
   const selectedWholeUnit = entireUnit ? normalizedRooms.find((room) => room.bookingMode === "ENTIRE_UNIT") || normalizedRooms[0] : null;
   const grossBasePrice = detail.basePrice != null ? priceWithCommission(Number(detail.basePrice), commission) : null;
 
-  if (detail.rentalMode === "LONG_STAY") {
-    const terms = detail.longStay;
-    const availableFrom = terms?.availableFrom;
+  if (lease) {
+    const { terms, roomCode, options } = lease;
+    const availableFrom = terms.availableFrom;
     const window = availableFrom ? stayDateWindow(availableFrom) : null;
     const property = detail.slug || slug;
+    const unit = roomCode ? normalizedRooms.find((room) => room.sourceCode === roomCode) : undefined;
+    // One unit of a building is described by itself, not by the building's totals.
+    const home = { ...detail, longStay: terms, ...(unit ? { totalBedrooms: unit.bedrooms.length || null, totalBathrooms: null, maxGuests: unit.maxGuestsPerUnit ?? null } : {}) };
     return (
       <SafeAreaView style={styles.root} edges={["top", "left", "right", "bottom"]}>
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
@@ -883,29 +690,33 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
           />
           <View style={[styles.body, compactLandscape && styles.bodyCompact]}>
             <LongStayPropertyContent
-              property={detail}
-              room={normalizedRooms.find((room) => room.bookingMode === "ENTIRE_UNIT") ?? normalizedRooms[0]}
+              property={home}
+              roomCode={roomCode}
+              unitPicker={options.length > 1 ? (
+                <LeaseSizes options={options} value={roomCode} onChange={setLeaseRoom} />
+              ) : null}
+              room={unit ?? normalizedRooms.find((room) => room.bookingMode === "ENTIRE_UNIT") ?? normalizedRooms[0]}
               amenities={amenities}
               includedServices={includedServices}
               houseRules={houseRules}
-              reservationAction={terms?.open && !terms.reserved && property && availableFrom && window && window.first <= window.last ? (
+              reservationAction={terms.open && !terms.reserved && property && availableFrom && window && window.first <= window.last ? (
                 <AppButton
                   title={token ? "Choose move-in" : "Sign in to reserve"}
                   onPress={() => token
-                    ? navigation.navigate("LongStayReservation", { property, title: detail.title, availableFrom, minTermMonths: terms.minTermMonths, maxTermMonths: terms.maxTermMonths })
+                    ? navigation.navigate("LongStayReservation", { property, title: detail.title, availableFrom, minTermMonths: terms.minTermMonths, maxTermMonths: terms.maxTermMonths, roomCode })
                     : navigation.navigate("Login")}
                 />
               ) : null}
-              enquiryActions={terms && property ? (
-                <LongStayEnquiryActions key={property} token={token} property={property} available={Boolean(terms.open)}
-                  closedMessage={terms.inspectionReport?.status && terms.inspectionReport.status !== "PASSED"
-                    ? "Questions and visits open after inspection." : "Questions and visits are currently paused."}
-                  onSignIn={() => navigation.navigate("Login")} />
+              enquiryActions={property && terms.open ? (
+                <LongStayEnquiryActions key={property} token={token} property={property} onSignIn={() => navigation.navigate("Login")} />
               ) : null}
+              closedNote={terms.open ? null : terms.inspectionReport?.status && terms.inspectionReport.status !== "PASSED"
+                ? { title: "We check this home first.", detail: "After that you can visit, ask and book." }
+                : { title: "This home is paused for now.", detail: "Visits, questions and booking are closed." }}
               location={location || (detail.latitude != null && detail.longitude != null) ? (
                 <Section title="Neighbourhood" icon={<MapPin color={colors.primary} size={18} />}>
                   <LocationMapCard latitude={detail.latitude} longitude={detail.longitude} address={location}
-                    precision={detail.locationPrecision} radiusMeters={detail.locationRadiusMeters} exploreArea />
+                    precision={detail.locationPrecision} radiusMeters={detail.locationRadiusMeters} />
                 </Section>
               ) : null}
               reviews={<LongStayReviews reviews={reviews} loading={reviewsLoading} />}
@@ -923,22 +734,38 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
     && normalizedRooms.every(({ roomsCount }) => (roomsCount ?? 0) > 0)
     ? normalizedRooms.reduce((count, room) => count + (room.roomsCount ?? 0), 0)
     : detail.totalBedrooms || 0;
-  const bookingCounts = (entireUnit ? [
-    { count: guestCapacity, label: guestCapacity === 1 ? "Guest" : "Guests" },
-    { count: bedroomCount, label: bedroomCount === 1 ? "Bedroom" : "Bedrooms" },
-    { count: bathroomCount, label: bathroomCount === 1 ? "Bathroom" : "Bathrooms" }
-  ] : unitsListing ? [
-    { count: totalUnits, label: totalUnits === 1 ? "Unit" : "Units" },
-    { count: rooms.length, label: rooms.length === 1 ? "Unit type" : "Unit types" }
-  ] : [
-    { count: roomCount, label: roomCount === 1 ? "Room" : "Rooms" },
-    { count: rooms.length, label: rooms.length === 1 ? "Room type" : "Room types" }
-  ]).filter(({ count }) => count > 0);
-  const connectBookingCounts = bookingCounts.length === 2;
+  const check = !verificationRecord ? "none" : verificationRecord.status === "PENDING" ? "pending" : "checked";
+  const facts = stayFacts({
+    type: detail.type,
+    style: bookingStyle,
+    bedrooms: entireUnit ? [bedroomCount] : normalizedRooms.map((room) => room.bedrooms.length),
+    bathrooms: bathroomCount,
+    guests: guestCapacity,
+    total: unitsListing ? totalUnits : roomCount,
+    roomTypes: rooms.length,
+    check
+  });
+
+  const floors = building({
+    style: bookingStyle,
+    rooms: Array.isArray(detail.roomsSpec) ? detail.roomsSpec : [],
+    buildingType: detail.buildingType,
+    totalFloors: detail.totalFloors,
+    bedrooms: bedroomCount,
+    bathrooms: detail.totalBathrooms
+  });
+
+  function showCheck() {
+    // Both are measured on the screen, so what lies between them never matters.
+    pageTop.current?.measureInWindow((_x, top) => {
+      checkCard.current?.measureInWindow((_cx, card) => page.current?.scrollTo({ y: Math.max(0, card - top - spacing[4]), animated: true }));
+    });
+  }
 
   return (
     <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+      <ScrollView ref={page} showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+        <View ref={pageTop} collapsable={false} />
         <HeroGallery
           images={detail.images}
           roomsSpec={detail.roomsSpec}
@@ -951,76 +778,21 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
 
         <View style={[styles.body, compactLandscape && styles.bodyCompact]}>
           <AppStack gap={compactLandscape ? 4 : 6}>
-            <View style={styles.metaRow}>
-              <View style={styles.typePill}>
-                <AppText variant="caption" weight="bold" tone="primary">
-                  {labelize(detail.type || "Stay").toUpperCase()}
-                </AppText>
-              </View>
-              <View style={styles.verifiedRow}>
-                <BadgeCheck color={colors.primary} size={16} />
-                <AppText variant="caption" weight="bold" tone="primary">
-                  Verified listing
-                </AppText>
-              </View>
-            </View>
-
-            <AppCard>
-              <AppStack gap={2}>
-                <AppText variant="bodySmall" weight="bold">
-                  {entireUnit ? "The entire place is yours" : unitsListing ? "Choose your unit" : "Choose a room for your stay"}
-                </AppText>
-                <AppText variant="caption" tone="muted">
-                  {entireUnit
-                    ? `One booking includes the whole ${labelize(detail.type || "place").toLowerCase()}${selectedWholeUnit?.bedrooms.length ? ` and all ${selectedWholeUnit.bedrooms.length} bedrooms` : ""}.`
-                    : unitsListing
-                      ? "Book a whole unit, including all its bedrooms."
-                      : "Each room type has its own capacity, price and availability."}
-                </AppText>
-                {bookingCounts.length ? (
-                  <View style={styles.bookingCounts}>
-                    {bookingCounts.map(({ count, label }, index) => {
-                      const alignment = index === 0 ? "left" : index === bookingCounts.length - 1 ? "right" : "center";
-                      return (
-                        <Fragment key={label}>
-                          {connectBookingCounts && index === 1 ? (
-                            <View
-                              pointerEvents="none"
-                              importantForAccessibility="no-hide-descendants"
-                              accessibilityElementsHidden
-                              style={[styles.bookingCountConnector, { height: lineHeight.titleSm * Math.min(fontScale, 1.35) }]}
-                            >
-                              <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
-                                <Line x1="0%" x2="100%" y1="50%" y2="50%" stroke={colors.brand[200]} strokeWidth={1} strokeDasharray="4 4" />
-                              </Svg>
-                              <View style={styles.bookingCountDot} />
-                            </View>
-                          ) : null}
-                          <View style={connectBookingCounts ? styles.bookingCountEndpoint : styles.flex} accessible accessibilityLabel={`${count} ${label.toLowerCase()}`}>
-                            <AppText variant="titleSm" weight="bold" tone="primary" style={{ textAlign: alignment }}>{count}</AppText>
-                            <AppText variant="caption" tone="muted" style={{ textAlign: alignment }}>{label}</AppText>
-                          </View>
-                        </Fragment>
-                      );
-                    })}
-                  </View>
-                ) : null}
-              </AppStack>
-            </AppCard>
+            <StayFactsLine facts={facts} check={check} hotel={kindOfType(detail.type) !== "HOMES"} onCheck={verificationRecord ? showCheck : undefined} />
 
             {detail.description ? (
-              <PropertyDescriptionBlock key={detail.id} title="Property description" description={detail.description} previewLines={4} />
+              <PropertyDescriptionBlock key={`words-${detail.id}`} description={detail.description} />
             ) : null}
 
             {entireUnit && normalizedRooms.length > 0 ? <Section title="The entire place" icon={<BedDouble color={colors.primary} size={18} />}>
               {normalizedRooms.map((room, index) => <RoomCard
                 key={room.sourceCode || index}
-                index={index}
                 room={room}
                 wholePlace
                 commission={commission}
                 currency={detail.currency || "TZS"}
                 propertyId={detail.id}
+                placeText={detail.description}
                 checkIn={checkIn}
                 checkOut={checkOut}
                 onPickDates={() => setCalendarVisible(true)}
@@ -1040,7 +812,11 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
               }
             />
 
-            <PhysicalVerificationCard record={verificationRecord} compact={compactLandscape} onOpenCertificate={openCertificate} />
+            {verificationRecord ? (
+              <View ref={checkCard} collapsable={false}>
+                <PhysicalVerificationCard record={verificationRecord} onOpenCertificate={openCertificate} />
+              </View>
+            ) : null}
 
             <StayOffersCard included={includedServices} available={otherServices} />
 
@@ -1093,65 +869,8 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
               </AppStack>
             </AppCard> : null}
 
-            {/* Availability live updates */}
-            <Section title="Availability live updates" icon={<CalendarDays color={colors.primary} size={18} />}>
-              <AppText variant="caption" tone="muted">
-                {entireUnit
-                  ? "Choose your dates to check the whole place."
-                  : unitsListing
-                    ? "Choose your dates to see units that can be booked now."
-                    : "Choose your dates to see rooms that can be booked now."}
-              </AppText>
-              <View style={[styles.dateFields, compactLandscape && styles.dateFieldsCompact]}>
-                <Pressable accessibilityRole="button" onPress={() => setCalendarVisible(true)} style={[styles.dateField, compactLandscape && styles.dateFieldCompact]}>
-                  <AppText variant="caption" weight="bold" tone="muted">
-                    Check in
-                  </AppText>
-                  <AppText variant="bodySmall" weight="bold" tone={checkIn ? "default" : "soft"} numberOfLines={1}>
-                    {checkIn ? formatPretty(checkIn) : "Select date"}
-                  </AppText>
-                </Pressable>
-                <Pressable accessibilityRole="button" onPress={() => setCalendarVisible(true)} style={[styles.dateField, compactLandscape && styles.dateFieldCompact]}>
-                  <AppText variant="caption" weight="bold" tone="muted">
-                    Check out
-                  </AppText>
-                  <AppText variant="bodySmall" weight="bold" tone={checkOut ? "default" : "soft"} numberOfLines={1}>
-                    {checkOut ? formatPretty(checkOut) : "Select date"}
-                  </AppText>
-                </Pressable>
-              </View>
-              {availLoading ? (
-                <View style={styles.availResult}>
-                  <ActivityIndicator color={colors.primary} />
-                  <AppText variant="bodySmall" tone="muted">
-                    Checking availability...
-                  </AppText>
-                </View>
-              ) : checkIn && checkOut && availRooms !== undefined ? (
-                <View style={[styles.availResult, availRooms && availRooms > 0 ? styles.availOk : styles.availNone]}>
-                  <View style={[styles.availIcon, availRooms && availRooms > 0 ? styles.availIconOk : styles.availIconNone]}>
-                    {availRooms && availRooms > 0 ? (
-                      <CheckCircle2 color={colors.white} size={18} />
-                    ) : (
-                      <XCircle color={colors.white} size={18} />
-                    )}
-                  </View>
-                  <View style={styles.flex}>
-                    <AppText variant="bodySmall" weight="bold">
-                      {availRooms && availRooms > 0
-                        ? entireUnit
-                          ? "Available for your dates"
-                          : `${availRooms} ${unitsListing ? (availRooms === 1 ? "unit" : "units") : availRooms === 1 ? "room" : "rooms"} available`
-                        : entireUnit ? "Not available for your dates" : unitsListing ? "No units available" : "No rooms available"}
-                    </AppText>
-                    <AppText variant="caption" tone="muted">
-                      {formatPretty(checkIn)} to {formatPretty(checkOut)} · {nightsBetween(checkIn, checkOut)}{" "}
-                      {nightsBetween(checkIn, checkOut) === 1 ? "night" : "nights"}
-                    </AppText>
-                  </View>
-                </View>
-              ) : null}
-            </Section>
+            <StayDates today={todayYmd()} checkIn={checkIn} checkOut={checkOut} loading={availLoading} left={availRooms}
+              sells={entireUnit ? "place" : unitsListing ? "unit" : "room"} onDates={applyDates} onCalendar={() => setCalendarVisible(true)} />
 
             {/* Rooms */}
             {!entireUnit && rooms.length > 0 ? (
@@ -1171,12 +890,12 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
                   return (
                     <RoomCard
                       key={i}
-                      index={i}
                       room={nr}
                       wholePlace={entireUnit}
                       commission={commission}
                       currency={detail.currency || "TZS"}
                       propertyId={detail.id}
+                      placeText={detail.description}
                       checkIn={checkIn}
                       checkOut={checkOut}
                       onPickDates={() => setCalendarVisible(true)}
@@ -1190,7 +909,7 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
             ) : null}
 
             {/* Building information follows the bookable room choices. */}
-            {!entireUnit && !unitsListing ? <BuildingLayout detail={detail} /> : null}
+            {floors ? <BuildingFloors key={`floors-${detail.id}`} building={floors} thing={entireUnit ? "bedroom" : unitsListing ? "unit" : "room"} /> : null}
 
             {/* House rules */}
             {houseRules ? (
@@ -1385,70 +1104,7 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
             </Section>
 
             {/* Nearby services */}
-            {nearbyFacilities.length > 0 || nearbyExtras.length > 0 ? (
-              <Section
-                title="Nearby services"
-                icon={<Navigation color={colors.primary} size={18} />}
-                trailing={
-                  <View style={styles.chip}>
-                    <AppText variant="caption" weight="bold" tone="muted">
-                      {nearbyFacilities.length + nearbyExtras.length}
-                    </AppText>
-                  </View>
-                }
-              >
-                <View style={styles.nearCard}>
-                  {nearbyFacilities.map((f, i) => {
-                    const fi = facilityIcon(`${f.type || ""} ${f.name || ""}`);
-                    const Icon = fi.Icon;
-                    const meta = [f.type ? labelize(f.type) : null, f.ownership ? labelize(f.ownership) : null].filter(Boolean).join(" · ");
-                    return (
-                      <View key={i} style={[styles.nearRow, i > 0 && styles.nearLine]}>
-                        <View style={[styles.nearIcon, { backgroundColor: fi.bg }]}>
-                          <Icon color={fi.color} size={17} />
-                        </View>
-                        <View style={styles.flex}>
-                          <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
-                            {f.name || labelize(f.type || "")}
-                          </AppText>
-                          {meta && f.name ? (
-                            <AppText variant="caption" tone="soft" numberOfLines={1}>
-                              {meta}
-                            </AppText>
-                          ) : null}
-                        </View>
-                        {f.distanceKm != null ? (
-                          <View style={styles.nearKm}>
-                            <AppText variant="bodySmall" weight="extraBold" tone="primary">
-                              {f.distanceKm}
-                            </AppText>
-                            <AppText variant="caption" tone="soft">
-                              km
-                            </AppText>
-                          </View>
-                        ) : null}
-                      </View>
-                    );
-                  })}
-                  {nearbyExtras.length > 0 ? (
-                    <View style={[styles.nearExtras, nearbyFacilities.length > 0 && styles.nearLine]}>
-                      <AppText variant="caption" weight="semiBold" tone="soft">
-                        Also close by
-                      </AppText>
-                      <View style={styles.nearChips}>
-                        {nearbyExtras.map((label) => (
-                          <View key={label} style={styles.nearChip}>
-                            <AppText variant="caption" weight="semiBold">
-                              {label}
-                            </AppText>
-                          </View>
-                        ))}
-                      </View>
-                    </View>
-                  ) : null}
-                </View>
-              </Section>
-            ) : null}
+            <NearbyRoad places={parsed.nearbyFacilities} alsoClose={nearbyExtras} />
           </AppStack>
         </View>
       </ScrollView>
@@ -1716,6 +1372,8 @@ function HeroGallery({
 function LongStayReviews({ reviews, loading }: { reviews: PropertyReviewsResponse | null; loading: boolean }) {
   const stats = reviews?.stats;
   const count = stats?.totalReviews ?? 0;
+  // An empty box says nothing: it shows from the first review on.
+  if (loading || (stats && !count)) return null;
   const categories = REVIEW_CATEGORIES.flatMap(({ key, label }) => {
     const rating = stats?.categoryAverages?.[key];
     return rating != null ? [{ key, label, rating }] : [];
@@ -1723,10 +1381,8 @@ function LongStayReviews({ reviews, loading }: { reviews: PropertyReviewsRespons
   return (
     <AppCard>
       <Section title="Guest reviews" icon={<Star color={colors.primary} size={18} />}>
-        {loading || !stats || !count ? (
-          <AppText variant="bodySmall" tone="muted">
-            {loading ? "Loading reviews…" : !stats ? "Reviews are temporarily unavailable." : "No guest reviews yet."}
-          </AppText>
+        {!stats ? (
+          <AppText variant="bodySmall" tone="muted">Reviews are temporarily unavailable.</AppText>
         ) : (
           <>
             <View style={styles.ratingHeader}>
@@ -1808,23 +1464,24 @@ function formatFloors(floors: number[]): string | null {
 }
 
 function RoomCard({
-  index,
   room,
   wholePlace,
   commission,
   currency,
   propertyId,
+  placeText,
   checkIn,
   checkOut,
   onPickDates,
   onBook
 }: {
-  index: number;
   room: NormalizedRoom;
   wholePlace: boolean;
   commission: number;
   currency: string;
   propertyId: number;
+  /** The place's own description, so a room never repeats it. */
+  placeText: string | null | undefined;
   checkIn: string;
   checkOut: string;
   onPickDates: () => void;
@@ -1832,10 +1489,12 @@ function RoomCard({
 }) {
   const [roomAvail, setRoomAvail] = useState<number | null | undefined>(undefined);
   const [roomAvailLoading, setRoomAvailLoading] = useState(false);
+  const [asks, setAsks] = useState(0);
 
   useEffect(() => {
     if (!checkIn || !checkOut) {
       setRoomAvail(undefined);
+      setRoomAvailLoading(false);
       return;
     }
     let cancelled = false;
@@ -1858,31 +1517,24 @@ function RoomCard({
     return () => {
       cancelled = true;
     };
-  }, [propertyId, checkIn, checkOut, room.sourceCode, room.roomType]);
+  }, [propertyId, checkIn, checkOut, room.sourceCode, room.roomType, asks]);
 
-  const soldOut = roomAvail === 0;
-  const hasDates = !!checkIn && !!checkOut;
-  const availabilityUnknown = hasDates && !roomAvailLoading && roomAvail == null;
-  const bookingBlocked = hasDates && (roomAvailLoading || availabilityUnknown || soldOut);
   const floorChip = formatFloors(room.floors);
   const entireUnit = wholePlace;
   // One type of several separate units: a whole place, sold by its count.
   const separateUnit = room.unitStyle === "UNIT";
+  const bedrooms = entireUnit || separateUnit ? room.bedrooms : [];
+  const sleeps = sleepWords(room.maxGuestsPerUnit, bedrooms.length, entireUnit || separateUnit);
 
   return (
     <AppCard>
       <AppStack gap={3}>
         <View style={styles.roomHead}>
-          <AppText variant="title" weight="extraBold" style={styles.roomIndex}>
-            {String(index + 1).padStart(2, "0")}
-          </AppText>
           <View style={styles.flex}>
-            <View style={styles.roomTitleRow}>
-              <DoorClosed color={colors.softText} size={16} />
-              <AppText variant="titleSm" weight="bold" numberOfLines={2} style={styles.flex}>
-                {entireUnit && !separateUnit ? `Entire ${labelize(room.roomType)}` : labelize(room.roomType)}
-              </AppText>
-            </View>
+            <AppText variant="titleSm" weight="bold" numberOfLines={2}>
+              {entireUnit && !separateUnit ? `Entire ${labelize(room.roomType)}` : labelize(room.roomType)}
+            </AppText>
+            {sleeps ? <AppText variant="label" tone="muted">{sleeps}</AppText> : null}
             {room.floors.length > 0 ? (
               <View style={styles.floorRow} accessible accessibilityLabel={floorChip || ""}>
                 <View style={styles.floorPin}>
@@ -1902,55 +1554,13 @@ function RoomCard({
             ) : null}
           </View>
           {!entireUnit && room.roomsCount ? (
-            <View style={styles.chip}>
-              <AppText variant="caption" weight="bold" tone="muted">
-                {room.roomsCount} {separateUnit ? (room.roomsCount === 1 ? "unit" : "units") : room.roomsCount === 1 ? "room" : "rooms"}
-              </AppText>
-            </View>
+            <AppText variant="caption" tone="muted" style={styles.likeThis}>{room.roomsCount === 1 ? "Only one" : `${room.roomsCount} like this`}</AppText>
           ) : null}
         </View>
 
-        {separateUnit ? (
-          <AppText variant="caption" tone="muted">
-            {room.roomsCount ? `${room.roomsCount} ${room.roomsCount === 1 ? "unit" : "units"} of this type, every bedroom included` : "Every bedroom included"}
-          </AppText>
-        ) : null}
+        {room.description && !sameText(room.description, placeText) ? <PropertyDescriptionBlock bare description={room.description} /> : null}
 
-        {(entireUnit || separateUnit) && room.bedrooms.length > 0 ? <View style={styles.offerGroup}>
-          <AppText variant="bodySmall" weight="bold">Sleeping layout</AppText>
-          {room.bedrooms.map((bedroom, bedroomIndex) => <View key={`${bedroom.name}-${bedroomIndex}`} style={styles.bedroomRow}>
-            <BedDouble color={colors.primary} size={17} />
-            <View style={styles.flex}>
-              <AppText variant="bodySmall" weight="semiBold">{bedroom.name}</AppText>
-              <AppText variant="caption" tone="muted">{bedroom.bedsSummary || "Beds not listed"}</AppText>
-            </View>
-            {bedroom.sleeps ? <AppText variant="caption" weight="semiBold" tone="primary">Sleeps {bedroom.sleeps}</AppText> : null}
-          </View>)}
-        </View> : null}
-
-        {(!(entireUnit || separateUnit) || room.bedrooms.length === 0) && room.bedsSummary ? (
-          <View style={styles.roomBeds}>
-            <BedDouble color={colors.softText} size={16} />
-            <View style={styles.flex}>
-              <AppText variant="bodySmall">{room.bedsSummary}</AppText>
-              {room.bedDimensions ? (
-                <AppText variant="caption" tone="soft">
-                  {room.bedDimensions}
-                </AppText>
-              ) : null}
-            </View>
-          </View>
-        ) : null}
-
-        {room.description ? (
-          <PropertyDescriptionBlock title={entireUnit || separateUnit ? "Unit description" : "Room description"} description={room.description} />
-        ) : null}
-
-        {room.maxGuestsPerUnit ? <AppText variant="caption" weight="semiBold" tone="muted">
-          {entireUnit
-            ? `Sleeps up to ${room.maxGuestsPerUnit} guests`
-            : `Sleeps up to ${room.maxGuestsPerUnit} guests per ${separateUnit ? "unit" : "room"}`}
-        </AppText> : null}
+        {bedrooms.length ? <BedroomPlan bedrooms={bedrooms} /> : <RoomBeds summary={room.bedsSummary} />}
 
         <RoomAmenities items={room.amenities} bathItems={room.bathItems} bathPrivate={room.bathPrivate} />
 
@@ -1967,142 +1577,19 @@ function RoomCard({
           </View>
         ) : null}
 
-        <View style={styles.bookStrip}>
-          {!checkIn || !checkOut ? (
-            <Pressable accessibilityRole="button" onPress={onPickDates} style={[styles.statusPill, styles.statusHint]}>
-              <CalendarDays color={colors.primary} size={13} />
-              <AppText variant="caption" weight="bold" tone="primary">
-                Pick dates for availability
-              </AppText>
-            </Pressable>
-          ) : roomAvailLoading ? (
-            <View style={[styles.statusPill, styles.statusHint]}>
-              <AppText variant="caption" weight="semiBold" tone="muted">
-                Checking availability...
-              </AppText>
-            </View>
-          ) : roomAvail != null ? (
-            <View style={[styles.statusPill, roomAvail > 0 ? styles.statusOk : styles.statusNone]}>
-              {roomAvail > 0 ? (
-                <CheckCircle2 color={colors.success} size={13} />
-              ) : (
-                <XCircle color={colors.mutedText} size={13} />
-              )}
-              <AppText variant="caption" weight="bold" tone={roomAvail > 0 ? "success" : "muted"}>
-                {roomAvail > 0 ? `${roomAvail} available for your dates` : "Sold out for your dates"}
-              </AppText>
-            </View>
-          ) : null}
-
-          <View style={styles.bookRow}>
-            <View style={styles.flex}>
-              {room.pricePerNight != null ? (
-                <StayPrice
-                  amount={priceWithCommission(room.pricePerNight, commission)}
-                  currency={currency}
-                  variant="title"
-                  weight="extraBold"
-                  tone="primary"
-                />
-              ) : (
-                <AppText variant="bodySmall" weight="semiBold" tone="muted">
-                  Price on request
-                </AppText>
-              )}
-              <View style={styles.roomPriceMeta}>
-                <AppText variant="caption" tone="soft">
-                  {entireUnit ? "per night · entire place" : separateUnit ? "per night · whole unit" : "per night · per room"}
-                </AppText>
-                {room.discountLabel ? (
-                  <View style={styles.discountChip}>
-                    <Tags color={colors.success} size={11} />
-                    <AppText variant="caption" weight="bold" tone="success">
-                      {room.discountLabel}
-                    </AppText>
-                  </View>
-                ) : null}
-              </View>
-            </View>
-            <View style={styles.payBtn}>
-              <AppButton
-                title={roomAvailLoading ? "Checking" : soldOut ? "Sold out" : availabilityUnknown ? "Unavailable" : entireUnit ? "Book place" : separateUnit ? "Book this unit" : "Choose room"}
-                disabled={bookingBlocked}
-                onPress={onBook}
-              />
-            </View>
-          </View>
-        </View>
-      </AppStack>
-    </AppCard>
-  );
-}
-
-function BuildingLayout({ detail }: { detail: PublicPropertyDetail }) {
-  const entireUnit = getStayBookingMode(detail) === "ENTIRE_UNIT";
-  const floorCount = useMemo(() => {
-    const set = new Set<number>();
-    (detail.roomsSpec || []).forEach((r, i) => {
-      for (const f of normalizeRoom(r, i, detail.currency, detail.basePrice).floors) set.add(f);
-    });
-    return set.size;
-  }, [detail.roomsSpec, detail.currency, detail.basePrice]);
-
-  const buildingType = detail.buildingType
-    ? labelize(String(detail.buildingType))
-    : (detail.totalFloors || floorCount) > 1
-      ? "Multi storey"
-      : "Single storey";
-
-  const summary: Array<{ icon: ReactNode; label: string; value: string }> = [
-    { icon: <Building2 color={colors.primary} size={18} />, label: "Building", value: buildingType },
-    { icon: <Layers color={colors.primary} size={18} />, label: "Floors", value: String(detail.totalFloors || floorCount || 1) }
-  ];
-  if (detail.totalBedrooms) summary.push({ icon: <BedDouble color={colors.primary} size={18} />, label: entireUnit ? "Bedrooms" : "Rooms", value: String(detail.totalBedrooms) });
-  if (detail.totalBathrooms) summary.push({ icon: <Bath color={colors.primary} size={18} />, label: "Bathrooms", value: String(detail.totalBathrooms) });
-  if (entireUnit && detail.maxGuests) summary.push({ icon: <Users color={colors.primary} size={18} />, label: "Max guests", value: String(detail.maxGuests) });
-
-  return (
-    <AppCard>
-      <AppStack gap={4}>
-        <View style={styles.layoutHeader}>
-          <View style={styles.layoutIconWrap}>
-            <Building2 color={colors.primary} size={18} />
-          </View>
-          <View style={styles.flex}>
-            <AppText variant="caption" weight="bold" tone="primary" style={styles.layoutEyebrow}>
-              PROPERTY STRUCTURE
-            </AppText>
-            <AppText variant="titleSm" weight="bold">
-              Building Layout
-            </AppText>
-          </View>
-          <View style={styles.ownerBadge}>
-            <View style={styles.ownerDot} />
-            <AppText variant="caption" weight="semiBold" tone="success">
-              Owner declared
-            </AppText>
-          </View>
-        </View>
-
-        <View style={styles.statGrid}>
-          {summary.map((s) => (
-            <View key={s.label} style={styles.statTile}>
-              <View style={styles.statIcon}>{s.icon}</View>
-              <View style={styles.flex}>
-                <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
-                  {s.value}
-                </AppText>
-                <AppText variant="caption" tone="muted" numberOfLines={1}>
-                  {s.label}
-                </AppText>
-              </View>
-            </View>
-          ))}
-        </View>
-
-        <AppText variant="caption" tone="muted">
-          {entireUnit ? "One booking includes the whole place." : "Each room below shows the floor it sits on."}
-        </AppText>
+        <StayBookingBar
+          checkIn={checkIn}
+          checkOut={checkOut}
+          left={roomAvail}
+          loading={roomAvailLoading}
+          pricePerNight={room.pricePerNight != null ? priceWithCommission(room.pricePerNight, commission) : null}
+          currency={currency}
+          sells={entireUnit ? "place" : separateUnit ? "unit" : "room"}
+          discount={room.discountLabel}
+          onPickDates={onPickDates}
+          onRetry={() => setAsks((count) => count + 1)}
+          onBook={onBook}
+        />
       </AppStack>
     </AppCard>
   );
@@ -2323,26 +1810,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[1]
   },
-  metaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[2]
-  },
-  typePill: {
-    alignSelf: "flex-start",
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[1]
-  },
-  verifiedRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1]
-  },
   sectionTitleRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -2360,137 +1827,8 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: spacing[2]
   },
-  dateFields: {
-    flexDirection: "row",
-    gap: spacing[3],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.brand[50],
-    padding: spacing[2]
-  },
-  dateFieldsCompact: {
-    gap: spacing[2],
-    padding: spacing[1]
-  },
-  dateField: {
-    flex: 1,
-    minWidth: 0,
-    gap: spacing[1],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[3],
-    ...shadows.card
-  },
-  dateFieldCompact: {
-    paddingHorizontal: spacing[2],
-    paddingVertical: spacing[2]
-  },
-  dayChip: {
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  dayChipActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary
-  },
-  availResult: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[3]
-  },
-  availIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  availIconOk: {
-    backgroundColor: colors.success
-  },
-  availIconNone: {
-    backgroundColor: colors.mutedText
-  },
-  availOk: {
-    borderColor: "#86efac",
-    backgroundColor: "#dcfce7"
-  },
-  availNone: {
-    borderColor: colors.border,
-    backgroundColor: "#f1f5f9"
-  },
-  statGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    rowGap: spacing[2]
-  },
-  statTile: {
-    width: "48.5%",
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  statIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50]
-  },
-  layoutHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3]
-  },
-  layoutIconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50]
-  },
   layoutEyebrow: {
     letterSpacing: 1.2
-  },
-  ownerBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    paddingHorizontal: spacing[2],
-    paddingVertical: 4
-  },
-  ownerDot: {
-    width: 6,
-    height: 6,
-    borderRadius: radius.full,
-    backgroundColor: colors.success
   },
   floorRow: {
     marginTop: spacing[2],
@@ -2531,70 +1869,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[3],
     paddingVertical: spacing[2]
   },
-  trustCard: {
-    overflow: "hidden",
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.white,
-    ...shadows.card
-  },
-  trustHero: {
-    alignItems: "center",
-    gap: spacing[2],
-    backgroundColor: colors.brand[50],
-    paddingHorizontal: spacing[4],
-    paddingVertical: spacing[5]
-  },
-  trustHeroCompact: {
-    gap: spacing[1],
-    paddingVertical: spacing[2]
-  },
-  trustIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.white,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  trustEyebrow: {
-    letterSpacing: 1.1
-  },
-  trustTitle: {
-    textAlign: "center"
-  },
-  trustSteps: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    flexWrap: "wrap",
-    gap: spacing[1],
-    marginTop: spacing[1]
-  },
-  trustStepWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1]
-  },
-  trustStep: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[2],
-    paddingVertical: 5
-  },
-  trustStepLine: {
-    width: 14,
-    height: 1,
-    backgroundColor: colors.brand[200]
-  },
   trustInfoTile: {
     flexGrow: 1,
     flexBasis: "47%",
@@ -2618,57 +1892,6 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
     letterSpacing: 0.7
   },
-  trustChecklist: {
-    gap: spacing[3],
-    paddingHorizontal: spacing[4],
-    paddingBottom: spacing[4]
-  },
-  trustChecklistCompact: {
-    gap: spacing[2],
-    paddingHorizontal: spacing[3],
-    paddingBottom: spacing[2]
-  },
-  trustChecklistToggle: {
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3]
-  },
-  trustChecklistChevron: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  trustChecklistGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing[2]
-  },
-  trustChecklistItem: {
-    width: "48.5%",
-    minWidth: 0,
-    minHeight: 46,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  trustFooter: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    paddingTop: spacing[1]
-  },
   certificateButton: {
     marginHorizontal: spacing[4],
     marginBottom: spacing[4],
@@ -2681,11 +1904,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.brand[50],
     padding: spacing[3]
   },
-  certificateButtonCompact: {
-    marginHorizontal: spacing[3],
-    marginBottom: spacing[2],
-    padding: spacing[2]
-  },
   certificateButtonIcon: {
     width: 42,
     height: 42,
@@ -2695,10 +1913,6 @@ const styles = StyleSheet.create({
     borderColor: colors.brand[200],
     alignItems: "center",
     justifyContent: "center"
-  },
-  certificateButtonIconCompact: {
-    width: 34,
-    height: 34
   },
   modalBackdrop: {
     flex: 1,
@@ -2797,65 +2011,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
     alignItems: "center",
     justifyContent: "center"
-  },
-  includedHint: {
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.brand[50],
-    paddingHorizontal: spacing[2],
-    paddingVertical: 5
-  },
-  includedScrollContent: {
-    gap: spacing[2],
-    paddingRight: spacing[4]
-  },
-  includedGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing[2]
-  },
-  offerGroup: {
-    gap: spacing[2]
-  },
-  bookingCounts: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: spacing[3],
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-    paddingTop: spacing[2]
-  },
-  bookingCountEndpoint: { maxWidth: "44%", flexShrink: 1 },
-  bookingCountConnector: { flex: 1, minWidth: 12, alignItems: "center", justifyContent: "center" },
-  bookingCountDot: { width: 8, height: 8, borderRadius: radius.full, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.card },
-  bedroomRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  includedTile: {
-    width: "48.5%",
-    minHeight: 46,
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  includedTileScroll: {
-    width: 210
   },
   payRow: {
     minWidth: 0,
@@ -3090,20 +2245,7 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     gap: spacing[2]
   },
-  roomIndex: {
-    color: colors.border
-  },
-  roomTitleRow: {
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2]
-  },
-  roomBeds: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: spacing[2]
-  },
+  likeThis: { flexShrink: 0, marginTop: 4 },
   rowStart: {
     flexDirection: "row",
     alignItems: "center",
@@ -3115,52 +2257,11 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
     paddingTop: spacing[3]
   },
-  bookStrip: {
-    gap: spacing[3],
-    marginTop: spacing[1],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: "#f8fafc",
-    padding: spacing[4]
-  },
-  bookRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[3]
-  },
-  statusPill: {
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.full,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[1]
-  },
-  statusHint: {
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.border
-  },
-  statusOk: {
-    backgroundColor: "#dcfce7"
-  },
-  statusNone: {
-    backgroundColor: "#e2e8f0"
-  },
   roomFooterRow: {
     flexDirection: "row",
     alignItems: "flex-end",
     justifyContent: "space-between",
     gap: spacing[3]
-  },
-  roomPriceMeta: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    flexWrap: "wrap"
   },
   roomAvailHint: {
     flexDirection: "row",
@@ -3182,15 +2283,6 @@ const styles = StyleSheet.create({
   roomAvailNone: {
     backgroundColor: "#f1f5f9"
   },
-  discountChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.full,
-    backgroundColor: "#dcfce7",
-    paddingHorizontal: spacing[2],
-    paddingVertical: 2
-  },
   noDiscountChip: {
     alignSelf: "flex-start",
     marginTop: spacing[1],
@@ -3200,9 +2292,6 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     paddingHorizontal: spacing[2],
     paddingVertical: 2
-  },
-  payBtn: {
-    width: 132
   },
   amenityWrap: {
     flexDirection: "row",
@@ -3222,44 +2311,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: spacing[2]
-  },
-  nearCard: {
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    overflow: "hidden"
-  },
-  nearRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], paddingVertical: spacing[3] },
-  nearLine: { borderTopWidth: 1, borderTopColor: colors.border },
-  nearIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  nearKm: {
-    minWidth: 52,
-    flexDirection: "row",
-    alignItems: "baseline",
-    justifyContent: "center",
-    gap: 2,
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[50],
-    paddingHorizontal: spacing[2],
-    paddingVertical: 4
-  },
-  nearExtras: { gap: spacing[2], paddingVertical: spacing[3] },
-  nearChips: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
-  nearChip: {
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing[3],
-    paddingVertical: 4
   },
   back: {
     position: "absolute",

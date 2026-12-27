@@ -65,9 +65,11 @@ function estimateTravelTimeMinutes(distanceKm: number, vehicleType: TransportVeh
   return Math.max(5, Math.ceil((distanceKm / speed) * 60));
 }
 
+/** Busy hours in Tanzania time, as the server counts them, not the phone's own time. */
 function surgeMultiplier(at: Date): number {
-  const hour = at.getHours();
-  const day = at.getDay();
+  const eat = new Date(at.getTime() + 3 * 60 * 60 * 1000);
+  const hour = eat.getUTCHours();
+  const day = eat.getUTCDay();
   const isWeekday = day >= 1 && day <= 5;
   const isMorningRush = hour >= 7 && hour < 9;
   const isEveningRush = hour >= 17 && hour < 19;

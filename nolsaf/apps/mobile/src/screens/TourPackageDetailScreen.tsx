@@ -39,7 +39,6 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
-  ActivityIndicator,
   Animated,
   Easing,
   LayoutAnimation,
@@ -54,7 +53,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth";
-import { AppText, BottomActionBar, NolsafTrustCard, PhotoScrim, RemoteImage, SafeScreen, ScreenHeader, StateView, TourItinerary } from "../components";
+import { LoadProblem, PageLoading, AppText, BottomActionBar, NolsafTrustCard, PhotoScrim, RemoteImage, SafeScreen, ScreenHeader, TourItinerary } from "../components";
 import { groupInclusions, mergeInclusions, packedOf, routeNights, tripLength } from "../components/tripInsights";
 import { RootStackParamList } from "../navigation/types";
 import {
@@ -186,10 +185,7 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
     return (
       <SafeScreen>
         <View style={styles.loadingCenter}>
-          <ActivityIndicator color={colors.primary} />
-          <AppText variant="bodySmall" tone="muted">
-            Loading package...
-          </AppText>
+          <PageLoading label="Loading package" />
         </View>
       </SafeScreen>
     );
@@ -200,7 +196,7 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
       <SafeScreen>
         <ScreenHeader onBack={() => navigation.goBack()} title="Package" />
         <View style={styles.stateWrap}>
-          <StateView title="Could not load package" message={error || "Package not found."} actionLabel="Try again" onAction={() => load()} />
+          <LoadProblem what="This package" message={error || "Package not found."} onRetry={() => load()} />
         </View>
       </SafeScreen>
     );

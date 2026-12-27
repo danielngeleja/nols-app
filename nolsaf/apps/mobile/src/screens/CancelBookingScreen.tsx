@@ -11,7 +11,7 @@ import {
   XCircle
 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { Linking, Pressable, StyleSheet, TextInput, View } from "react-native";
 
 import { useAuth } from "../auth";
 import {
@@ -22,6 +22,8 @@ import {
   requestCancellation
 } from "../cancellations";
 import {
+  LoadProblem,
+  PageLoading,
   AmountText,
   AppButton,
   AppCard,
@@ -29,8 +31,7 @@ import {
   AppText,
   CodeText,
   SafeScreen,
-  ScreenHeader,
-  StateView
+  ScreenHeader
 } from "../components";
 import { getErrorMessage } from "../lib/apiClient";
 import { RootStackParamList } from "../navigation/types";
@@ -139,7 +140,7 @@ export function CancelBookingScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Cancel booking" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
-          <ActivityIndicator color={colors.primary} />
+          <PageLoading label="Loading your booking" />
         </View>
       </SafeScreen>
     );
@@ -150,7 +151,7 @@ export function CancelBookingScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Cancel booking" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
-          <StateView title="Could not load" message={loadError || "Booking not found."} actionLabel="Try again" onAction={load} />
+          <LoadProblem what="Your booking" message={loadError || "Booking not found."} onRetry={load} />
         </View>
       </SafeScreen>
     );

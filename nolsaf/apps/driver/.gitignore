@@ -4,6 +4,10 @@ dist/
 web-build/
 expo-env.d.ts
 
+# Native projects (recreated by `expo prebuild` / EAS Build)
+/android/
+/ios/
+
 # Native
 *.orig.*
 *.jks

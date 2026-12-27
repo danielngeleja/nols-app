@@ -19,8 +19,8 @@ export async function registerPushDevice(authToken: string, isCurrent: () => boo
   if (Platform.OS !== "android") return;
   await Notifications.setNotificationChannelAsync("updates", {
     name: "NoLSAF updates",
+    // No `sound`: left out, the channel plays the phone's notification sound. A string is read as a bundled file name.
     importance: Notifications.AndroidImportance.DEFAULT,
-    sound: "default",
   });
   const existing = await Notifications.getPermissionsAsync();
   const status = existing.granted ? existing.status : (await Notifications.requestPermissionsAsync()).status;

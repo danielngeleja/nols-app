@@ -1,12 +1,14 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { ArrowRight, Building2, Car, ChevronRight, Clock, House, Search, TicketsPlane, UsersRound, Wallet, X } from "lucide-react-native";
+import { SearchX, ArrowRight, ChevronRight, Clock, Search, X } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from "react-native";
 
 import { useAuth } from "../auth";
 import { fetchSystemCommission } from "../bookings/checkoutApi";
 import {
+  LoadProblem,
+  PageLoading,
   AppStack,
   AppText,
   FeaturedOperatorCarousel,
@@ -14,7 +16,8 @@ import {
   PropertyCard,
   SafeScreen,
   ScreenHeader,
-  StateView
+  StateView,
+  TripLine
 } from "../components";
 import { RootStackParamList } from "../navigation/types";
 import { fetchPublicProperties, PublicPropertyCard } from "../properties";
@@ -23,23 +26,15 @@ import { applyFeaturedTourFilters, FeaturedTourOperator, fetchAllFeaturedTourOpe
 
 type Props = NativeStackScreenProps<RootStackParamList, "Search">;
 
-type IconType = typeof Building2;
-
 const RECENT_SEARCHES_KEY = "nolsaf:recentDestinationSearches";
 const MAX_RECENT_SEARCHES = 5;
-
-const SERVICE_TONES = {
-  stays: { accent: colors.primary, tint: colors.brand[50] },
-  tours: { accent: "#9A5A13", tint: "#FFF7E8" },
-  groups: { accent: "#4F5FA8", tint: "#F1F3FB" },
-  rides: { accent: "#176B78", tint: "#EDF7F8" }
-} as const;
 
 export function SearchScreen({ navigation, route }: Props) {
   const { status } = useAuth();
   const isAuthed = status === "authenticated";
 
-  if (route.params?.filter === "places") {
+  // Someone who comes with a place already chosen goes straight to its results.
+  if (route.params?.filter === "places" || route.params?.destination) {
     return <PlacesSearch navigation={navigation} route={route} />;
   }
 
@@ -54,78 +49,23 @@ export function SearchScreen({ navigation, route }: Props) {
             onPress={() => navigation.push("Search", { filter: "places" })}
             style={({ pressed }) => [styles.destinationSearch, pressed && styles.pressed]}
           >
-            <Search color={colors.primary} size={21} />
-            <View style={styles.flex}>
-              <AppText variant="bodySmall" weight="bold">Search destinations</AppText>
-              <AppText variant="caption" tone="muted">City, town or national park</AppText>
-            </View>
-            <ChevronRight color={colors.primary} size={17} />
+            <Search color={colors.primary} size={20} />
+            <AppText variant="bodySmall" tone="muted" numberOfLines={1} style={styles.flex}>City, town or national park</AppText>
+            <View style={styles.destinationGo}><ArrowRight color={colors.white} size={19} /></View>
           </Pressable>
-
-          <AppStack gap={1}>
-            <AppText variant="titleSm" weight="bold" accessibilityRole="header">Stays</AppText>
-            <View>
-              <ExploreRow Icon={Building2} title="Verified stays" text="Hotels, lodges and apartments"
-                {...SERVICE_TONES.stays} onPress={() => navigation.navigate("VerifiedStays")} />
-              <ExploreRow Icon={House} title="Long stays" text="Homes with monthly rent"
-                divider onPress={() => navigation.navigate("LongStays")} />
-              <ExploreRow Icon={UsersRound} title="Group stays" text="Accommodation for group trips"
-                {...SERVICE_TONES.groups} divider
-                onPress={() => navigation.navigate(isAuthed ? "GroupStayRequest" : "Login")} />
-            </View>
-          </AppStack>
-
-          <AppStack gap={1}>
-            <AppText variant="titleSm" weight="bold" accessibilityRole="header">Travel services</AppText>
-            <View>
-              <ExploreRow Icon={TicketsPlane} title="Tour packages" text="Trips from local operators"
-                {...SERVICE_TONES.tours} onPress={() => navigation.navigate("TourPackages")} />
-              <ExploreRow Icon={Car} title="Rides" text="Airport transfers and local rides"
-                {...SERVICE_TONES.rides} divider onPress={() => navigation.navigate(isAuthed ? "MyRides" : "Login")} />
-              <ExploreRow Icon={Wallet} title="Payments" text="Payment methods and guidance"
-                divider onPress={() => navigation.navigate("Payments")} />
-            </View>
-          </AppStack>
+          <TripLine
+            signedIn={isAuthed}
+            onNights={() => navigation.navigate("VerifiedStays")}
+            onMonths={() => navigation.navigate("LongStays")}
+            onGroup={() => navigation.navigate(isAuthed ? "GroupStayRequest" : "Login")}
+            onRide={() => navigation.navigate(isAuthed ? "MyRides" : "Login")}
+            onTours={() => navigation.navigate("TourPackages")}
+            onPay={() => navigation.navigate("Payments")}
+          />
         </AppStack>
       </SafeScreen>
       {isAuthed ? null : <GuestBottomNav active="Search" />}
     </View>
-  );
-}
-
-function ExploreRow({
-  Icon,
-  title,
-  text,
-  accent = colors.primary,
-  tint = colors.brand[50],
-  divider,
-  onPress
-}: {
-  Icon: IconType;
-  title: string;
-  text: string;
-  accent?: string;
-  tint?: string;
-  divider?: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${title}. ${text}`}
-      onPress={onPress}
-      style={({ pressed }) => [styles.exploreRow, divider && styles.exploreDivider, pressed && styles.exploreRowPressed]}
-    >
-      <View style={[styles.exploreIcon, { backgroundColor: tint }]}>
-        <Icon color={accent} size={19} />
-      </View>
-      <View style={styles.flex}>
-        <AppText variant="body" weight="semiBold">{title}</AppText>
-        <AppText variant="caption" tone="muted">{text}</AppText>
-      </View>
-      <ChevronRight color={colors.softText} size={17} />
-    </Pressable>
   );
 }
 
@@ -315,17 +255,14 @@ function PlacesSearch({ navigation, route }: Props) {
 
           {loading ? (
             <View style={styles.loadingBox}>
-              <ActivityIndicator color={colors.primary} />
-              <AppText variant="bodySmall" tone="muted">
-                Searching verified stays and tours
-              </AppText>
+              <PageLoading label="Searching verified stays and tours" />
             </View>
           ) : error ? (
-            <StateView title="Search failed" message={error} actionLabel="Try again" onAction={submitSearch} />
+            <LoadProblem what="Your search" message={error} onRetry={submitSearch} />
           ) : searched && items.length === 0 && tourResults.length === 0 ? (
             <StateView
-              title="No matching results"
-              message="Try Tanzania, Dar es Salaam, Arusha, Zanzibar, hotel, lodge, park or tour."
+              Icon={SearchX} title="No matching results"
+              message="Try a town, a park or a kind of stay."
             />
           ) : searched ? (
             <>
@@ -391,31 +328,18 @@ const styles = StyleSheet.create({
     paddingBottom: spacing[4]
   },
   destinationSearch: {
-    minHeight: 58,
+    minHeight: 54,
     flexDirection: "row",
     alignItems: "center",
     gap: spacing[3],
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2],
-    backgroundColor: colors.brand[50],
-    borderRadius: radius.lg
-  },
-  exploreRow: {
-    minHeight: 62,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  exploreDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  exploreRowPressed: { opacity: 0.7 },
-  exploreIcon: {
-    width: 42,
-    height: 42,
+    paddingLeft: spacing[3],
+    paddingRight: 5,
+    borderWidth: 1,
+    borderColor: colors.brand[200],
     borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center"
+    backgroundColor: colors.white
   },
+  destinationGo: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: radius.sm, backgroundColor: colors.primary },
   moreGroup: {
     borderRadius: radius.lg,
     borderWidth: 1,

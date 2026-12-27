@@ -87,16 +87,6 @@ export type BookingDetail = {
   property: BookingDetailProperty | null;
 };
 
-/** A booked stay that can carry transport, passed into the transport flow. */
-export type TransportBookingContext = {
-  bookingId: number;
-  /** Opaque bk_ reference for loading the booking. */
-  bookingReference?: string | null;
-  propertyId: number | null;
-  propertyTitle: string;
-  propertyArea: string;
-};
-
 /* ────────────────────────────────────────────────────────────────────────────
  * Checkout: create booking → create invoice → pay. Mirrors the web flow
  * (apps/web/app/public/booking/confirm + payment) against the same endpoints.

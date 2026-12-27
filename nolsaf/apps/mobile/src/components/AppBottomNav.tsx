@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useRef } from "react";
 import { Animated, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { colors, radius, shadows, spacing } from "../theme";
+import { colors, radius, spacing } from "../theme";
 import { AppText } from "./AppText";
 
 export type AppBottomNavItem<Key extends string> = {
@@ -71,7 +71,7 @@ function AppBottomNavButton<Key extends string>({
 
   const iconTranslateY = progress.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, -3]
+    outputRange: [0, -1]
   });
 
   const iconScale = progress.interpolate({
@@ -115,9 +115,11 @@ function AppBottomNavButton<Key extends string>({
         </Animated.View>
         <AppText
           variant="caption"
-          weight={active ? "extraBold" : "semiBold"}
-          tone={active ? "primary" : "soft"}
-          numberOfLines={2}
+          weight={active ? "bold" : "medium"}
+          tone={active ? "primary" : "muted"}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
           style={[styles.label, compact && styles.labelCompact]}
         >
           {item.label}
@@ -148,17 +150,16 @@ const styles = StyleSheet.create({
   },
   bar: {
     minWidth: 0,
-    minHeight: 72,
+    minHeight: 68,
     flexDirection: "row",
     alignItems: "stretch",
     overflow: "hidden",
-    borderRadius: radius.xl,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.brand[100],
+    borderColor: colors.brand[200],
     backgroundColor: colors.white,
-    padding: 5,
-    gap: spacing[1],
-    ...shadows.card
+    padding: 3,
+    gap: 2
   },
   barCompact: {
     minHeight: 48,
@@ -169,7 +170,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
     position: "relative",
     overflow: "hidden",
-    borderRadius: radius.lg,
+    borderRadius: radius.sm,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 2,
@@ -183,14 +184,12 @@ const styles = StyleSheet.create({
   },
   activeCapsule: {
     position: "absolute",
-    left: 2,
-    right: 2,
-    top: 2,
-    bottom: 2,
-    borderRadius: radius.lg,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100]
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    borderRadius: radius.sm,
+    backgroundColor: colors.brand[50]
   },
   itemInner: {
     minWidth: 0,
@@ -223,8 +222,8 @@ const styles = StyleSheet.create({
   label: {
     textAlign: "center",
     maxWidth: 82,
-    fontSize: 10.5,
-    lineHeight: 12.5,
+    fontSize: 12,
+    lineHeight: 15,
     letterSpacing: 0
   },
   labelCompact: {

@@ -1,9 +1,10 @@
 import { useFonts, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold } from "@expo-google-fonts/inter";
-import { colors, NolsafLogoMark } from "@nolsaf/native-ui";
+import { colors, connectCrashReports, CrashBoundary, NolsafLogoMark, startCrashReports } from "@nolsaf/native-ui";
+import Constants from "expo-constants";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Animated, Easing, StyleSheet, Text, View } from "react-native";
+import { Animated, Easing, Platform, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { AuthProvider, useAuth } from "./src/auth/AuthProvider";
@@ -13,6 +14,9 @@ import "./src/lib/backgroundLocationTask";
 import { AppNavigator } from "./src/navigation/AppNavigator";
 
 const MIN_SPLASH_MS = 2000;
+
+const buildNumber = Platform.OS === "ios" ? Constants.expoConfig?.ios?.buildNumber : Constants.expoConfig?.android?.versionCode;
+startCrashReports("driver", `${Constants.expoConfig?.version ?? "unknown"}${buildNumber ? ` (${buildNumber})` : ""}`);
 
 void SplashScreen.preventAutoHideAsync().catch(() => {
   // The splash may already be hidden during fast refresh.
@@ -107,6 +111,7 @@ export default function App() {
   });
 
   useEffect(() => {
+    void connectCrashReports();
     const timer = setTimeout(() => setMinimumSplashElapsed(true), MIN_SPLASH_MS);
     return () => clearTimeout(timer);
   }, []);
@@ -126,7 +131,9 @@ export default function App() {
       <StatusBar style="dark" />
       {appReady ? (
         <AuthProvider>
-          <AppContent />
+          <CrashBoundary>
+            <AppContent />
+          </CrashBoundary>
         </AuthProvider>
       ) : (
         <BrandedBootScreen />

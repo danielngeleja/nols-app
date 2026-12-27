@@ -81,6 +81,12 @@ export function AppLockProvider({ children }: PropsWithChildren) {
       if (next === "active") {
         const since = backgroundedAt.current;
         backgroundedAt.current = null;
+        // A screen lock may have just been added in the phone settings.
+        void getLockCapability().then((now) => {
+          setSupported(now.supported);
+          setBiometric(now.biometric);
+          setBiometricKind(now.kind);
+        });
         if (enabled && since != null && Date.now() - since >= RELOCK_AFTER_MS) {
           setLocked(true);
         }

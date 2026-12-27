@@ -1,5 +1,5 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { AmountText, AppCard, AppStack, AppText, colors, radius, spacing, StateView, StatusBadge } from "@nolsaf/native-ui";
+import { AmountText, AppCard, AppStack, AppText, colors, radius, SafeScreen, spacing, StateView, StatusBadge } from "@nolsaf/native-ui";
 import { AlertTriangle, ArrowLeft, CheckCircle2, ChevronRight, Clock, FileText, RefreshCw, Wallet } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
@@ -107,7 +107,7 @@ export function InvoicesScreen({ navigation }: Props) {
   }, []);
 
   return (
-    <View style={styles.root}>
+    <SafeScreen scroll={false} padded={false} contentStyle={styles.root}>
       <View style={styles.headerRow}>
         <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
           <ArrowLeft color={colors.ink} size={22} />
@@ -122,87 +122,37 @@ export function InvoicesScreen({ navigation }: Props) {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load("refresh")} tintColor={colors.primary} colors={[colors.primary]} />}
       >
-        <AppCard tone="brand" style={styles.hero}>
+        <View style={styles.hero}>
           <View style={styles.heroHeaderRow}>
             <View style={{ flex: 1 }}>
-              <AppText variant="titleSm" weight="bold" tone="inverse">
-                Invoices
-              </AppText>
-              <AppText variant="caption" tone="inverse" style={styles.heroSubtitle}>
-                Your earnings & billing records
-              </AppText>
+              <AppText variant="caption" tone="muted">TOTAL INVOICED</AppText>
+              <AmountText amount={stats.totalRevenue} variant="title" />
+              <AppText variant="caption" tone="muted" style={styles.heroSubtitle}>{stats.totalCount} records · {stats.paidCount} paid</AppText>
             </View>
-            <Pressable accessibilityRole="button" onPress={() => load("refresh")} style={styles.heroRefreshButton}>
-              <RefreshCw color={colors.white} size={18} />
+            <Pressable accessibilityRole="button" accessibilityLabel="Refresh invoices" onPress={() => load("refresh")} style={styles.heroRefreshButton}>
+              <RefreshCw color={colors.primary} size={18} />
             </Pressable>
           </View>
-        </AppCard>
+        </View>
 
-        <View style={styles.statsGrid}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => toggleFilter("ALL")}
-            style={({ pressed }) => [styles.statTilePressable, pressed && styles.statTilePressed]}
-          >
-            <AppCard style={[styles.statTile, statusFilter === "ALL" && styles.statTileActive]}>
-              <View style={[styles.statIconCircle, { backgroundColor: colors.brand[50] }]}>
-                <Wallet color={colors.primary} size={16} />
-              </View>
-              <AppText variant="caption" tone="muted">
-                Total Revenue
-              </AppText>
-              <AmountText amount={stats.totalRevenue} variant="bodySmall" />
-            </AppCard>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => toggleFilter("PAID")}
-            style={({ pressed }) => [styles.statTilePressable, pressed && styles.statTilePressed]}
-          >
-            <AppCard style={[styles.statTile, statusFilter === "PAID" && styles.statTileActive]}>
-              <View style={[styles.statIconCircle, { backgroundColor: colors.brand[50] }]}>
-                <CheckCircle2 color={colors.success} size={16} />
-              </View>
-              <AppText variant="caption" tone="muted">
-                Paid
-              </AppText>
-              <AmountText amount={stats.paidTotal} variant="bodySmall" />
-            </AppCard>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => toggleFilter("PENDING")}
-            style={({ pressed }) => [styles.statTilePressable, pressed && styles.statTilePressed]}
-          >
-            <AppCard style={[styles.statTile, statusFilter === "PENDING" && styles.statTileActive]}>
-              <View style={[styles.statIconCircle, { backgroundColor: "#fef3c7" }]}>
-                <Clock color={colors.warning} size={16} />
-              </View>
-              <AppText variant="caption" tone="muted">
-                Pending
-              </AppText>
-              <AppText variant="bodySmall" weight="bold">
-                {stats.pendingCount}
-              </AppText>
-            </AppCard>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => toggleFilter("REJECTED")}
-            style={({ pressed }) => [styles.statTilePressable, pressed && styles.statTilePressed]}
-          >
-            <AppCard style={[styles.statTile, statusFilter === "REJECTED" && styles.statTileActive]}>
-              <View style={[styles.statIconCircle, { backgroundColor: "#fee2e2" }]}>
-                <AlertTriangle color={colors.danger} size={16} />
-              </View>
-              <AppText variant="caption" tone="muted">
-                Rejected
-              </AppText>
-              <AppText variant="bodySmall" weight="bold">
-                {stats.rejectedCount}
-              </AppText>
-            </AppCard>
-          </Pressable>
+        <View style={styles.statusStrip}>
+          {([
+            ["ALL", "All", stats.totalCount],
+            ["PAID", "Paid", stats.paidCount],
+            ["PENDING", "Pending", stats.pendingCount],
+            ["REJECTED", "Rejected", stats.rejectedCount]
+          ] as const).map(([key, label, count]) => (
+            <Pressable
+              key={key}
+              accessibilityRole="button"
+              accessibilityState={{ selected: statusFilter === key }}
+              onPress={() => toggleFilter(key)}
+              style={[styles.statusItem, statusFilter === key && styles.statusItemActive]}
+            >
+              <AppText variant="caption" weight="bold" tone={statusFilter === key ? "inverse" : "muted"}>{label}</AppText>
+              <AppText variant="bodySmall" weight="bold" tone={statusFilter === key ? "inverse" : "primary"}>{count}</AppText>
+            </Pressable>
+          ))}
         </View>
 
         {stats.totalCount > 0 && (
@@ -259,7 +209,11 @@ export function InvoicesScreen({ navigation }: Props) {
         ) : error ? (
           <StateView title="Could not load invoices" message={error} actionLabel="Try again" onAction={() => load()} />
         ) : items.length === 0 ? (
-          <StateView title="No invoices yet" message="Your invoices will appear here." />
+          <View style={styles.emptyPanel}>
+            <FileText color={colors.primary} size={26} />
+            <AppText variant="titleSm" weight="bold">No invoices yet</AppText>
+            <AppText variant="caption" tone="muted">Invoices for completed trips will appear here.</AppText>
+          </View>
         ) : filteredItems.length === 0 ? (
           <StateView title="No matching invoices" message="No invoices found for this filter." />
         ) : (
@@ -292,7 +246,7 @@ export function InvoicesScreen({ navigation }: Props) {
           </AppStack>
         )}
       </ScrollView>
-    </View>
+    </SafeScreen>
   );
 }
 
@@ -306,12 +260,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[3],
     paddingHorizontal: spacing[4],
-    paddingTop: spacing[4]
+    paddingTop: spacing[2],
+    paddingBottom: spacing[2]
   },
   backButton: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,
@@ -324,30 +279,37 @@ const styles = StyleSheet.create({
     paddingBottom: spacing[8]
   },
   hero: {
-    gap: spacing[1]
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 14,
+    padding: 16
   },
+  emptyPanel: { alignItems: "center", gap: 8, paddingVertical: 28, paddingHorizontal: 18 },
   heroHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: spacing[3]
   },
   heroSubtitle: {
-    opacity: 0.8,
     marginTop: spacing[1]
   },
   heroRefreshButton: {
     width: 36,
     height: 36,
-    borderRadius: radius.full,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.12)"
+    backgroundColor: colors.brand[50]
   },
   statsGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: spacing[3]
   },
+  statusStrip: { flexDirection: "row", gap: 6 },
+  statusItem: { flex: 1, minWidth: 0, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, borderRadius: 11, paddingVertical: 9, alignItems: "center", gap: 2 },
+  statusItemActive: { backgroundColor: colors.primary, borderColor: colors.primary },
   statTilePressable: {
     flexBasis: "47%",
     flexGrow: 1
@@ -356,10 +318,11 @@ const styles = StyleSheet.create({
     opacity: 0.7
   },
   statTile: {
-    gap: spacing[1]
+    gap: spacing[1],
+    borderRadius: 12
   },
   statTileActive: {
-    borderWidth: 2,
+    borderWidth: 1,
     borderColor: colors.primary
   },
   statIconCircle: {

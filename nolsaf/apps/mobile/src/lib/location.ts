@@ -7,6 +7,9 @@ export type DeviceLocation = {
   address: string;
 };
 
+/** On the error when the person has not allowed location, so a screen can open the settings. */
+export const LOCATION_OFF = "LOCATION_OFF";
+
 /**
  * Ask for foreground location permission, read the current position, and try to
  * turn it into a readable address. Reverse geocoding is cosmetic, so a failure
@@ -15,7 +18,7 @@ export type DeviceLocation = {
 export async function detectCurrentLocation(): Promise<DeviceLocation> {
   const { status } = await Location.requestForegroundPermissionsAsync();
   if (status !== "granted") {
-    throw new Error("Location permission is off. Allow location, or choose a pickup point instead.");
+    throw Object.assign(new Error("Location permission is off. Allow location, or choose a pickup point instead."), { code: LOCATION_OFF });
   }
 
   const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });

@@ -1,5 +1,5 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { AmountText, AppButton, AppCard, AppStack, AppText, colors, radius, spacing, StateView } from "@nolsaf/native-ui";
+import { AmountText, AppButton, AppCard, AppStack, AppText, colors, radius, SafeScreen, spacing, StateView } from "@nolsaf/native-ui";
 import { ArrowLeft, FileText } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
@@ -73,7 +73,7 @@ export function PayoutsScreen({ navigation }: Props) {
   );
 
   return (
-    <View style={styles.root}>
+    <SafeScreen scroll={false} padded={false} contentStyle={styles.root}>
       <View style={styles.headerRow}>
         <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
           <ArrowLeft color={colors.ink} size={22} />
@@ -133,7 +133,7 @@ export function PayoutsScreen({ navigation }: Props) {
           </AppStack>
         )}
       </ScrollView>
-    </View>
+    </SafeScreen>
   );
 }
 
@@ -147,12 +147,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[3],
     paddingHorizontal: spacing[4],
-    paddingTop: spacing[4]
+    paddingTop: spacing[2],
+    paddingBottom: spacing[2]
   },
   backButton: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,

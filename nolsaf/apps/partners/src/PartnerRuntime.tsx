@@ -1,4 +1,4 @@
-import { AppButton, AppText } from "@nolsaf/native-ui";
+import { AppButton, AppText, reportCrash } from "@nolsaf/native-ui";
 import { AlertTriangle, CloudOff, RefreshCw } from "lucide-react-native";
 import { Component, useEffect, useState, type ErrorInfo, type PropsWithChildren } from "react";
 import { ActivityIndicator, AppState, StyleSheet, View } from "react-native";
@@ -6,7 +6,7 @@ import { connectionSnapshot, subscribeConnection } from "../../../packages/nativ
 export class PartnerErrorBoundary extends Component<PropsWithChildren, { failed: boolean; revision: number }> {
   state = { failed: false, revision: 0 };
   static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch(_error: Error, _info: ErrorInfo) { console.warn("[partners] Screen rendering failed; recovery is available."); }
+  componentDidCatch(error: Error, info: ErrorInfo) { console.warn("[partners] Screen rendering failed; recovery is available."); reportCrash(error, { componentStack: info.componentStack }); }
   render() {
     if (this.state.failed) return <View style={s.failure}><AlertTriangle size={31} color="#9A693D" /><AppText variant="titleSm" weight="bold">Let’s reopen your workspace</AppText><AppText style={s.body}>This screen could not display. Your saved records are held by NoLSAF. Reopen it, then check any change that was being saved.</AppText><AppButton title="Reopen workspace" onPress={() => this.setState(previous => ({ failed: false, revision: previous.revision + 1 }))} /></View>;
     return <View key={this.state.revision} style={{ flex: 1 }}>{this.props.children}</View>;

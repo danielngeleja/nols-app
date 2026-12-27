@@ -17,11 +17,9 @@ const actions = [
   { kind: "VISIT", title: "Visit", Icon: Footprints },
 ] as const;
 
-export function LongStayEnquiryActions({ token, property, available, closedMessage, onSignIn }: {
+export function LongStayEnquiryActions({ token, property, onSignIn }: {
   token?: string | null;
   property: string;
-  available: boolean;
-  closedMessage?: string;
   onSignIn: () => void;
 }) {
   const bottom = useSheetBottomInset(spacing[3]);
@@ -107,14 +105,13 @@ export function LongStayEnquiryActions({ token, property, available, closedMessa
     <>
       <View style={styles.actions}>
         {actions.map(({ kind: value, title, Icon }) => (
-          <Pressable key={value} style={({ pressed }) => [styles.action, !available && styles.actionDisabled, pressed && styles.pressed]}
-            accessibilityRole="button" disabled={!available} accessibilityState={{ disabled: !available }} onPress={() => open(value)}>
-            <Icon size={18} color={available ? colors.primary : colors.softText} />
-            <AppText variant="bodySmall" weight="bold" tone={available ? "primary" : "muted"}>{title}</AppText>
+          <Pressable key={value} style={({ pressed }) => [styles.action, pressed && styles.pressed]}
+            accessibilityRole="button" onPress={() => open(value)}>
+            <Icon size={18} color={colors.primary} />
+            <AppText variant="bodySmall" weight="bold" tone="primary">{title}</AppText>
           </Pressable>
         ))}
       </View>
-      {!available && closedMessage ? <AppText variant="caption" tone="muted">{closedMessage}</AppText> : null}
       <SheetModal visible={kind !== null} onRequestClose={close}>
         <View style={styles.overlay}>
           <Pressable accessible={false} style={styles.backdrop} onPress={close} />
@@ -221,7 +218,6 @@ function Choice({ label, selected, onPress }: { label: string; selected: boolean
 const styles = StyleSheet.create({
   actions: { flexDirection: "row", gap: spacing[2] },
   action: { flex: 1, minHeight: 46, paddingHorizontal: spacing[1], alignItems: "center", justifyContent: "center", flexDirection: "row", gap: spacing[1], borderWidth: 1, borderColor: colors.brand[100], backgroundColor: colors.brand[50], borderRadius: radius.sm },
-  actionDisabled: { backgroundColor: colors.surface, borderColor: colors.border },
   pressed: { opacity: 0.7 },
   overlay: { flex: 1, justifyContent: "flex-end" },
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(2, 6, 23, 0.44)" },

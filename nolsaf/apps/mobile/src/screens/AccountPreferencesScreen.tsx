@@ -7,7 +7,7 @@ import { StyleSheet } from "react-native";
 import { useAuth } from "../auth";
 import { deleteMyAccount, fetchNotificationPreferences, updateNotificationPreferences } from "../accountPreferences";
 import { NotificationPreferences } from "../accountPreferences/types";
-import { AppButton, AppCard, AppInput, AppStack, AppText, ConfirmSheet, CurrencySelector, SafeScreen, ScreenHeader, SheetModal, useSheetBottomInset } from "../components";
+import { PageLoading, AppButton, AppCard, AppInput, AppStack, AppText, ConfirmSheet, CurrencySelector, SafeScreen, ScreenHeader, SheetModal, useSheetBottomInset } from "../components";
 import { RootStackParamList } from "../navigation/types";
 import { colors, radius, shadows, spacing } from "../theme";
 
@@ -111,7 +111,7 @@ export function AccountPreferencesScreen({ navigation }: Props) {
             Notifications
           </AppText>
           {loading || !prefs ? (
-            <ActivityIndicator color={colors.primary} style={styles.loader} />
+            <PageLoading label="Loading your settings" />
           ) : (
             <View style={styles.toggleList}>
               {TOGGLES.map(({ key, Icon, title, description }) => (
@@ -236,9 +236,6 @@ const styles = StyleSheet.create({
   },
   section: {
     gap: spacing[3]
-  },
-  loader: {
-    paddingVertical: spacing[4]
   },
   toggleList: {
     gap: spacing[3]

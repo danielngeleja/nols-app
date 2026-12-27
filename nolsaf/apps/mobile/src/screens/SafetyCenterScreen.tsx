@@ -1,84 +1,82 @@
+import { useFocusEffect } from "@react-navigation/native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { AlertTriangle, CalendarClock, ExternalLink, Mail, MapPin, Phone, Share2, ShieldCheck, Siren, UsersRound } from "lucide-react-native";
-import { useCallback, useEffect, useState } from "react";
+import { Ambulance, ArrowLeft, BedDouble, CarFront, CloudLightning, Flame, Mail, MessageCircle, Phone, Route as RouteIcon, Share2, Siren, UsersRound } from "lucide-react-native";
+import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Linking, Pressable, Share, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
-import { AppButton, AppCard, AppText, SafeScreen, ScreenHeader, StateView } from "../components";
+import { AppText, LoadProblem, SafeScreen } from "../components";
+import { PoliceCall } from "../components/PoliceCall";
+import { Way } from "../components/RideCard";
 import { RootStackParamList } from "../navigation/types";
-import { colors, radius, shadows, spacing } from "../theme";
-import { createTripShare, fetchTripSafety, revokeTripShare, type SafetyTrip, type TripSafetyResponse } from "../tripSafety";
+import { placeName } from "../properties/placeWords";
+import { colors, radius, spacing } from "../theme";
+import { rideWhen, whatsappNumber } from "../transport";
+import { createTripShare, emergencyNumbers, type EmergencyKind, fetchTripSafety, revokeTripShare, type SafetyTrip, type TripSafetyResponse } from "../tripSafety";
 
 type Props = NativeStackScreenProps<RootStackParamList, "SafetyCenter">;
 
-function dateLabel(value?: string | null) {
-  if (!value) return "Time to be confirmed";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
+const HELP: Record<EmergencyKind, typeof Phone> = { police: Siren, fire: Flame, ambulance: Ambulance, disaster: CloudLightning, other: Phone };
+const TRIPS: Record<SafetyTrip["serviceKind"], { name: string; Icon: typeof Phone }> = {
+  STAY: { name: "Stay", Icon: BedDouble }, TOUR: { name: "Tour", Icon: RouteIcon }, GROUP_STAY: { name: "Group stay", Icon: UsersRound }, RIDE: { name: "Ride", Icon: CarFront }
+};
+const keyOf = (trip: SafetyTrip) => `${trip.serviceKind}:${trip.serviceId}`;
+const dial = (phone: string) => phone.replace(/[^+\d]/g, "");
 
-function serviceLabel(kind: SafetyTrip["serviceKind"]) {
-  return kind === "GROUP_STAY" ? "Group stay" : kind.charAt(0) + kind.slice(1).toLowerCase();
-}
+/** The phone may have no app for it; the number is then shown so nobody is left without it. */
+const open = (url: string, shown: string) => void Linking.openURL(url).catch(() => Alert.alert("Could not open", shown));
 
 export function SafetyCenterScreen({ navigation }: Props) {
   const { token } = useAuth();
   const [data, setData] = useState<TripSafetyResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [sharingId, setSharingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const turn = useRef(0);
 
   const load = useCallback(async () => {
     if (!token) return;
-    setLoading(true);
-    setError(null);
+    const mine = ++turn.current;
+    setFailed(false);
     try {
-      setData(await fetchTripSafety(token));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load safety information.");
-    } finally {
-      setLoading(false);
+      const next = await fetchTripSafety(token);
+      if (mine === turn.current) setData(next);
+    } catch {
+      if (mine === turn.current) setFailed(true);
     }
   }, [token]);
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
 
-  useEffect(() => { void load(); }, [load]);
-
-  const shareTrip = async (trip: SafetyTrip) => {
-    if (!token) return;
-    const key = `${trip.serviceKind}:${trip.serviceId}`;
-    setSharingId(key);
-    try {
-      const result = await createTripShare(token, trip);
-      setData((current) => current ? {
-        ...current,
-        trips: current.trips.map((item) => item.serviceKind === trip.serviceKind && item.serviceId === trip.serviceId
-          ? { ...item, activeShare: { token: result.token, url: result.url, expiresAt: result.expiresAt } }
-          : item),
-      } : current);
-      await Share.share({
-        title: `Follow my ${serviceLabel(trip.serviceKind).toLowerCase()}`,
-        message: `I am sharing my active NoLSAF trip for safety. Open the secure live link: ${result.url}`,
-        url: result.url,
-      });
-    } catch (cause) {
-      Alert.alert("Share my trip", cause instanceof Error ? cause.message : "Could not create the secure trip link.");
-    } finally {
-      setSharingId(null);
-    }
+  const setShare = (trip: SafetyTrip, activeShare: SafetyTrip["activeShare"]) => {
+    turn.current += 1;
+    setData((now) => now && { ...now, trips: now.trips.map((one) => (keyOf(one) === keyOf(trip) ? { ...one, activeShare } : one)) });
   };
 
-  const turnOffShare = async (trip: SafetyTrip) => {
-    if (!token || !trip.activeShare) return;
+  async function share(trip: SafetyTrip) {
+    if (!token || busy) return;
+    setBusy(keyOf(trip));
+    try {
+      const link = await createTripShare(token, { serviceKind: trip.serviceKind, serviceId: trip.serviceId });
+      setShare(trip, { token: link.token, url: link.url, expiresAt: link.expiresAt });
+      await Share.share({ title: "My NoLSAF trip", message: `Follow my trip with NoLSAF: ${link.url}`, url: link.url });
+    } catch (cause) {
+      Alert.alert("Share my trip", cause instanceof Error ? cause.message : "We could not make the link. Please try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function stop(trip: SafetyTrip) {
+    if (!token || busy || !trip.activeShare) return;
+    setBusy(keyOf(trip));
     try {
       await revokeTripShare(token, trip.activeShare.token);
-      setData((current) => current ? {
-        ...current,
-        trips: current.trips.map((item) => item.serviceKind === trip.serviceKind && item.serviceId === trip.serviceId ? { ...item, activeShare: null } : item),
-      } : current);
+      setShare(trip, null);
     } catch (cause) {
-      Alert.alert("Turn off trip link", cause instanceof Error ? cause.message : "Could not turn off this link.");
+      Alert.alert("Stop sharing", cause instanceof Error ? cause.message : "The link is still on. Please try again.");
+    } finally {
+      setBusy(null);
     }
-  };
+  }
 
   const openTrip = (trip: SafetyTrip) => {
     if (trip.serviceKind === "STAY") navigation.navigate("MyBookings");
@@ -87,97 +85,125 @@ export function SafetyCenterScreen({ navigation }: Props) {
     else navigation.navigate("RideDetail", { id: trip.serviceId });
   };
 
-  if (loading) return <SafeScreen><View style={styles.loading}><ActivityIndicator color={colors.primary} /><AppText variant="bodySmall" tone="muted">Checking support contacts and your active trips.</AppText></View></SafeScreen>;
-  if (error || !data) return <SafeScreen><StateView title="Safety information unavailable" message={error || "Try again."} actionLabel="Retry" onAction={() => void load()} /></SafeScreen>;
+  const numbers = emergencyNumbers(data?.emergencyContacts);
+  const police = numbers.find((one) => one.kind === "police")!;
+  const others = numbers.filter((one) => one !== police);
+  const phone = data?.support.phone ? dial(data.support.phone) : "";
+  const email = data?.support.email ?? "";
 
-  const supportPhone = String(data.support.phone || "").replace(/[^+\d]/g, "");
-  const whatsappPhone = supportPhone.replace(/^\+/, "");
   return (
-    <SafeScreen contentStyle={styles.screen}>
-      <ScreenHeader title="Safety & trip assistance" subtitle="Emergency contacts and secure trip sharing in one place." onBack={() => navigation.goBack()} />
+    <SafeScreen padded={false} contentStyle={styles.page}>
+      <View style={styles.head}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={6} onPress={() => navigation.goBack()} style={({ pressed }) => [styles.back, pressed && styles.dim]}>
+          <ArrowLeft color={colors.ink} size={22} />
+        </Pressable>
+        <AppText accessibilityRole="header" variant="titleSm" weight="bold">Safety and help</AppText>
+      </View>
 
-      <AppCard style={styles.hero}>
-        <View style={styles.heroIcon}><ShieldCheck color={colors.white} size={26} /></View>
-        <View style={styles.flex}>
-          <AppText variant="titleSm" weight="extraBold" tone="inverse">Help stays close</AppText>
-          <AppText variant="bodySmall" style={styles.heroText}>Call emergency services first when there is immediate danger, then contact your provider and NoLSAF.</AppText>
+      <View style={styles.part}>
+        <AppText variant="bodySmall" weight="bold">In danger? Call now.</AppText>
+        <PoliceCall number={police.phone} />
+        <View style={styles.strip}>
+          {others.map((one, i) => {
+            const Icon = HELP[one.kind];
+            return (
+              <Pressable key={`${one.kind}${one.phone}`} accessibilityRole="button" accessibilityLabel={`Call ${one.name}, ${one.phone}`} onPress={() => open(`tel:${dial(one.phone)}`, `Dial ${one.phone}`)}
+                style={({ pressed }) => [styles.number, i > 0 && styles.split, pressed && styles.touched]}>
+                <Icon color={colors.primary} size={20} />
+                <AppText variant="titleSm" weight="bold">{one.phone}</AppText>
+                <AppText variant="caption" tone="muted" numberOfLines={1}>{one.name}</AppText>
+              </Pressable>
+            );
+          })}
         </View>
-      </AppCard>
+      </View>
 
-      <SectionTitle Icon={Siren} title="Local emergency numbers" />
-      <AppCard style={styles.card}>
-        {data.emergencyContacts.map((contact, index) => (
-          <ContactRow key={`${contact.country}:${contact.phone}:${contact.label}`} title={contact.label} subtitle={contact.country} value={contact.phone} last={index === data.emergencyContacts.length - 1} onPress={() => Linking.openURL(`tel:${contact.phone}`)} />
-        ))}
-      </AppCard>
+      {token && !data && !failed ? <ActivityIndicator accessibilityLabel="Loading NoLSAF contacts and your trips" color={colors.primary} /> : null}
+      {failed ? <LoadProblem slim what={data ? "The latest" : "NoLSAF contacts and your trips"} onRetry={() => void load()} /> : null}
 
-      <SectionTitle Icon={Phone} title="NoLSAF support" />
-      <AppCard style={styles.card}>
-        {supportPhone ? <ContactRow title="Call support" subtitle="Booking and safety assistance" value={supportPhone} onPress={() => Linking.openURL(`tel:${supportPhone}`)} /> : null}
-        {whatsappPhone ? <ContactRow title="WhatsApp support" subtitle="Send the booking reference and issue" value={supportPhone} onPress={() => Linking.openURL(`https://wa.me/${whatsappPhone}`)} /> : null}
-        {data.support.email ? <ContactRow title="Email support" subtitle="Non-urgent assistance" value={data.support.email} last onPress={() => Linking.openURL(`mailto:${data.support.email}`)} /> : null}
-      </AppCard>
+      {phone || email ? (
+        <View style={styles.part}>
+          <View>
+            <AppText accessibilityRole="header" variant="body" weight="bold">Talk to NoLSAF</AppText>
+            <AppText variant="label" tone="muted">Have your booking reference ready and we find your trip faster.</AppText>
+          </View>
+          <View style={styles.ways}>
+            {phone ? <Way Icon={Phone} name="Call" strong onPress={() => open(`tel:${phone}`, phone)} /> : null}
+            {phone ? <Way Icon={MessageCircle} name="WhatsApp" onPress={() => open(`https://wa.me/${whatsappNumber(phone)}`, phone)} /> : null}
+            {email ? <Way Icon={Mail} name="Email" onPress={() => open(`mailto:${email}`, email)} /> : null}
+          </View>
+          <AppText selectable variant="label" tone="muted">{[phone, email].filter(Boolean).join("  ·  ")}</AppText>
+        </View>
+      ) : null}
 
-      <SectionTitle Icon={Share2} title="Share my trip" />
-      <AppText variant="bodySmall" tone="muted" style={styles.sectionCopy}>Share a secure live link with someone you trust. It expires automatically and excludes payment details, documents, access codes, passenger rosters and live location.</AppText>
-      {data.trips.length ? data.trips.map((trip) => {
-        const key = `${trip.serviceKind}:${trip.serviceId}`;
-        return (
-          <AppCard key={key} style={styles.tripCard}>
-            <View style={styles.tripTop}>
-              <View style={styles.kindPill}><AppText variant="caption" weight="extraBold" tone="primary">{serviceLabel(trip.serviceKind)}</AppText></View>
-              <AppText variant="caption" weight="bold" tone="success">{trip.status.replace(/_/g, " ")}</AppText>
+      {data ? (
+        <View style={styles.part}>
+          <View>
+            <AppText accessibilityRole="header" variant="body" weight="bold">Let someone follow your trip</AppText>
+            <AppText variant="label" tone="muted">They see where and when. They never see payments, codes or where you are standing.</AppText>
+          </View>
+          {data.trips.length ? (
+            <View>
+              {data.trips.map((trip, i) => {
+                const { name, Icon } = TRIPS[trip.serviceKind];
+                const key = keyOf(trip);
+                const on = trip.activeShare;
+                const theirs = trip.provider?.phone;
+                return (
+                  <View key={key} style={styles.trip}>
+                    <View style={styles.rail}>
+                      <View style={[styles.mark, on && styles.markOn]}><Icon color={on ? colors.white : colors.primary} size={16} /></View>
+                      {i < data.trips.length - 1 ? <View style={styles.line} /> : null}
+                    </View>
+                    <View style={styles.words}>
+                      <Pressable accessibilityRole="button" accessibilityLabel={`Open ${name}, ${trip.title}`} onPress={() => openTrip(trip)} style={({ pressed }) => pressed && styles.dim}>
+                        <AppText variant="bodySmall" weight="bold" numberOfLines={1}>{placeName(trip.title)}</AppText>
+                        <AppText variant="caption" tone="muted" numberOfLines={1}>{`${name}, ${rideWhen(trip.startAt ? Date.parse(trip.startAt) : NaN)}`}</AppText>
+                      </Pressable>
+                      {on ? <AppText variant="caption" weight="semiBold" tone="primary">{`Shared until ${rideWhen(Date.parse(on.expiresAt))}`}</AppText> : null}
+                      <View style={styles.links}>
+                        <Link name={busy === key ? "One moment" : on ? "Share again" : "Share"} Icon={Share2} off={Boolean(busy)} onPress={() => void share(trip)} />
+                        {on ? <Link name="Stop sharing" off={Boolean(busy)} onPress={() => void stop(trip)} /> : null}
+                        {theirs ? <Link name={trip.serviceKind === "RIDE" ? "Call driver" : trip.serviceKind === "TOUR" ? "Call operator" : "Call the stay"} Icon={Phone} onPress={() => open(`tel:${dial(theirs)}`, theirs)} /> : null}
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
             </View>
-            <AppText variant="titleSm" weight="extraBold">{trip.title}</AppText>
-            {trip.destination ? <View style={styles.meta}><MapPin color={colors.softText} size={14} /><AppText variant="bodySmall" tone="muted" style={styles.flex}>{trip.destination}</AppText></View> : null}
-            <View style={styles.meta}><CalendarClock color={colors.softText} size={14} /><AppText variant="bodySmall" tone="muted">{dateLabel(trip.startAt)}</AppText></View>
-            {trip.provider?.phone ? <Pressable onPress={() => Linking.openURL(`tel:${String(trip.provider.phone).replace(/[^+\d]/g, "")}`)} style={styles.provider}><Phone color={colors.primary} size={14} /><AppText variant="bodySmall" weight="bold" tone="primary">{trip.provider.name || "Provider"}: {trip.provider.phone}</AppText></Pressable> : <AppText variant="caption" tone="muted">Provider emergency contact is not published; use NoLSAF support.</AppText>}
-            <View style={styles.actions}>
-              <AppButton title="Open trip" variant="secondary" icon={<ExternalLink color={colors.primary} size={16} />} onPress={() => openTrip(trip)} style={styles.flex} />
-              <AppButton title={sharingId === key ? "Creating link…" : "Share safely"} icon={<Share2 color={colors.white} size={16} />} onPress={() => shareTrip(trip)} disabled={Boolean(sharingId)} loading={sharingId === key} style={styles.flex} />
-            </View>
-            {trip.activeShare ? <Pressable accessibilityRole="button" onPress={() => void turnOffShare(trip)} style={styles.revoke}><AppText variant="caption" weight="bold" tone="danger">Turn off shared link</AppText></Pressable> : null}
-          </AppCard>
-        );
-      }) : <AppCard style={styles.empty}><UsersRound color={colors.softText} size={24} /><AppText variant="bodySmall" tone="muted" style={styles.center}>Your upcoming paid stays, tours, group stays and rides will appear here.</AppText></AppCard>}
-
-      <AppCard style={styles.warning}>
-        <AlertTriangle color="#a16207" size={20} />
-        <AppText variant="caption" style={styles.warningText}>A shared link helps trusted contacts follow the planned service. It is not a replacement for calling local emergency services.</AppText>
-      </AppCard>
+          ) : <AppText variant="bodySmall" tone="muted">When you have a trip ahead, you can share it here.</AppText>}
+        </View>
+      ) : null}
     </SafeScreen>
   );
 }
 
-function SectionTitle({ Icon, title }: { Icon: typeof Phone; title: string }) {
-  return <View style={styles.sectionTitle}><Icon color={colors.primary} size={19} /><AppText variant="titleSm" weight="extraBold">{title}</AppText></View>;
-}
-
-function ContactRow({ title, subtitle, value, onPress, last = false }: { title: string; subtitle: string; value: string; onPress: () => void; last?: boolean }) {
-  return <Pressable accessibilityRole="button" onPress={onPress} style={[styles.contactRow, !last && styles.divider]}><View style={styles.flex}><AppText variant="bodySmall" weight="extraBold">{title}</AppText><AppText variant="caption" tone="muted">{subtitle}</AppText></View><AppText variant="bodySmall" weight="extraBold" tone="primary">{value}</AppText></Pressable>;
+function Link({ name, Icon, off, onPress }: { name: string; Icon?: typeof Phone; off?: boolean; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ disabled: Boolean(off) }} disabled={off} hitSlop={6} onPress={onPress} style={({ pressed }) => [styles.link, (pressed || off) && styles.dim]}>
+      {Icon ? <Icon color={colors.primary} size={15} /> : null}
+      <AppText variant="label" weight="semiBold" tone="primary">{name}</AppText>
+    </Pressable>
+  );
 }
 
 const styles = StyleSheet.create({
-  screen: { padding: spacing[4], paddingBottom: spacing[8] },
-  flex: { flex: 1 },
-  hero: { flexDirection: "row", gap: spacing[3], alignItems: "center", backgroundColor: "#064e3b", borderColor: "#064e3b", ...shadows.card },
-  heroIcon: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.14)" },
-  heroText: { color: "rgba(255,255,255,0.8)", marginTop: 3 },
-  sectionTitle: { flexDirection: "row", alignItems: "center", gap: spacing[2], marginTop: spacing[5], marginBottom: spacing[2] },
-  sectionCopy: { marginBottom: spacing[3] },
-  card: { paddingVertical: 0 },
-  contactRow: { minHeight: 66, flexDirection: "row", alignItems: "center", gap: spacing[3], paddingVertical: spacing[3] },
-  divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
-  tripCard: { marginBottom: spacing[3], gap: spacing[2], ...shadows.card },
-  tripTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  kindPill: { paddingHorizontal: spacing[2], paddingVertical: 5, borderRadius: radius.full, backgroundColor: colors.brand[50] },
-  meta: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
-  provider: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingVertical: spacing[1] },
-  actions: { flexDirection: "row", gap: spacing[2], marginTop: spacing[2] },
-  revoke: { alignSelf: "center", paddingHorizontal: spacing[3], paddingVertical: spacing[2] },
-  empty: { alignItems: "center", gap: spacing[2], paddingVertical: spacing[5] },
-  center: { textAlign: "center" },
-  warning: { marginTop: spacing[4], flexDirection: "row", gap: spacing[3], backgroundColor: "#fffbeb", borderColor: "#fde68a" },
-  warningText: { color: "#854d0e", flex: 1 },
-  loading: { minHeight: 320, alignItems: "center", justifyContent: "center", gap: spacing[3] },
+  page: { gap: spacing[5], paddingHorizontal: spacing[4], paddingTop: spacing[2], paddingBottom: spacing[8] },
+  head: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  back: { width: 36, height: 44, justifyContent: "center" },
+  dim: { opacity: 0.55 },
+  part: { gap: spacing[3] },
+  strip: { flexDirection: "row", borderRadius: 10, borderWidth: 1, borderColor: colors.brand[200], backgroundColor: colors.card, overflow: "hidden" },
+  number: { flex: 1, minWidth: 0, alignItems: "center", gap: 2, paddingVertical: spacing[3], paddingHorizontal: 4 },
+  split: { borderLeftWidth: 1, borderColor: colors.brand[100] },
+  touched: { backgroundColor: colors.brand[50] },
+  ways: { flexDirection: "row", gap: spacing[2] },
+  trip: { flexDirection: "row", gap: spacing[3] },
+  rail: { width: 32, alignItems: "center" },
+  mark: { width: 32, height: 32, borderRadius: radius.sm, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.brand[200], backgroundColor: colors.card },
+  markOn: { borderColor: colors.primary, backgroundColor: colors.primary },
+  line: { flex: 1, width: 2, backgroundColor: colors.brand[100] },
+  words: { flex: 1, minWidth: 0, gap: 2, paddingBottom: spacing[4] },
+  links: { flexDirection: "row", flexWrap: "wrap", columnGap: spacing[4] },
+  link: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: 6 }
 });

@@ -1,58 +1,41 @@
-import { RefreshCcw } from "lucide-react-native";
-import { StyleSheet, View } from "react-native";
+import { ChevronRight, type LucideIcon } from "lucide-react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
-import { colors, radius, spacing } from "../theme";
-import { AppButton } from "./AppButton";
+import { colors, spacing } from "../theme";
 import { AppText } from "./AppText";
 
 type StateViewProps = {
+  /** What would be here. */
+  Icon: LucideIcon;
   title: string;
   message?: string;
   actionLabel?: string;
   onAction?: () => void;
 };
 
-export function StateView({ title, message, actionLabel, onAction }: StateViewProps) {
+/** Nothing here yet, or nothing left to do. Something that did not load is a LoadProblem. */
+export function StateView({ Icon, title, message, actionLabel, onAction }: StateViewProps) {
   return (
     <View style={styles.wrap}>
-      <View style={styles.mark}>
-        <RefreshCcw color={colors.primary} size={22} />
+      <Icon color={colors.primary} size={30} strokeWidth={1.6} />
+      <View style={styles.words}>
+        <AppText accessibilityRole="header" variant="body" weight="semiBold" style={styles.center}>{title}</AppText>
+        {message ? <AppText variant="label" tone="muted" style={styles.center}>{message}</AppText> : null}
       </View>
-      <AppText variant="titleSm" weight="bold" style={styles.center}>
-        {title}
-      </AppText>
-      {message ? (
-        <AppText variant="bodySmall" tone="muted" style={styles.center}>
-          {message}
-        </AppText>
-      ) : null}
       {actionLabel && onAction ? (
-        <AppButton title={actionLabel} variant="secondary" onPress={() => onAction()} />
+        <Pressable accessibilityRole="button" onPress={() => onAction()} style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+          <AppText variant="bodySmall" weight="semiBold" tone="primary">{actionLabel}</AppText>
+          <ChevronRight color={colors.primary} size={16} />
+        </Pressable>
       ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: {
-    minWidth: 0,
-    alignItems: "center",
-    gap: spacing[3],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[5]
-  },
-  mark: {
-    width: 52,
-    height: 52,
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[50],
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  center: {
-    textAlign: "center"
-  }
+  wrap: { alignSelf: "center", alignItems: "center", gap: spacing[2], maxWidth: 320, paddingVertical: spacing[6], paddingHorizontal: spacing[4] },
+  words: { gap: 3 },
+  center: { textAlign: "center" },
+  action: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: spacing[2] },
+  pressed: { opacity: 0.55 }
 });

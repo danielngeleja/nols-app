@@ -51,7 +51,6 @@ import {
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
-  ActivityIndicator,
   Animated,
   Easing,
   LayoutAnimation,
@@ -63,7 +62,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AppText, PhotoScrim, RemoteImage, SafeScreen, StateView } from "../components";
+import { LoadProblem, PageLoading, AppText, PhotoScrim, RemoteImage, SafeScreen } from "../components";
 import { PhotoTour } from "../components/PhotoTour";
 import { packedOf, tripLength } from "../components/tripInsights";
 import { RootStackParamList } from "../navigation/types";
@@ -259,10 +258,7 @@ export function TourOperatorScreen({ route, navigation }: Props) {
     return (
       <SafeScreen>
         <View style={styles.loadingCenter}>
-          <ActivityIndicator color={colors.primary} />
-          <AppText variant="bodySmall" tone="muted">
-            Loading operator...
-          </AppText>
+          <PageLoading label="Loading operator" />
         </View>
       </SafeScreen>
     );
@@ -275,7 +271,7 @@ export function TourOperatorScreen({ route, navigation }: Props) {
           <ArrowLeft color={colors.ink} size={20} />
         </Pressable>
         <View style={styles.stateWrap}>
-          <StateView title="Could not load operator" message={error || "Operator not found."} actionLabel="Try again" onAction={() => load()} />
+          <LoadProblem what="This operator" message={error || "Operator not found."} onRetry={() => load()} />
         </View>
       </SafeScreen>
     );

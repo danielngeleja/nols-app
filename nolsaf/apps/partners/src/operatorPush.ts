@@ -19,7 +19,7 @@ export async function configureOperatorPush(token: string, ask: boolean, isCurre
 export async function registerOperatorPushWith(sdk: typeof Notifications, token: string, ask: boolean, isCurrent: () => boolean, projectId: string, platform: string): Promise<PushState> {
   const service = await apiRequest<{ok:boolean;serviceReady:boolean}>("/api/agent/push-devices/status",{token});
   if (!service?.ok || !service.serviceReady) return "configuration";
-  if (platform === "android") await sdk.setNotificationChannelAsync("updates",{name:"NoLSAF updates",importance:sdk.AndroidImportance.DEFAULT,sound:"default"});
+  if (platform === "android") await sdk.setNotificationChannelAsync("updates",{name:"NoLSAF updates",importance:sdk.AndroidImportance.DEFAULT});
   let permission=await sdk.getPermissionsAsync();
   if(!permission.granted && ask && permission.canAskAgain && isCurrent()) permission=await sdk.requestPermissionsAsync();
   if(!permission.granted)return permission.canAskAgain?"disabled":"denied";

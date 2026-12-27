@@ -2,28 +2,26 @@ import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
   AmountText,
   AppButton,
-  AppCard,
   AppInput,
   AppStack,
   AppText,
   colors,
   radius,
-  ResponsiveRow,
   SafeScreen,
   shadows,
   spacing,
   StateView
 } from "@nolsaf/native-ui";
-import { AlertTriangle, Bell, Car, Clock, Info, MapPin, Settings, Star, Sparkles, TrendingUp } from "lucide-react-native";
+import { AlertTriangle, Bell, Car, Info, Sparkles } from "lucide-react-native";
 import * as Location from "expo-location";
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { Alert, AppState, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth/AuthProvider";
 import { AvailabilitySwitch } from "../components/AvailabilitySwitch";
 import { DriverBottomNav } from "../components/DriverBottomNav";
-import { EarningsLineChart } from "../components/EarningsLineChart";
-import { fetchAvailability, fetchDashboard, fetchGoals, fetchNotifications, saveGoals, sendLocationPing, setAvailability } from "../driver/driverApi";
+import { WeeklyEarningsBars } from "../components/WeeklyEarningsBars";
+import { fetchAvailability, fetchDashboard, fetchGoals, fetchLocationStatus, fetchNotifications, saveGoals, sendLocationPing, setAvailability } from "../driver/driverApi";
 import { DashboardResponse, DriverGoals } from "../driver/types";
 import { useDriverSocket } from "../hooks/useDriverSocket";
 import { stopBackgroundLocation } from "../lib/backgroundLocationTask";
@@ -34,9 +32,12 @@ type Props = NativeStackScreenProps<RootStackParamList, "Home">;
 
 export function DashboardScreen({ navigation }: Props) {
   const { user, token } = useAuth();
+  const driverId = user?.id;
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
   const [available, setAvailableState] = useState(false);
   const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [locationRefreshing, setLocationRefreshing] = useState(false);
+  const [locationSync, setLocationSync] = useState<{ lastPingAt: string | null; accuracyM: number | null; error: boolean }>({ lastPingAt: null, accuracyM: null, error: false });
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -51,7 +52,7 @@ export function DashboardScreen({ navigation }: Props) {
 
   const load = useCallback(
     async (mode: "initial" | "refresh" = "initial") => {
-      if (!token) {
+      if (!token || !driverId) {
         setError("Please sign in to view your dashboard.");
         setLoading(false);
         return;
@@ -60,14 +61,16 @@ export function DashboardScreen({ navigation }: Props) {
       else setLoading(true);
       setError(null);
       try {
-        const [dashboardData, availabilityData, notificationsData] = await Promise.all([
+        const [dashboardData, availabilityData, notificationsData, locationData] = await Promise.all([
           fetchDashboard(token),
           fetchAvailability(token),
-          fetchNotifications(token, "unread").catch(() => ({ totalUnread: 0 }))
+          fetchNotifications(token, "unread").catch(() => ({ totalUnread: 0 })),
+          fetchLocationStatus(token, driverId).catch(() => null)
         ]);
         setDashboard(dashboardData);
         setAvailableState(availabilityData.available);
         setUnreadCount(notificationsData.totalUnread ?? 0);
+        setLocationSync({ lastPingAt: locationData?.lastPingAt ?? null, accuracyM: locationData?.accuracyM ?? null, error: !locationData });
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to load your dashboard.");
       } finally {
@@ -75,12 +78,24 @@ export function DashboardScreen({ navigation }: Props) {
         setRefreshing(false);
       }
     },
-    [token]
+    [token, driverId]
   );
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!token || !driverId || !available) return;
+    let mounted = true;
+    const refresh = () => fetchLocationStatus(token, driverId)
+      .then((result) => { if (mounted) setLocationSync({ lastPingAt: result.lastPingAt, accuracyM: result.accuracyM, error: false }); })
+      .catch(() => { if (mounted) setLocationSync((current) => ({ ...current, error: true })); });
+    void refresh();
+    const timer = setInterval(() => void refresh(), 15_000);
+    const appState = AppState.addEventListener("change", (state) => { if (state === "active") void refresh(); });
+    return () => { mounted = false; clearInterval(timer); appState.remove(); };
+  }, [token, driverId, available]);
 
   useDriverSocket({
     "driver:availability:update": () => {
@@ -143,25 +158,51 @@ export function DashboardScreen({ navigation }: Props) {
     }
   }
 
+  async function sendCurrentLocation() {
+    if (!token) throw new Error("Please sign in to share your location.");
+    const permission = await Location.requestForegroundPermissionsAsync();
+    if (permission.status !== "granted") throw new Error("Allow location so dispatch can find you.");
+    const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+    const result = await sendLocationPing(token, {
+      lat: position.coords.latitude,
+      lng: position.coords.longitude,
+      accuracyM: position.coords.accuracy ?? undefined,
+    });
+    if (!result.ok) throw new Error("NoLSAF did not accept this location update.");
+  }
+
+  async function refreshLocation() {
+    if (!token || !driverId || locationRefreshing) return;
+    setLocationRefreshing(true);
+    try {
+      await sendCurrentLocation();
+      const sync = await fetchLocationStatus(token, driverId);
+      if (!sync.lastPingAt) throw new Error("NoLSAF has not recorded your location yet. Please try again.");
+      setLocationSync({ lastPingAt: sync.lastPingAt, accuracyM: sync.accuracyM, error: false });
+    } catch (error) {
+      setLocationSync((current) => ({ ...current, error: true }));
+      Alert.alert("Location not shared", error instanceof Error ? error.message : "Please try again.");
+    } finally {
+      setLocationRefreshing(false);
+    }
+  }
+
   async function toggleAvailability(next: boolean) {
-    if (!token) return;
+    if (!token || !driverId) return;
     setAvailabilityLoading(true);
     try {
-      if (next) {
-        const permission = await Location.requestForegroundPermissionsAsync();
-        if (permission.status !== "granted") throw new Error("Allow location before going Online so dispatch can find you.");
-        const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-        await sendLocationPing(token, {
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-          accuracyM: position.coords.accuracy ?? undefined,
-        });
-      }
+      if (next) await sendCurrentLocation();
       const result = await setAvailability(token, next);
       const confirmed = await fetchAvailability(token);
       if (result.available !== next || confirmed.available !== next) throw new Error("Availability was not saved. Please retry.");
       setAvailableState(confirmed.available);
       requestTrackingSync();
+      if (next) {
+        const sync = await fetchLocationStatus(token, driverId).catch(() => null);
+        setLocationSync({ lastPingAt: sync?.lastPingAt ?? null, accuracyM: sync?.accuracyM ?? null, error: !sync || !sync.lastPingAt });
+      } else {
+        setLocationSync({ lastPingAt: null, accuracyM: null, error: false });
+      }
       if (!next) {
         await stopBackgroundLocation().catch(() => {
           Alert.alert("Location sharing", "Please restart the app to confirm location sharing has stopped.");
@@ -189,7 +230,15 @@ export function DashboardScreen({ navigation }: Props) {
       : dashboard.goalProgress
     : 0;
   const tripsGoal = goals?.trips;
-  const tripsGoalProgress = dashboard && tripsGoal ? Math.min(Math.round((dashboard.todaysRides / tripsGoal) * 100), 100) : null;
+  const greeting = new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening";
+  const lastLocationAt = locationSync.lastPingAt ? new Date(locationSync.lastPingAt).getTime() : NaN;
+  const locationAgeSeconds = Number.isFinite(lastLocationAt) ? Math.max(0, Math.floor((Date.now() - lastLocationAt) / 1000)) : null;
+  const locationState = !available ? "off" : locationSync.error ? "error" : locationAgeSeconds == null ? "waiting" : locationAgeSeconds <= 120 ? "live" : "stale";
+  const locationDetail = locationState === "off" ? "Location sharing paused"
+    : locationState === "error" ? "Could not confirm location with NoLSAF"
+    : locationState === "waiting" ? "Waiting for your first location update"
+    : locationState === "stale" ? `Location not updating · last seen ${Math.ceil((locationAgeSeconds ?? 0) / 60)}m ago`
+    : `Location connected · ${locationAgeSeconds! < 60 ? `${locationAgeSeconds}s` : `${Math.floor(locationAgeSeconds! / 60)}m`} ago${locationSync.accuracyM != null ? ` · ±${Math.round(locationSync.accuracyM)}m` : ""}`;
 
   return (
     <View style={styles.root}>
@@ -201,9 +250,7 @@ export function DashboardScreen({ navigation }: Props) {
         >
           <View style={styles.header}>
             <AppStack gap={1} style={styles.headerText}>
-              <AppText variant="bodySmall" tone="muted">
-                Good to see you,
-              </AppText>
+              <AppText variant="caption" weight="bold" style={styles.greeting}>{greeting.toUpperCase()}</AppText>
               <AppText variant="headline" weight="extraBold" numberOfLines={1}>
                 {firstName}
               </AppText>
@@ -220,191 +267,44 @@ export function DashboardScreen({ navigation }: Props) {
             </Pressable>
           </View>
 
-          <AvailabilitySwitch available={available} loading={availabilityLoading} onToggle={toggleAvailability} />
-
           {loading ? (
-            <View style={styles.stateWrap}>
-              <StateView title="Loading your dashboard" message="Fetching today's stats and trips." />
-            </View>
+            <View style={styles.stateWrap}><StateView title="Loading your dashboard" message="Fetching today's activity." /></View>
           ) : error ? (
-            <View style={styles.stateWrap}>
-              <StateView title="Could not load dashboard" message={error} actionLabel="Try again" onAction={() => load()} />
-            </View>
+            <View style={styles.stateWrap}><StateView title="Could not load dashboard" message={error} actionLabel="Try again" onAction={() => load()} /></View>
           ) : dashboard ? (
-            <AppStack gap={4}>
-              <ResponsiveRow gap={3}>
-                <AppCard style={styles.statCard}>
-                  <AppStack gap={1}>
-                    <View style={styles.goalHeaderRow}>
-                      <AppText variant="caption" tone="muted">
-                        Today's earnings
-                      </AppText>
-                      <Pressable accessibilityRole="button" onPress={openGoalsModal} style={styles.goalEditButton}>
-                        <Settings color={colors.mutedText} size={14} />
-                      </Pressable>
-                    </View>
-                    <AmountText amount={dashboard.todayEarnings} />
-                    <AppText variant="caption" tone="soft">
-                      Goal: {moneyGoal.toLocaleString()} TZS ({goalProgress}%)
-                    </AppText>
-                    {tripsGoal ? (
-                      <AppText variant="caption" tone="soft">
-                        Trips: {dashboard.todaysRides}/{tripsGoal} ({tripsGoalProgress}%)
-                      </AppText>
-                    ) : null}
-                  </AppStack>
-                </AppCard>
-                <AppCard style={styles.statCard}>
-                  <AppStack gap={1}>
-                    <AppText variant="caption" tone="muted">
-                      Today's rides
-                    </AppText>
-                    <AppText variant="title" weight="bold">
-                      {dashboard.todaysRides}
-                    </AppText>
-                    <AppText variant="caption" tone="soft">
-                      Acceptance rate {dashboard.acceptanceRate}%
-                    </AppText>
-                  </AppStack>
-                </AppCard>
-              </ResponsiveRow>
+            <View style={styles.dashboardSections}>
+              <AvailabilitySwitch available={available} loading={availabilityLoading} locationState={locationState} locationDetail={locationDetail} onToggle={toggleAvailability} onRefreshLocation={refreshLocation} locationRefreshing={locationRefreshing} />
+              <View style={styles.todaySummary}>
+                <View style={styles.todayTop}>
+                  <View style={styles.todayEarnings}><AppText variant="caption" weight="bold" style={styles.sectionEyebrow}>EARNED TODAY</AppText><AmountText amount={dashboard.todayEarnings} variant="headline" weight="extraBold" style={styles.todayAmount} /></View>
+                  <View style={styles.todayRides}><AppText variant="caption" weight="bold" style={styles.sectionEyebrow}>RIDES</AppText><AppText variant="headline" weight="extraBold" style={styles.todayRideNumber}>{dashboard.todaysRides}</AppText></View>
+                </View>
+                <View style={styles.goalRow}>
+                  {moneyGoal > 0 ? <View style={styles.goalInfo}><View style={styles.goalTrack}><View style={[styles.goalFill, { width: `${goalProgress}%` }]} /></View><AppText variant="caption" tone="muted">{goalProgress}% of {moneyGoal.toLocaleString()} TZS goal</AppText></View> : <AppText variant="caption" tone="muted">Set a goal for today's earnings</AppText>}
+                  <Pressable accessibilityRole="button" onPress={openGoalsModal}><AppText variant="caption" weight="bold" tone="primary">{moneyGoal > 0 ? "Edit" : "Set goal"}</AppText></Pressable>
+                </View>
+                <View style={styles.todayFoot}>
+                  <AppText variant="caption" tone="muted">Rating <AppText variant="caption" weight="bold">{dashboard.totalReviews ? dashboard.rating.toFixed(1) : "—"}</AppText></AppText>
+                  <View style={styles.footDivider} />
+                  <AppText variant="caption" tone="muted">Acceptance <AppText variant="caption" weight="bold">{dashboard.acceptanceRate}%</AppText></AppText>
+                  {tripsGoal ? <><View style={styles.footDivider} /><AppText variant="caption" tone="muted">Ride goal <AppText variant="caption" weight="bold">{dashboard.todaysRides}/{tripsGoal}</AppText></AppText></> : null}
+                </View>
+              </View>
 
-              <ResponsiveRow gap={3}>
-                <AppCard style={styles.statCard}>
-                  <AppStack gap={1}>
-                    <View style={styles.iconRow}>
-                      <Star color={colors.warning} size={16} />
-                      <AppText variant="caption" tone="muted">
-                        Rating
-                      </AppText>
-                    </View>
-                    <AppText variant="title" weight="bold">
-                      {dashboard.rating.toFixed(1)}
-                    </AppText>
-                    <AppText variant="caption" tone="soft">
-                      {dashboard.totalReviews} reviews
-                    </AppText>
-                  </AppStack>
-                </AppCard>
-                <AppCard style={styles.statCard}>
-                  <AppStack gap={1}>
-                    <View style={styles.iconRow}>
-                      <TrendingUp color={colors.primary} size={16} />
-                      <AppText variant="caption" tone="muted">
-                        Online today
-                      </AppText>
-                    </View>
-                    <AppText variant="title" weight="bold">
-                      {dashboard.onlineHours}h
-                    </AppText>
-                  </AppStack>
-                </AppCard>
-              </ResponsiveRow>
+              <View style={styles.weekSection}>
+                <View style={styles.sectionHeader}><View><AppText variant="caption" weight="bold" style={styles.sectionEyebrow}>EARNINGS TREND</AppText><AppText variant="titleSm" weight="bold">This week in motion</AppText></View><AmountText amount={weeklyEarnings} variant="bodySmall" weight="bold" /></View>
+                <WeeklyEarningsBars data={dashboard.earningsChart} />
+              </View>
 
-              <AppCard>
-                <AppStack gap={3}>
-                  <View style={styles.chartHeaderRow}>
-                    <AppText variant="titleSm" weight="bold">
-                      This week
-                    </AppText>
-                    <AmountText amount={weeklyEarnings} variant="bodySmall" />
-                  </View>
-                  <EarningsLineChart data={dashboard.earningsChart} />
-                </AppStack>
-              </AppCard>
+              {dashboard.peakHours?.active ? <View style={styles.peakBanner}><Sparkles color="#b9efde" size={19} /><View style={{ flex: 1 }}><AppText variant="bodySmall" weight="bold" tone="inverse">Peak hours · {dashboard.peakHours.multiplier}× earnings</AppText><AppText variant="caption" style={styles.peakCaption}>{dashboard.peakHours.start}–{dashboard.peakHours.end} · {dashboard.peakHours.timeLeft} left</AppText></View></View> : null}
 
-              {dashboard.peakHours?.active ? (
-                <AppCard tone="brand">
-                  <View style={styles.peakRow}>
-                    <Sparkles color={colors.white} size={20} />
-                    <AppStack gap={1} style={styles.peakText}>
-                      <AppText variant="bodySmall" weight="bold" tone="inverse">
-                        Peak hours active: {dashboard.peakHours.multiplier}x earnings
-                      </AppText>
-                      <AppText variant="caption" tone="inverse">
-                        {dashboard.peakHours.start} to {dashboard.peakHours.end} - {dashboard.peakHours.timeLeft} left
-                      </AppText>
-                    </AppStack>
-                  </View>
-                </AppCard>
-              ) : null}
+              <View style={styles.listSection}>
+                <View style={styles.sectionHeader}><AppText variant="titleSm" weight="bold">Recent trips</AppText><Pressable accessibilityRole="button" onPress={() => navigation.navigate("History")}><AppText variant="caption" weight="bold" tone="primary">View all</AppText></Pressable></View>
+                {dashboard.recentTrips.length === 0 ? <View style={styles.listEmpty}><Car color={colors.primary} size={20} /><AppText variant="bodySmall" tone="muted" style={{ flex: 1 }}>Your completed trips will appear here.</AppText></View> : <View style={styles.groupedList}>{dashboard.recentTrips.map((trip, index) => <View key={trip.id} style={[styles.tripRow, index > 0 && styles.groupDivider]}><View style={styles.tripIconBubble}><Car color={colors.primary} size={17} /></View><View style={styles.tripText}><AppText variant="bodySmall" weight="bold" numberOfLines={1}>{trip.from}</AppText><AppText variant="caption" tone="muted" numberOfLines={1}>to {trip.to} · {trip.time}{trip.distance !== "N/A" ? ` · ${trip.distance}` : ""}</AppText></View><AmountText amount={trip.amount} variant="caption" weight="bold" tone="primary" /></View>)}</View>}
+              </View>
 
-              <AppStack gap={3}>
-                <AppText variant="titleSm" weight="bold">
-                  Recent trips
-                </AppText>
-                {dashboard.recentTrips.length === 0 ? (
-                  <StateView title="No trips yet today" message="Your completed trips will appear here." />
-                ) : (
-                  <AppStack gap={2}>
-                    {dashboard.recentTrips.map((trip) => (
-                      <AppCard key={trip.id} style={styles.tripCard}>
-                        <View style={styles.tripIconBubble}>
-                          <Car color={colors.primary} size={18} />
-                        </View>
-                        <AppStack gap={1} style={styles.tripText}>
-                          <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
-                            {trip.from}
-                          </AppText>
-                          <AppText variant="caption" tone="muted" numberOfLines={1}>
-                            to {trip.to}
-                          </AppText>
-                          <View style={styles.tripMetaRow}>
-                            <Clock color={colors.softText} size={11} />
-                            <AppText variant="caption" tone="soft">
-                              {trip.time}
-                            </AppText>
-                            {trip.distance !== "N/A" ? (
-                              <>
-                                <View style={styles.tripMetaDot} />
-                                <MapPin color={colors.softText} size={11} />
-                                <AppText variant="caption" tone="soft">
-                                  {trip.distance}
-                                </AppText>
-                              </>
-                            ) : null}
-                          </View>
-                        </AppStack>
-                        <View style={styles.tripAmountBadge}>
-                          <AmountText amount={trip.amount} variant="caption" weight="bold" tone="primary" style={styles.tripAmountText} />
-                        </View>
-                      </AppCard>
-                    ))}
-                  </AppStack>
-                )}
-              </AppStack>
-
-              {dashboard.reminders.length > 0 ? (
-                <AppStack gap={3}>
-                  <AppText variant="titleSm" weight="bold">
-                    Reminders
-                  </AppText>
-                  <AppStack gap={2}>
-                    {dashboard.reminders.map((reminder) => (
-                      <AppCard key={reminder.id} tone={reminder.type === "warning" ? "warning" : "default"}>
-                        <View style={styles.reminderRow}>
-                          {reminder.type === "warning" ? (
-                            <AlertTriangle color={colors.warning} size={18} />
-                          ) : (
-                            <Info color={colors.primary} size={18} />
-                          )}
-                          <AppStack gap={1} style={styles.reminderText}>
-                            <AppText variant="bodySmall">{reminder.message}</AppText>
-                            {reminder.action && reminder.actionLink ? (
-                              <Pressable onPress={() => Linking.openURL(reminder.actionLink!)}>
-                                <AppText variant="caption" weight="bold" tone="primary">
-                                  {reminder.action}
-                                </AppText>
-                              </Pressable>
-                            ) : null}
-                          </AppStack>
-                        </View>
-                      </AppCard>
-                    ))}
-                  </AppStack>
-                </AppStack>
-              ) : null}
-            </AppStack>
+              {dashboard.reminders.length > 0 ? <View style={styles.listSection}><AppText variant="titleSm" weight="bold">Reminders</AppText><View style={styles.groupedList}>{dashboard.reminders.map((reminder, index) => <View key={reminder.id} style={[styles.reminderRow, index > 0 && styles.groupDivider]}>{reminder.type === "warning" ? <AlertTriangle color={colors.warning} size={18} /> : <Info color={colors.primary} size={18} />}<View style={{ flex: 1, gap: 5 }}><AppText variant="bodySmall">{reminder.message}</AppText>{reminder.action && reminder.actionLink ? <Pressable accessibilityRole="button" onPress={() => Linking.openURL(reminder.actionLink!)}><AppText variant="caption" weight="bold" tone="primary">{reminder.action}</AppText></Pressable> : null}</View></View>)}</View></View> : null}
+            </View>
           ) : null}
         </ScrollView>
       </SafeScreen>
@@ -455,14 +355,6 @@ const styles = StyleSheet.create({
     gap: spacing[4],
     paddingBottom: spacing[8]
   },
-  goalHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between"
-  },
-  goalEditButton: {
-    padding: 2
-  },
   goalsOverlay: {
     flex: 1,
     justifyContent: "flex-end",
@@ -502,10 +394,11 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     minWidth: 0
   },
+  greeting: { color: colors.primary, letterSpacing: 1.2, fontSize: 10 },
   bellButton: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,
@@ -532,76 +425,30 @@ const styles = StyleSheet.create({
   stateWrap: {
     marginTop: spacing[2]
   },
-  statCard: {
-    flex: 1,
-    minWidth: 0
-  },
-  iconRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1]
-  },
-  chartHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between"
-  },
-  peakRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3]
-  },
-  peakText: {
-    flexShrink: 1,
-    minWidth: 0
-  },
-  tripCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3]
-  },
-  tripIconBubble: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[50],
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  tripText: {
-    flex: 1,
-    minWidth: 0
-  },
-  tripMetaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    marginTop: 2
-  },
-  tripMetaDot: {
-    width: 3,
-    height: 3,
-    borderRadius: radius.full,
-    backgroundColor: colors.border,
-    marginHorizontal: 2
-  },
-  tripAmountBadge: {
-    flexShrink: 0,
-    backgroundColor: colors.brand[50],
-    borderRadius: radius.full,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[1]
-  },
-  tripAmountText: {
-    fontSize: 12
-  },
-  reminderRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: spacing[3]
-  },
-  reminderText: {
-    flexShrink: 1,
-    minWidth: 0
-  }
+  dashboardSections: { gap: 16 },
+  sectionEyebrow: { color: colors.primary, fontSize: 10, letterSpacing: 1.1, marginBottom: 3 },
+  todaySummary: { backgroundColor: colors.white, borderRadius: 12, borderWidth: 1, borderColor: "#dce9e5", paddingHorizontal: 15, paddingTop: 14, paddingBottom: 12, gap: 11 },
+  todayTop: { flexDirection: "row", alignItems: "flex-end" },
+  todayEarnings: { flex: 1, minWidth: 0 },
+  todayAmount: { fontSize: 28, lineHeight: 34, color: colors.ink },
+  todayRides: { width: 78, alignItems: "flex-end", borderLeftWidth: 1, borderLeftColor: "#e3ece9" },
+  todayRideNumber: { fontSize: 27, lineHeight: 33, color: colors.ink },
+  goalRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  goalInfo: { flex: 1, gap: 5 },
+  goalTrack: { height: 4, backgroundColor: "#dfebe7", borderRadius: 2, overflow: "hidden" },
+  goalFill: { height: "100%", backgroundColor: colors.primary },
+  todayFoot: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, borderTopWidth: 1, borderTopColor: "#edf2f0", paddingTop: 9 },
+  footDivider: { width: 1, height: 12, backgroundColor: "#d9e5e1" },
+  weekSection: { gap: 8, backgroundColor: "#f0f7f4", borderRadius: 12, padding: 14 },
+  sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  peakBanner: { flexDirection: "row", alignItems: "flex-start", gap: 10, backgroundColor: "#126b62", padding: 14, borderRadius: 12 },
+  peakCaption: { color: "#d1ebe6", marginTop: 3 },
+  listSection: { gap: 12 },
+  groupedList: { backgroundColor: colors.white, borderWidth: 1, borderColor: "#dce8e5", borderRadius: 14, paddingHorizontal: 14 },
+  groupDivider: { borderTopWidth: 1, borderTopColor: "#e8efed" },
+  listEmpty: { flexDirection: "row", alignItems: "center", gap: 11, backgroundColor: "#edf5f3", borderRadius: 12, padding: 15 },
+  tripRow: { flexDirection: "row", alignItems: "center", gap: 11, paddingVertical: 14 },
+  tripIconBubble: { width: 35, height: 35, borderRadius: 9, backgroundColor: "#eaf5f1", alignItems: "center", justifyContent: "center" },
+  tripText: { flex: 1, minWidth: 0, gap: 3 },
+  reminderRow: { flexDirection: "row", alignItems: "flex-start", gap: 11, paddingVertical: 14 }
 });

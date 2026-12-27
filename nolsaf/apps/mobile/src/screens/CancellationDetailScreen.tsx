@@ -12,7 +12,7 @@ import {
   sendCancellationMessage,
   type CancellationMessage
 } from "../cancellations";
-import { AppCard, AppStack, AppText, CodeText, SafeScreen, ScreenHeader, StateView } from "../components";
+import { LoadProblem, PageLoading, AppCard, AppStack, AppText, CodeText, SafeScreen, ScreenHeader } from "../components";
 import { getErrorMessage } from "../lib/apiClient";
 import { RootStackParamList } from "../navigation/types";
 import { colors, fonts, radius, spacing } from "../theme";
@@ -86,7 +86,7 @@ export function CancellationDetailScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Cancellation claim" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
-          <ActivityIndicator color={colors.primary} />
+          <PageLoading label="Loading your claim" />
         </View>
       </SafeScreen>
     );
@@ -97,7 +97,7 @@ export function CancellationDetailScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Cancellation claim" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
-          <StateView title="Could not load" message={error || "Claim not found."} actionLabel="Try again" onAction={load} />
+          <LoadProblem what="Your claim" message={error || "Claim not found."} onRetry={load} />
         </View>
       </SafeScreen>
     );

@@ -2,6 +2,7 @@ import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
 import type { LucideIcon } from "lucide-react-native";
 import {
+  Luggage,
   AlertTriangle,
   Archive,
   Ban,
@@ -22,11 +23,11 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, Share, StyleSheet, Vie
 
 import { useAuth } from "../auth";
 import { BookingListItem, fetchMyBookings, paymentCaseClosedNotPaid, paymentCaseOpen } from "../bookings";
-import { AppText, CustomerBottomNav, SafeScreen, StateView, StayReceiptSheet } from "../components";
+import { LoadProblem, PageLoading, AppText, CustomerBottomNav, SafeScreen, StateView, StayReceiptSheet } from "../components";
 import { fetchMyGroupBookings } from "../groupStays";
 import { RootStackParamList } from "../navigation/types";
 import { fetchCustomerTourBookings } from "../tours";
-import { fetchMyRides, type RideListItem } from "../transport";
+import { fetchMyRides, rideFor, type RideListItem } from "../transport";
 import { createTripShare } from "../tripSafety";
 import { colors, radius, shadows, spacing } from "../theme";
 
@@ -100,26 +101,6 @@ function heldFor(booking: BookingListItem) {
   return `held ${Math.round(hours / 24)} days`;
 }
 
-/**
- * The ride that brings the traveller to this stay, if any: same property, not cancelled,
- * scheduled from two days before check-in up to check-out. Covers a ride added while
- * booking (saved with the stay) and one added later.
- */
-function rideFor(booking: BookingListItem, rides: RideListItem[]) {
-  const propertyId = booking.property?.id;
-  if (!propertyId || !booking.checkIn) return null;
-  const from = dayStart(booking.checkIn) - 2 * DAY;
-  const to = booking.checkOut ? dayStart(booking.checkOut) : dayStart(booking.checkIn);
-  return (
-    rides.find((ride) => {
-      if (ride.property?.id !== propertyId || !ride.scheduledDate) return false;
-      if (/CANCEL/i.test(ride.status || "")) return false;
-      const at = dayStart(ride.scheduledDate);
-      return at >= from && at <= to;
-    }) || null
-  );
-}
-
 function rideWhen(ride: RideListItem) {
   if (!ride.scheduledDate) return null;
   const d = new Date(ride.scheduledDate);
@@ -134,21 +115,6 @@ function bookedSpaceLabel(booking: Pick<BookingListItem, "rooms" | "bookingStyle
   if (booking.bookingStyle === "ENTIRE") return "Entire place";
   if (booking.bookingStyle === "UNITS") return `${n} whole ${n === 1 ? "unit" : "units"}`;
   return n > 1 ? `${n} rooms` : null;
-}
-
-function formatDates(checkIn: string | null, checkOut: string | null) {
-  if (!checkIn || !checkOut) return "Dates pending";
-  const fmt = (iso: string) => {
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime())
-      ? iso
-      : d.toLocaleDateString("en-US", {
-          month: "short",
-          day: "numeric",
-          year: "numeric"
-        });
-  };
-  return `${fmt(checkIn)} -> ${fmt(checkOut)}`;
 }
 
 function formatAmount(amount: number | null) {
@@ -390,14 +356,11 @@ export function MyBookingsScreen({ navigation }: Props) {
 
   const addTransport = (booking: BookingListItem) => {
     const title = booking.property?.title || "NoLSAF stay";
-    const area = [booking.property?.regionName, booking.property?.district, booking.property?.city].filter(Boolean).join(", ");
     navigation.navigate("AddTransport", {
       bookingId: booking.id,
       bookingRef: booking.bookingReference,
-      mode: "scheduled",
       propertyId: booking.property?.id ?? null,
-      propertyTitle: title,
-      propertyArea: area
+      propertyTitle: title
     });
   };
 
@@ -456,18 +419,15 @@ export function MyBookingsScreen({ navigation }: Props) {
 
           {loading ? (
             <View style={styles.loading}>
-              <ActivityIndicator color={colors.primary} />
-              <AppText variant="caption" tone="muted">
-                Loading your bookings...
-              </AppText>
+              <PageLoading label="Loading your bookings" />
             </View>
           ) : error ? (
-            <StateView title="Could not load bookings" message={error} actionLabel="Try again" onAction={load} />
+            <LoadProblem what="Your bookings" message={error} onRetry={load} />
           ) : items.length === 0 ? (
             <StateView
-              title="No bookings yet"
-              message="Book a verified stay first. Transport is offered on your booked stays, because NoLSAF brings you to them."
-              actionLabel="Browse verified stays"
+              Icon={Luggage} title="No bookings yet"
+              message="Your trips will show here."
+              actionLabel="Find a stay"
               onAction={() => navigation.navigate("VerifiedStays")}
             />
           ) : (
@@ -503,7 +463,7 @@ export function MyBookingsScreen({ navigation }: Props) {
                 <StayPass
                   key={booking.id}
                   booking={booking}
-                  ride={rideFor(booking, rides)}
+                  ride={rideFor({ propertyId: booking.property?.id, checkIn: booking.checkIn, checkOut: booking.checkOut }, rides)}
                   sharing={sharingId === booking.id}
                   onAction={() => openBookingAction(booking)}
                   onAddTransport={() => addTransport(booking)}
@@ -559,7 +519,8 @@ export function MyBookingsScreen({ navigation }: Props) {
           bookingKey={receiptFor.bookingReference || receiptFor.id}
           bookingCode={receiptFor.bookingCode}
           propertyTitle={receiptFor.property?.title || "NoLSAF stay"}
-          datesLabel={receiptFor.checkIn && receiptFor.checkOut ? formatDates(receiptFor.checkIn, receiptFor.checkOut) : null}
+          checkIn={receiptFor.checkIn}
+          checkOut={receiptFor.checkOut}
           amountLabel={formatAmount(receiptFor.totalAmount)}
           bookedLabel={bookedSpaceLabel(receiptFor)}
           onClose={() => setReceiptFor(null)}
@@ -757,10 +718,11 @@ function StayPass({
           </>
         ) : ride ? (
           <Pressable accessibilityRole="button" onPress={() => onOpenRide(ride)} style={styles.footRow}>
-            <Car color={colors.success} size={14} />
+            <Car color={ride.status === "PAYMENT_PENDING" ? colors.warning : colors.success} size={14} />
             <AppText variant="caption" style={styles.flex} numberOfLines={1}>
-              Ride set{rideWhen(ride) ? ` · ${rideWhen(ride)}` : ""}
+              {ride.status === "PAYMENT_PENDING" ? "Ride not paid yet" : "Ride set"}{rideWhen(ride) ? ` · ${rideWhen(ride)}` : ""}
             </AppText>
+            {ride.status === "PAYMENT_PENDING" ? <Pressable accessibilityRole="button" hitSlop={10} onPress={onAddTransport}><AppText variant="caption" weight="bold" tone="primary">Change</AppText></Pressable> : null}
             <ChevronRight color={colors.softText} size={14} />
           </Pressable>
         ) : (
@@ -770,7 +732,7 @@ function StayPass({
               Need a ride to the stay?
             </AppText>
             <Pressable accessibilityRole="button" onPress={onAddTransport} style={({ pressed }) => [styles.btnGhost, pressed && styles.pressed]}>
-              <AppText variant="caption" weight="bold" tone="primary">Add transport</AppText>
+              <AppText variant="caption" weight="bold" tone="primary">Add a ride</AppText>
             </Pressable>
           </>
         )}

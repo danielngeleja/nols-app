@@ -1,12 +1,12 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
-import { ArrowLeft, Ban, ChevronRight, MapPin } from "lucide-react-native";
+import { ReceiptText, ArrowLeft, Ban, ChevronRight, MapPin } from "lucide-react-native";
 import { useCallback, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
 import { CancellationListItem, cancellationStatusMeta, fetchCancellations } from "../cancellations";
-import { AppCard, AppStack, AppText, CodeText, SafeScreen, StateView } from "../components";
+import { LoadProblem, PageLoading, AppCard, AppStack, AppText, CodeText, SafeScreen, StateView } from "../components";
 import { getErrorMessage } from "../lib/apiClient";
 import { RootStackParamList } from "../navigation/types";
 import { colors, radius, spacing } from "../theme";
@@ -78,14 +78,14 @@ export function MyCancellationsScreen({ navigation }: Props) {
 
       {loading ? (
         <View style={styles.center}>
-          <ActivityIndicator color={colors.primary} />
+          <PageLoading label="Loading your claims" />
         </View>
       ) : error ? (
-        <StateView title="Could not load" message={error} actionLabel="Try again" onAction={load} />
+        <LoadProblem what="Your claims" message={error} onRetry={load} />
       ) : items.length === 0 ? (
         <StateView
-          title="No claims yet"
-          message="When you request a booking cancellation, it will appear here so you can follow its progress."
+          Icon={ReceiptText} title="No claims yet"
+          message="A cancellation you ask for will show here."
         />
       ) : (
         <AppStack gap={3}>

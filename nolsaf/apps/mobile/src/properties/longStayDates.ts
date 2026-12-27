@@ -30,3 +30,12 @@ export function stayDateWindow(availableFrom: string, now = new Date()) {
   const first = darDay(now, 2);
   return { first: availableFrom > first ? availableFrom : first, last: darDay(now, 60) };
 }
+
+/** The day a lease ends. The same rule as the API: 31 January plus one month is the last day of February. */
+export function leaseEnd(moveIn: string, months: number) {
+  const [year, month, day] = moveIn.split("-").map(Number);
+  const target = new Date(Date.UTC(year, month - 1 + months, 1));
+  const last = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  target.setUTCDate(Math.min(day, last));
+  return target.toISOString().slice(0, 10);
+}

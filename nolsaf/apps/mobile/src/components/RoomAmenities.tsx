@@ -331,7 +331,7 @@ function HomeFeatureGrid({ items, GroupIcon, twoColumns }: { items: string[]; Gr
 }
 
 const styles = StyleSheet.create({
-  homeLink: { minHeight: 48, flexDirection: "row", justifyContent: "space-between", marginHorizontal: 0, paddingHorizontal: spacing[3] },
+  homeLink: { minHeight: 48, flexDirection: "row", justifyContent: "space-between", marginHorizontal: 0, paddingHorizontal: 0 },
   homeLinkLabel: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing[2] },
   homeSheet: { maxHeight: "91%", backgroundColor: colors.surface, paddingHorizontal: spacing[4] },
   homeTitleIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.brand[100], alignItems: "center", justifyContent: "center" },

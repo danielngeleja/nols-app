@@ -1,4 +1,5 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { AppButton, AppCard, AppInput, AppStack, AppText, colors, radius, spacing, StateView } from "@nolsaf/native-ui";
 import { ArrowLeft } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
@@ -92,7 +93,7 @@ export function TwoFactorScreen({ navigation }: Props) {
   }
 
   return (
-    <View style={styles.root}>
+    <SafeAreaView style={styles.root}>
       <View style={styles.headerRow}>
         <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
           <ArrowLeft color={colors.ink} size={22} />
@@ -183,7 +184,7 @@ export function TwoFactorScreen({ navigation }: Props) {
           </AppStack>
         ) : null}
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -197,12 +198,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[3],
     paddingHorizontal: spacing[4],
-    paddingTop: spacing[4]
+    paddingTop: spacing[2],
+    paddingBottom: spacing[2]
   },
   backButton: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,

@@ -17,11 +17,13 @@ export type ApiError = Error & {
 
 let configuredApiUrl = "";
 let configuredClient = "NATIVE_APP";
+let allowLocalApi = false;
 
 /** Configures the API base URL used by apiRequest/apiUploadFile. Call once per app at startup. */
-export function configureApiClient(config: { apiUrl: string; client?: string }) {
+export function configureApiClient(config: { apiUrl: string; client?: string; allowLocalApi?: boolean }) {
   configuredApiUrl = config.apiUrl;
   configuredClient = config.client?.trim() || "NATIVE_APP";
+  allowLocalApi = config.allowLocalApi === true;
 }
 
 /**
@@ -48,7 +50,7 @@ export function apiBaseUrl() {
       status: 0
     });
   }
-  if (!__DEV__ && /^http:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2)(?=:\d+|\/|$)/i.test(base)) {
+  if (!__DEV__ && !allowLocalApi && /^http:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2)(?=:\d+|\/|$)/i.test(base)) {
     throw Object.assign(new Error("This production app build points to a local API. Configure the production HTTPS API origin and rebuild."), {
       status: 0
     });

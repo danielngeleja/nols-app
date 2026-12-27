@@ -88,20 +88,6 @@ export const PICKUP_CATEGORY_LABELS: Record<PickupCategory, string> = {
   train_station: "Train stations"
 };
 
-/** Pickup points whose city loosely matches the property location, used to
- *  suggest the nearest sensible origins for an instant pickup. */
-export function suggestPickupPoints(propertyArea: string | null | undefined, limit = 6): PickupPoint[] {
-  const area = String(propertyArea || "").toLowerCase();
-  if (!area) return PICKUP_POINTS.slice(0, limit);
-
-  const matches = PICKUP_POINTS.filter((p) => {
-    const city = p.city.toLowerCase();
-    return area.includes(city.split(" ")[0]) || city.includes(area.split(",")[0].trim());
-  });
-
-  return (matches.length > 0 ? matches : PICKUP_POINTS).slice(0, limit);
-}
-
 export type RankedPickupPoint = PickupPoint & { distanceKm: number };
 
 /** Rank an arbitrary pickup list by straight line distance to the destination.
@@ -110,28 +96,6 @@ export function rankNearest(points: PickupPoint[], destination: GeoPoint | null,
   if (!destination) return points.slice(0, limit).map((p) => ({ ...p, distanceKm: 0 }));
   return points
     .map((p) => ({ ...p, distanceKm: calculateDistanceKm(destination, { latitude: p.lat, longitude: p.lng }) }))
-    .sort((a, b) => a.distanceKm - b.distanceKm)
-    .slice(0, limit);
-}
-
-/**
- * Rank pickup points by real straight line distance to the booked property and
- * return the closest few. This is the proximity signal behind the "nearby"
- * suggestions, far better than matching on the city name. When the property has
- * no coordinates we fall back to the name based suggestion (distance 0).
- */
-export function nearestPickupPoints(
-  destination: GeoPoint | null,
-  propertyArea: string | null | undefined,
-  limit = 4
-): RankedPickupPoint[] {
-  if (!destination) {
-    return suggestPickupPoints(propertyArea, limit).map((p) => ({ ...p, distanceKm: 0 }));
-  }
-  return PICKUP_POINTS.map((p) => ({
-    ...p,
-    distanceKm: calculateDistanceKm(destination, { latitude: p.lat, longitude: p.lng })
-  }))
     .sort((a, b) => a.distanceKm - b.distanceKm)
     .slice(0, limit);
 }

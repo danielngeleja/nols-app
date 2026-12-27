@@ -1,12 +1,13 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { AppButton, AppCard, AppStack, AppText, colors, radius, spacing, StateView } from "@nolsaf/native-ui";
-import { ArrowLeft } from "lucide-react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { AppButton, AppCard, AppStack, AppText, colors, radius, spacing, StateView, StatusBadge } from "@nolsaf/native-ui";
+import { ArrowLeft, IdCard } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth/AuthProvider";
 import { fetchDriverLicense } from "../driver/driverApi";
-import { LicenseInfo } from "../driver/types";
+import { DOCUMENT_STATUS_TONE, LicenseInfo } from "../driver/types";
 import { RootStackParamList } from "../navigation/types";
 
 type Props = NativeStackScreenProps<RootStackParamList, "License">;
@@ -46,7 +47,7 @@ export function LicenseScreen({ navigation }: Props) {
   }, [load]);
 
   return (
-    <View style={styles.root}>
+    <SafeAreaView style={styles.root}>
       <View style={styles.headerRow}>
         <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
           <ArrowLeft color={colors.ink} size={22} />
@@ -62,36 +63,38 @@ export function LicenseScreen({ navigation }: Props) {
         ) : error ? (
           <StateView title="Could not load license" message={error} actionLabel="Try again" onAction={() => load()} />
         ) : license ? (
-          <AppCard>
-            <AppStack gap={3}>
-              <View style={styles.row}>
-                <AppText variant="bodySmall" tone="muted">
-                  License number
-                </AppText>
-                <AppText variant="bodySmall" weight="bold">
-                  {license.number || "Not provided"}
-                </AppText>
+          <AppCard style={styles.documentCard}>
+            <AppStack gap={4}>
+              <View style={styles.documentHeader}>
+                <View style={styles.documentIcon}><IdCard color={colors.primary} size={22} /></View>
+                <View style={styles.documentTitle}>
+                  <AppText variant="bodySmall" weight="bold">Driving license</AppText>
+                  <AppText variant="caption" tone="muted">Your current driver record</AppText>
+                </View>
+                {license.status ? <StatusBadge status={DOCUMENT_STATUS_TONE[license.status]} label={license.status} /> : null}
               </View>
-              <View style={styles.row}>
-                <AppText variant="bodySmall" tone="muted">
-                  Expires
-                </AppText>
-                <AppText variant="bodySmall" weight="bold">
-                  {formatDate(license.expires)}
-                </AppText>
+              <View style={styles.details}>
+                <View style={styles.row}>
+                  <AppText variant="caption" tone="muted">License number</AppText>
+                  <AppText variant="bodySmall" weight="bold" style={styles.value}>{license.number || "Not recorded"}</AppText>
+                </View>
+                <View style={styles.row}>
+                  <AppText variant="caption" tone="muted">Valid until</AppText>
+                  <AppText variant="bodySmall" weight="bold">{formatDate(license.expires)}</AppText>
+                </View>
               </View>
               {license.url ? (
-                <AppButton title="View license document" variant="secondary" onPress={() => Linking.openURL(license.url!)} />
+                <AppButton title="View license document" variant="secondary" onPress={() => navigation.navigate("WebPage", { title: "Driving license", url: license.url! })} />
               ) : (
                 <AppText variant="caption" tone="muted">
-                  No license document uploaded yet. You can add one from your Profile.
+                  No license document is linked to this record. You can add one from Profile.
                 </AppText>
               )}
             </AppStack>
           </AppCard>
         ) : null}
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -105,12 +108,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[3],
     paddingHorizontal: spacing[4],
-    paddingTop: spacing[4]
+    paddingTop: spacing[2],
+    paddingBottom: spacing[2]
   },
   backButton: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,
@@ -127,5 +131,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: spacing[2]
-  }
+  },
+  documentCard: { borderRadius: 14 },
+  documentHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
+  documentIcon: { width: 42, height: 42, borderRadius: 10, backgroundColor: colors.brand[50], alignItems: "center", justifyContent: "center" },
+  documentTitle: { flex: 1, minWidth: 0, gap: 2 },
+  details: { borderTopWidth: 1, borderTopColor: colors.border, gap: 13, paddingTop: 14 },
+  value: { flex: 1, textAlign: "right" }
 });

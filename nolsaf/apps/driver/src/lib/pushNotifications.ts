@@ -19,8 +19,8 @@ export async function registerDriverPushDevice(authToken: string, isCurrent: () 
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync("updates", {
       name: "Trip offers and updates",
+      // No `sound`: left out, the channel plays the phone's notification sound. A string is read as a bundled file name.
       importance: Notifications.AndroidImportance.HIGH,
-      sound: "default",
     });
   }
   const current = await Notifications.getPermissionsAsync();

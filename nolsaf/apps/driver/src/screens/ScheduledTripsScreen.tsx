@@ -1,8 +1,9 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { AmountText, AppButton, AppCard, AppStack, AppText, CodeText, colors, radius, shadows, spacing, StateView } from "@nolsaf/native-ui";
-import { ArrowLeft, BadgeCheck, Bike, Car, Check, CheckCircle2, ChevronRight, Clock, FileText, Hourglass, MapPin, PartyPopper, ShieldCheck, Star, Truck, Users, Wallet, X } from "lucide-react-native";
-import { ReactNode, useCallback, useEffect, useState } from "react";
-import { Alert, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
+import { AmountText, AppButton, AppCard, AppStack, AppText, CodeText, colors, radius, SafeScreen, shadows, spacing, StateView } from "@nolsaf/native-ui";
+import { ArrowLeft, Bike, Car, Check, CheckCircle2, ChevronRight, Clock, FileText, Hourglass, MapPin, PartyPopper, RefreshCw, ShieldCheck, Star, Truck, Users, Wallet, X } from "lucide-react-native";
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Alert, Animated, Easing, Linking, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth/AuthProvider";
 import { formatTripWhen } from "../components/TripCard";
@@ -18,11 +19,11 @@ type TabKey = "available" | "assigned" | "claims" | "finished";
 
 type VehicleFilter = "all" | "BODA" | "BAJAJI" | "CAR" | "XL" | "VIP";
 
-const STATS: Array<{ key: TabKey; label: string; dot: string; soft: string; ring: string }> = [
-  { key: "available", label: "Available", dot: colors.primary, soft: colors.brand[50], ring: "rgba(2,102,94,0.18)" },
-  { key: "claims", label: "Pending", dot: colors.warning, soft: "#fffbeb", ring: "rgba(180,83,9,0.18)" },
-  { key: "assigned", label: "Awarded", dot: colors.success, soft: "#ecfdf5", ring: "rgba(22,163,74,0.18)" },
-  { key: "finished", label: "Finished", dot: "#7c3aed", soft: "#f5f3ff", ring: "rgba(124,58,237,0.18)" }
+const STATS: Array<{ key: TabKey; label: string }> = [
+  { key: "available", label: "Available" },
+  { key: "claims", label: "Pending" },
+  { key: "assigned", label: "Awarded" },
+  { key: "finished", label: "Finished" }
 ];
 
 const FILTERS: Array<{ key: VehicleFilter; label: string }> = [
@@ -154,6 +155,13 @@ export function ScheduledTripsScreen({ navigation }: Props) {
   const [claimingPayout, setClaimingPayout] = useState(false);
   const [filter, setFilter] = useState<VehicleFilter>("all");
   const [overview, setOverview] = useState<Record<TabKey, number>>({ available: 0, claims: 0, assigned: 0, finished: 0 });
+  const [lastCheckedAt, setLastCheckedAt] = useState<Date | null>(null);
+  const contentEntrance = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    contentEntrance.setValue(0);
+    Animated.timing(contentEntrance, { toValue: 1, duration: 320, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [activeTab, filter, contentEntrance]);
 
   useEffect(() => {
     if (activeTab !== "available") return;
@@ -186,6 +194,7 @@ export function ScheduledTripsScreen({ navigation }: Props) {
           const res = await fetchClaimsFinished(token);
           setItems(res.items || []);
         }
+        setLastCheckedAt(new Date());
       } catch (e) {
         setError(e instanceof Error ? e.message : "Failed to load scheduled trips.");
       } finally {
@@ -216,13 +225,10 @@ export function ScheduledTripsScreen({ navigation }: Props) {
     }
   }, [token]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     void load(activeTab);
-  }, [activeTab, load]);
-
-  useEffect(() => {
     void loadOverview();
-  }, [loadOverview]);
+  }, [activeTab, load, loadOverview]));
 
   useDriverSocket({
     "transport:booking:claim_awarded": () => {
@@ -299,7 +305,7 @@ export function ScheduledTripsScreen({ navigation }: Props) {
   }
 
   return (
-    <View style={styles.root}>
+    <SafeScreen scroll={false} padded={false} contentStyle={styles.root}>
       <View style={styles.headerRow}>
         <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
           <ArrowLeft color={colors.ink} size={22} />
@@ -325,37 +331,27 @@ export function ScheduledTripsScreen({ navigation }: Props) {
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(activeTab, "refresh")} tintColor={colors.primary} colors={[colors.primary]} />}
       >
-        <View style={styles.heroCard}>
-          <View style={styles.heroIcon}>
-            <BadgeCheck color={colors.primary} size={26} />
+        <View style={styles.browseHeader}>
+          <View style={styles.boardEyebrow}>
+            <View style={styles.liveDot} />
+            <AppText variant="caption" weight="bold" tone="primary">TRIP BOARD</AppText>
+            {lastCheckedAt ? <AppText variant="caption" tone="muted" style={styles.checkedAt}>Checked {lastCheckedAt.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</AppText> : null}
           </View>
-          <AppText variant="bodySmall" tone="muted" style={styles.heroSubtitle}>
-            {VIEW_SUBTITLE[activeTab]}
-          </AppText>
-
-          <View style={styles.statsGrid}>
+          <AppText variant="bodySmall" tone="muted">{VIEW_SUBTITLE[activeTab]}</AppText>
+          <View style={styles.tabsRail}>
             {STATS.map((stat) => {
               const active = activeTab === stat.key;
               return (
                 <Pressable
                   key={stat.key}
                   accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
                   onPress={() => setActiveTab(stat.key)}
-                  style={[styles.statCard, active && { borderColor: stat.ring, backgroundColor: stat.soft }]}
+                  style={[styles.statCard, active && styles.statCardActive]}
                 >
-                  <View>
-                    <AppText variant="caption" tone="muted">
-                      {stat.label}
-                    </AppText>
-                    <AppText variant="titleSm" weight="extraBold">
-                      {overview[stat.key].toLocaleString()}
-                    </AppText>
-                  </View>
-                  <View style={[styles.viewPill, active && { backgroundColor: stat.soft }]}>
-                    <View style={[styles.statDot, { backgroundColor: active ? stat.dot : colors.softText }]} />
-                    <AppText variant="caption" weight="bold" tone={active ? "default" : "muted"}>
-                      View
-                    </AppText>
+                  <AppText variant="caption" weight="bold" tone={active ? "primary" : "muted"}>{stat.label}</AppText>
+                  <View style={[styles.tabCount, active && styles.tabCountActive]}>
+                    <AppText variant="caption" weight="bold" tone={active ? "inverse" : "muted"}>{overview[stat.key].toLocaleString()}</AppText>
                   </View>
                 </Pressable>
               );
@@ -363,40 +359,59 @@ export function ScheduledTripsScreen({ navigation }: Props) {
           </View>
 
           {activeTab === "available" ? (
-            <View style={styles.filterRow}>
-              {FILTERS.map((f) => (
-                <Pressable
-                  key={f.key}
-                  accessibilityRole="button"
-                  onPress={() => setFilter(f.key)}
-                  style={[styles.filterChip, filter === f.key && styles.filterChipActive]}
-                >
-                  <AppText variant="caption" weight="bold" tone={filter === f.key ? "default" : "muted"}>
-                    {f.label}
-                  </AppText>
-                </Pressable>
-              ))}
+            <View style={styles.filterSection}>
+              <AppText variant="caption" weight="bold" tone="muted">VEHICLE</AppText>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+                {FILTERS.map((f) => (
+                  <Pressable
+                    key={f.key}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: filter === f.key }}
+                    onPress={() => setFilter(f.key)}
+                    style={[styles.filterChip, filter === f.key && styles.filterChipActive]}
+                  >
+                    <AppText variant="caption" weight="bold" tone={filter === f.key ? "inverse" : "muted"}>{f.label}</AppText>
+                  </Pressable>
+                ))}
+              </ScrollView>
             </View>
           ) : null}
         </View>
 
+        <Animated.View style={{ opacity: contentEntrance, transform: [{ translateY: contentEntrance.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }] }}>
         {loading ? (
           <StateView title="Loading trips" message="Fetching scheduled trips." />
         ) : error ? (
           <StateView title="Could not load trips" message={error} actionLabel="Try again" onAction={() => load(activeTab)} />
         ) : items.length === 0 ? (
-          <StateView
-            title="Nothing here yet"
-            message={
-              activeTab === "available"
-                ? "There are no paid scheduled trips at the moment. Trips become available to bid on 72 hours before pickup."
+          <View style={styles.emptyState}>
+            <View style={styles.routeIllustration}>
+              <View style={styles.routeStart}><View style={styles.routeStartInner} /></View>
+              <View style={styles.routeDash} />
+              <View style={styles.routeEnd}><MapPin color={colors.primary} size={18} /></View>
+            </View>
+            <AppText variant="titleSm" weight="bold">
+              {activeTab === "available" ? "No trips open to bid" : activeTab === "claims" ? "No pending bids" : activeTab === "assigned" ? "No awarded trips" : "No finished trips"}
+            </AppText>
+            <AppText variant="caption" tone="muted" style={styles.emptyCopy}>
+              {activeTab === "available"
+                ? "Paid scheduled trips appear here when bidding opens, up to 72 hours before pickup."
                 : activeTab === "claims"
-                  ? "When you bid on a trip, it will appear here while NoLSAF reviews it."
+                  ? "Bids you submit will stay here until NoLSAF decides."
                   : activeTab === "assigned"
-                    ? "Trips awarded to you will show here."
-                    : "Your completed trips will show here with ratings."
-            }
-          />
+                    ? "Trips awarded to you will appear here."
+                    : "Completed trips and ratings will appear here."}
+            </AppText>
+            <Pressable accessibilityRole="button" onPress={() => { void load(activeTab, "refresh"); void loadOverview(); }} style={styles.refreshAction}>
+              <RefreshCw color={colors.primary} size={15} />
+              <AppText variant="bodySmall" weight="bold" tone="primary">Check again</AppText>
+            </Pressable>
+            {activeTab === "available" ? (
+              <Pressable accessibilityRole="button" onPress={() => navigation.navigate("ClaimPolicy")}>
+                <AppText variant="caption" weight="bold" tone="muted">How scheduled bidding works  →</AppText>
+              </Pressable>
+            ) : null}
+          </View>
         ) : (
           <AppStack gap={3}>
             {items.map((item) => {
@@ -524,6 +539,7 @@ export function ScheduledTripsScreen({ navigation }: Props) {
             })}
           </AppStack>
         )}
+        </Animated.View>
       </ScrollView>
 
       {/* Trip details modal */}
@@ -954,7 +970,7 @@ export function ScheduledTripsScreen({ navigation }: Props) {
           </View>
         </View>
       </Modal>
-    </View>
+    </SafeScreen>
   );
 }
 
@@ -968,7 +984,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[3],
     paddingHorizontal: spacing[4],
-    paddingTop: spacing[4]
+    paddingTop: spacing[2],
+    paddingBottom: spacing[2]
   },
   devButton: {
     marginLeft: "auto",
@@ -982,100 +999,64 @@ const styles = StyleSheet.create({
   backButton: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.border
   },
-  heroCard: {
-    borderRadius: radius.xl,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing[5],
-    alignItems: "center",
-    gap: spacing[2]
-  },
-  heroIcon: {
-    width: 52,
-    height: 52,
-    borderRadius: radius.lg,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: spacing[1]
-  },
-  heroSubtitle: {
-    textAlign: "center",
-    marginBottom: spacing[2]
-  },
-  statsGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing[2],
-    width: "100%"
-  },
+  browseHeader: { gap: 7 },
+  boardEyebrow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.primary },
+  checkedAt: { marginLeft: "auto" },
+  tabsRail: { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: colors.border, marginTop: spacing[3] },
   statCard: {
-    flexBasis: "47%",
-    flexGrow: 1,
+    flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[2],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[3]
-  },
-  viewPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: "#f8fafc",
-    paddingHorizontal: spacing[2],
-    paddingVertical: spacing[1] / 2
-  },
-  statDot: {
-    width: 8,
-    height: 8,
-    borderRadius: radius.full
-  },
-  filterRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing[1],
     justifyContent: "center",
-    borderRadius: radius.full,
-    backgroundColor: "#f8fafc",
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing[1],
-    marginTop: spacing[2]
+    gap: 4,
+    paddingHorizontal: 1,
+    paddingVertical: 12,
+    borderBottomWidth: 2,
+    borderBottomColor: "transparent"
+  },
+  statCardActive: { borderBottomColor: colors.primary },
+  tabCount: { minWidth: 18, height: 18, borderRadius: 9, backgroundColor: colors.brand[50], alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
+  tabCountActive: { backgroundColor: colors.primary },
+  filterSection: { gap: 7, marginTop: spacing[3] },
+  filterRow: {
+    gap: 7,
+    paddingRight: spacing[4]
   },
   filterChip: {
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[1] + 2,
-    borderRadius: radius.full
-  },
-  filterChipActive: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: 8,
     backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.border
   },
+  filterChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary
+  },
   scrollContent: {
-    gap: spacing[4],
-    padding: spacing[4],
+    gap: spacing[3],
+    paddingHorizontal: spacing[4],
+    paddingTop: spacing[3],
     paddingBottom: spacing[8]
   },
+  emptyState: { alignItems: "center", gap: 10, paddingHorizontal: 22, paddingTop: 34, paddingBottom: 24 },
+  routeIllustration: { flexDirection: "row", alignItems: "center", height: 48, marginBottom: 6 },
+  routeStart: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.brand[50], alignItems: "center", justifyContent: "center" },
+  routeStartInner: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary },
+  routeDash: { width: 54, height: 2, backgroundColor: colors.brand[100], marginHorizontal: 4 },
+  routeEnd: { width: 39, height: 39, borderRadius: 12, backgroundColor: colors.brand[50], alignItems: "center", justifyContent: "center" },
+  emptyCopy: { textAlign: "center", lineHeight: 20, maxWidth: 285 },
+  refreshAction: { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 7, paddingHorizontal: 20, paddingVertical: 11, borderRadius: 10, backgroundColor: colors.brand[50] },
   card: {
     gap: spacing[3]
   },

@@ -1,12 +1,12 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { ArrowLeft, ChevronRight, Home, Trash2 } from "lucide-react-native";
+import { Bookmark, ArrowLeft, ChevronRight, Home, Trash2 } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, FlatList, Image, Pressable, RefreshControl, StyleSheet, View } from "react-native";
+import { FlatList, Image, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
 import { getPropertyCommission, priceWithCommission } from "../bookings/priceUtils";
 import { fetchSystemCommission } from "../bookings/checkoutApi";
-import { AppText, CustomerBottomNav, SafeScreen, StateView, StayPrice } from "../components";
+import { LoadProblem, PageLoading, AppText, CustomerBottomNav, SafeScreen, StateView, StayPrice } from "../components";
 import { RootStackParamList } from "../navigation/types";
 import { fetchSavedProperties, SavedPropertyItem, unsaveProperty } from "../properties";
 import { colors, radius, shadows, spacing } from "../theme";
@@ -84,14 +84,11 @@ export function SavedPropertiesScreen({ navigation }: Props) {
 
         {loading ? (
           <View style={styles.loading}>
-            <ActivityIndicator color={colors.primary} />
-            <AppText variant="bodySmall" tone="muted">
-              Loading your saved stays...
-            </AppText>
+            <PageLoading label="Loading your saved stays" />
           </View>
         ) : error ? (
           <View style={styles.stateWrap}>
-            <StateView title="Could not load saved stays" message={error} actionLabel="Try again" onAction={() => load()} />
+            <LoadProblem what="Your saved places" message={error} onRetry={() => load()} />
           </View>
         ) : (
           <FlatList
@@ -146,9 +143,9 @@ export function SavedPropertiesScreen({ navigation }: Props) {
             ListEmptyComponent={
               <View style={styles.stateWrap}>
                 <StateView
-                  title="Nothing saved yet"
-                  message="Tap the bookmark on a stay, tour, or place to keep it here for later."
-                  actionLabel="Browse stays"
+                  Icon={Bookmark} title="Nothing saved yet"
+                  message="Touch the bookmark on a stay or tour to keep it here."
+                  actionLabel="Find a stay"
                   onAction={() => navigation.navigate("VerifiedStays")}
                 />
               </View>

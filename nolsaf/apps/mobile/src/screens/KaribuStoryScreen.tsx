@@ -11,16 +11,16 @@ import {
   Coffee,
   Gift,
   MapPin,
-  Moon,
   Search,
   SlidersHorizontal,
   Star
 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from "react-native";
 
 import { useAuth } from "../auth";
-import { AppButton, AppText, OptionPickerSheet, SafeScreen, ScreenHeader, StateView } from "../components";
+import { LoadProblem, PageLoading, AppButton, AppText, OptionPickerSheet, SafeScreen, ScreenHeader } from "../components";
+import { StoryTop } from "../components/StoryTop";
 import {
   KARIBU_DIETARY,
   KARIBU_DRINKS,
@@ -118,8 +118,7 @@ export function KaribuStoryScreen({ navigation, route }: Props) {
   if (loading) {
     return (
       <SafeScreen contentStyle={styles.center}>
-        <ActivityIndicator color={colors.primary} />
-        <AppText variant="bodySmall" tone="muted">Loading your journey</AppText>
+        <PageLoading label="Loading your journey" />
       </SafeScreen>
     );
   }
@@ -128,7 +127,7 @@ export function KaribuStoryScreen({ navigation, route }: Props) {
     return (
       <SafeScreen contentStyle={styles.screen}>
         <ScreenHeader title="My story" onBack={() => navigation.goBack()} />
-        <StateView title="Your journey is unavailable" message={error || "Try again in a moment."} actionLabel="Try again" onAction={() => { setLoading(true); void load(); }} />
+        <LoadProblem what="Your journey" message={error || "Try again in a moment."} onRetry={() => { setLoading(true); void load(); }} />
       </SafeScreen>
     );
   }
@@ -138,23 +137,7 @@ export function KaribuStoryScreen({ navigation, route }: Props) {
       <View style={styles.content}>
         <ScreenHeader title="My story" onBack={() => navigation.goBack()} />
 
-        <View style={styles.band}>
-          <View>
-            <AppText variant="caption" weight="bold" style={styles.bandEyebrow}>Karibu by NoLSAF</AppText>
-            <AppText variant="title" weight="extraBold" tone="inverse">Your travel story</AppText>
-            <AppText variant="caption" style={styles.bandSub}>Every stay you complete with NoLSAF, in one place.</AppText>
-          </View>
-          <View style={styles.bandStats}>
-            <BandStat Icon={BedDouble} label={stays === 1 ? "Stay" : "Stays"} value={stays} />
-            <BandStat Icon={Moon} label={(journey.totals?.nights ?? 0) === 1 ? "Night" : "Nights"} value={journey.totals?.nights ?? 0} />
-            <BandStat Icon={MapPin} label={(journey.totals?.places ?? 0) === 1 ? "Place" : "Places"} value={journey.totals?.places ?? 0} />
-          </View>
-          {journey.firstStay ? (
-            <AppText variant="caption" style={styles.bandSub}>
-              Travelling with NoLSAF since <AppText variant="caption" weight="bold" tone="inverse">{monthYear(journey.firstStay.completedAt)}</AppText>
-            </AppText>
-          ) : null}
-        </View>
+        <StoryTop stays={stays} nights={journey.totals?.nights ?? 0} places={journey.totals?.places ?? 0} since={journey.firstStay ? monthYear(journey.firstStay.completedAt) : null} />
 
         {error ? <AppText variant="bodySmall" tone="danger">{error}</AppText> : null}
 
@@ -268,18 +251,6 @@ export function KaribuStoryScreen({ navigation, route }: Props) {
         ) : null}
       </View>
     </SafeScreen>
-  );
-}
-
-function BandStat({ Icon, label, value }: { Icon: typeof Moon; label: string; value: number }) {
-  return (
-    <View style={styles.bandStat}>
-      <View style={styles.inline}>
-        <Icon color={colors.brand[200]} size={13} />
-        <AppText variant="caption" style={styles.bandSub}>{label}</AppText>
-      </View>
-      <AppText variant="headline" weight="extraBold" tone="inverse">{Number(value).toLocaleString()}</AppText>
-    </View>
   );
 }
 
@@ -592,11 +563,6 @@ const styles = StyleSheet.create({
   inline: { flexDirection: "row", alignItems: "center", gap: 5 },
   centerText: { textAlign: "center" },
   pressed: { opacity: 0.85 },
-  band: { gap: spacing[4], borderRadius: radius.xl, backgroundColor: colors.primaryDeep, padding: spacing[5] },
-  bandEyebrow: { color: colors.brand[200], marginBottom: 2 },
-  bandSub: { color: colors.brand[200] },
-  bandStats: { flexDirection: "row", gap: spacing[2] },
-  bandStat: { flex: 1, gap: spacing[1], borderRadius: radius.lg, backgroundColor: "rgba(255,255,255,0.07)", borderWidth: 1, borderColor: "rgba(255,255,255,0.1)", padding: spacing[3] },
   card: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, overflow: "hidden", ...shadows.card },
   cardHead: { gap: 2, padding: spacing[4] },
   cardHeadRow: { flexDirection: "row", alignItems: "center", gap: spacing[3] },

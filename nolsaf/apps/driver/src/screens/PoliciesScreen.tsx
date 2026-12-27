@@ -1,4 +1,5 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { AppCard, AppText, colors, radius, spacing } from "@nolsaf/native-ui";
 import { ArrowLeft, ExternalLink } from "lucide-react-native";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
@@ -20,7 +21,7 @@ const LINKS: Array<{ label: string; description: string; path: string }> = [
 
 export function PoliciesScreen({ navigation }: Props) {
   return (
-    <View style={styles.root}>
+    <SafeAreaView style={styles.root}>
       <View style={styles.headerRow}>
         <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
           <ArrowLeft color={colors.ink} size={22} />
@@ -68,7 +69,7 @@ export function PoliciesScreen({ navigation }: Props) {
           </Pressable>
         ))}
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -82,12 +83,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[3],
     paddingHorizontal: spacing[4],
-    paddingTop: spacing[4]
+    paddingTop: spacing[2],
+    paddingBottom: spacing[2]
   },
   backButton: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,

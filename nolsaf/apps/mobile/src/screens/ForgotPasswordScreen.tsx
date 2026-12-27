@@ -1,23 +1,23 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { CheckCircle2, Eye, EyeOff, Mail, Phone, ShieldCheck } from "lucide-react-native";
+import { KeyRound, MessageSquare, Phone } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { resetPassword, sendOtp, verifyOtp } from "../auth/authApi";
 import { OtpChannel } from "../auth/types";
-import { AppButton, AppCard, AppInput, AppStack, AppText, AuthScreen, PhoneNumberField } from "../components";
+import { AppButton, AppInput, AppText, AuthScreen, CodeStep, ContactField, PasswordNeeds, passwordNeeds } from "../components";
 import { useSecureScreen } from "../lib/secureScreen";
 import { getErrorMessage } from "../lib/apiClient";
 import { formatCooldown, getCooldownUntil } from "../lib/otpCooldown";
 import { DEFAULT_PHONE_COUNTRY_CODE, isPhoneLengthValid } from "../lib/phone";
 import { RootStackParamList } from "../navigation/types";
-import { colors, radius, spacing } from "../theme";
+import { spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "ForgotPassword">;
 type Step = "contact" | "otp" | "password" | "done";
-type IconType = typeof Mail;
 
 const RESEND_COOLDOWN_SEC = 60;
+const STEPS = [Phone, MessageSquare, KeyRound];
 
 function maskDestination(channel: OtpChannel, value: string) {
   if (channel === "PHONE") {
@@ -37,9 +37,6 @@ export function ForgotPasswordScreen({ navigation }: Props) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [resetUserId, setResetUserId] = useState<number | null>(null);
   const [resetToken, setResetToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -111,6 +108,10 @@ export function ForgotPasswordScreen({ navigation }: Props) {
 
   async function sendCode(resend = false) {
     if (loading || (resend && resendIn > 0) || cooldownRemaining > 0) return;
+    if (!contactValid) {
+      setError(channel === "PHONE" ? "Enter a valid phone number." : "Enter a valid email address.");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -135,12 +136,12 @@ export function ForgotPasswordScreen({ navigation }: Props) {
     }
   }
 
-  async function verifyCode() {
-    if (loading || code.trim().length !== 6 || cooldownRemaining > 0) return;
+  async function verifyCode(value = code) {
+    if (loading || value.trim().length !== 6 || cooldownRemaining > 0) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await verifyOtp(destination, code.trim(), "RESET");
+      const res = await verifyOtp(destination, value.trim(), "RESET");
       if (!res.resetToken || !res.user?.id) {
         throw new Error(res.message || res.error || "Verification failed. Please try again.");
       }
@@ -161,17 +162,14 @@ export function ForgotPasswordScreen({ navigation }: Props) {
     }
   }
 
-  const passwordChecks = [
-    { label: "8 to 12 characters", ok: password.length >= 8 && password.length <= 12 },
-    { label: "Uppercase and lowercase letters", ok: /[A-Z]/.test(password) && /[a-z]/.test(password) },
-    { label: "At least one number", ok: /\d/.test(password) },
-    { label: "At least one symbol", ok: /[^A-Za-z0-9]/.test(password) },
-    { label: "Confirmation matches", ok: Boolean(confirmPassword) && password === confirmPassword }
-  ];
-  const passwordValid = passwordChecks.every((item) => item.ok);
+  const needs = passwordNeeds(password);
 
   async function submitNewPassword() {
-    if (loading || !resetToken || !resetUserId || !passwordValid) return;
+    if (loading || !resetToken || !resetUserId) return;
+    if (needs.length) {
+      setError(`Your password still needs: ${needs.join(", ")}.`);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -187,370 +185,88 @@ export function ForgotPasswordScreen({ navigation }: Props) {
     }
   }
 
-  const stepNumber = step === "contact" ? 1 : step === "otp" ? 2 : 3;
-  const heroTitle = step === "done" ? "You're secure again" : step === "password" ? "Choose a new password" : "Recover your account";
-  const heroSubtitle =
+  const at = step === "contact" ? 0 : step === "otp" ? 1 : step === "password" ? 2 : 3;
+  const heading =
     step === "contact"
-      ? "We'll check the account is yours."
+      ? { title: "Forgot your password?", subtitle: "We send a code to be sure it is you." }
       : step === "otp"
-        ? "Sent to your verified phone or email."
+        ? { title: "Enter the code", subtitle: `Sent to ${maskDestination(channel, destinationValue)}` }
         : step === "password"
-          ? "Use one you don't use anywhere else."
-          : "Your password is updated.";
+          ? { title: "Choose a new password", subtitle: undefined }
+          : { title: "Your password is changed", subtitle: "Sign in with the new one." };
+  const paused = cooldownRemaining > 0;
+  const problem = rateLimitMessage && paused ? `${rateLimitMessage} Wait ${formatCooldown(cooldownRemaining)}.` : error;
 
   const handleBack = () => {
+    setError(null);
     if (step === "otp") setStep("contact");
     else if (step === "password") setStep("otp");
     else navigation.goBack();
   };
 
   return (
-    <AuthScreen
-      title={heroTitle}
-      subtitle={heroSubtitle}
-      onBack={handleBack}
-      icon={<ShieldCheck color={colors.white} size={24} />}
-      progress={{ current: stepNumber, total: 3, label: step === "done" ? "Recovery complete" : "Account recovery" }}
-    >
-        <AppStack gap={5}>
-          {step === "contact" ? (
-            <AppCard style={styles.authCard}>
-              <AppStack gap={4}>
-                <AppText variant="titleSm" weight="extraBold">
-                  Where should we send your code?
-                </AppText>
-                <View style={styles.channelRow}>
-                  <ChannelPill Icon={Phone} label="Phone (SMS)" active={channel === "PHONE"} onPress={() => setChannel("PHONE")} />
-                  <ChannelPill Icon={Mail} label="Email" active={channel === "EMAIL"} onPress={() => setChannel("EMAIL")} />
-                </View>
-                {channel === "PHONE" ? (
-                  <PhoneNumberField
-                    label="Phone number"
-                    countryCode={countryCode}
-                    onCountryCodeChange={setCountryCode}
-                    value={phone}
-                    onChangeText={setPhone}
-                  />
-                ) : (
-                  <AppInput
-                    label="Email"
-                    value={email}
-                    onChangeText={setEmail}
-                    placeholder="you@example.com"
-                    autoCapitalize="none"
-                    keyboardType="email-address"
-                    textContentType="emailAddress"
-                  />
-                )}
-                {error ? (
-                  <AppText variant="bodySmall" tone="danger">
-                    {error}
-                  </AppText>
-                ) : null}
-                {rateLimitMessage && cooldownRemaining > 0 ? (
-                  <AppText variant="bodySmall" tone="danger">
-                    {rateLimitMessage} Please wait {formatCooldown(cooldownRemaining)} before requesting another code.
-                  </AppText>
-                ) : null}
-                <AppButton
-                  title={cooldownRemaining > 0 ? `Try again in ${formatCooldown(cooldownRemaining)}` : "Send code"}
-                  loading={loading}
-                  disabled={!contactValid || cooldownRemaining > 0}
-                  onPress={() => sendCode(false)}
-                />
-              </AppStack>
-            </AppCard>
-          ) : null}
-
-          {step === "otp" ? (
-            <AppCard style={styles.authCard}>
-              <AppStack gap={4}>
-                <View style={styles.otpHeader}>
-                  <View style={styles.otpIcon}>
-                    <ShieldCheck color={colors.primary} size={20} />
-                  </View>
-                  <View style={styles.flex}>
-                    <AppText variant="titleSm" weight="extraBold">
-                      Enter your code
-                    </AppText>
-                    <AppText variant="caption" tone="muted">
-                      We sent a 6-digit code to {maskDestination(channel, destinationValue)}. It expires in 5 minutes.
-                    </AppText>
-                  </View>
-                </View>
-                <AppInput
-                  label="Verification code"
-                  value={code}
-                  onChangeText={(value) => setCode(value.replace(/\D/g, "").slice(0, 6))}
-                  placeholder="123456"
-                  keyboardType="number-pad"
-                  maxLength={6}
-                  textContentType="oneTimeCode"
-                  style={styles.codeInput}
-                />
-                {error ? (
-                  <AppText variant="bodySmall" tone="danger">
-                    {error}
-                  </AppText>
-                ) : null}
-                {rateLimitMessage && cooldownRemaining > 0 ? (
-                  <AppText variant="bodySmall" tone="danger">
-                    {rateLimitMessage} Please wait {formatCooldown(cooldownRemaining)} before trying again.
-                  </AppText>
-                ) : null}
-                <AppButton title="Verify" loading={loading} disabled={code.trim().length !== 6 || cooldownRemaining > 0} onPress={verifyCode} />
-                <AppButton
-                  title={
-                    cooldownRemaining > 0
-                      ? `Try again in ${formatCooldown(cooldownRemaining)}`
-                      : resendIn > 0
-                        ? `Resend code in ${resendIn}s`
-                        : "Resend code"
-                  }
-                  variant="ghost"
-                  disabled={resendIn > 0 || loading || cooldownRemaining > 0}
-                  onPress={() => sendCode(true)}
-                />
-              </AppStack>
-            </AppCard>
-          ) : null}
-
-          {step === "password" ? (
-            <AppCard style={styles.authCard}>
-              <AppStack gap={4}>
-                <AppText variant="titleSm" weight="extraBold">
-                  Choose a new password
-                </AppText>
-                <PasswordField
-                  label="New password"
-                  value={password}
-                  onChangeText={setPassword}
-                  placeholder="8 to 12 characters"
-                  visible={showPassword}
-                  onToggle={() => setShowPassword((value) => !value)}
-                />
-                {(password || confirmPassword) && !passwordValid ? <PasswordChecklist checks={passwordChecks} /> : null}
-                <PasswordField
-                  label="Confirm new password"
-                  value={confirmPassword}
-                  onChangeText={setConfirmPassword}
-                  placeholder="Re-enter your password"
-                  visible={showConfirmPassword}
-                  onToggle={() => setShowConfirmPassword((value) => !value)}
-                />
-                {error ? (
-                  <AppText variant="bodySmall" tone="danger">
-                    {error}
-                  </AppText>
-                ) : null}
-                <AppButton title="Reset password" loading={loading} disabled={!passwordValid} onPress={submitNewPassword} />
-              </AppStack>
-            </AppCard>
-          ) : null}
-
-          {step === "done" ? (
-            <AppCard style={styles.authCard}>
-              <AppStack gap={3}>
-                <View style={styles.otpHeader}>
-                  <View style={styles.otpIcon}>
-                    <CheckCircle2 color={colors.primary} size={20} />
-                  </View>
-                  <View style={styles.flex}>
-                    <AppText variant="titleSm" weight="extraBold">
-                      Password updated
-                    </AppText>
-                    <AppText variant="caption" tone="muted">
-                      You can now login with your new password.
-                    </AppText>
-                  </View>
-                </View>
-                <AppButton title="Back to login" onPress={() => navigation.replace("Login")} />
-              </AppStack>
-            </AppCard>
-          ) : null}
-        </AppStack>
+    <AuthScreen title={heading.title} subtitle={heading.subtitle} onBack={handleBack} steps={{ icons: STEPS, at, label: at > 2 ? "All steps done" : `Step ${at + 1} of 3` }}>
+      {step === "contact" ? (
+        <ContactField
+          channel={channel}
+          onChannel={(next) => { setChannel(next); setError(null); }}
+          countryCode={countryCode}
+          onCountryCode={setCountryCode}
+          phone={phone}
+          onPhone={(value) => { setPhone(value); setError(null); }}
+          email={email}
+          onEmail={(value) => { setEmail(value); setError(null); }}
+          problem={problem}
+          busy={loading}
+          disabled={paused}
+          onGo={() => void sendCode(false)}
+        />
+      ) : step === "otp" ? (
+        <CodeStep
+          code={code}
+          onCode={(next) => { setCode(next); setError(null); }}
+          onCheck={(next) => void verifyCode(next)}
+          problem={problem}
+          busy={loading}
+          waitFor={resendIn}
+          paused={paused}
+          onResend={() => void sendCode(true)}
+          other={
+            <Pressable accessibilityRole="button" hitSlop={8} disabled={loading} onPress={() => { setError(null); setStep("contact"); }} style={styles.link}>
+              <AppText variant="bodySmall" tone="primary" weight="semiBold">{channel === "PHONE" ? "Change number" : "Change email"}</AppText>
+            </Pressable>
+          }
+        />
+      ) : step === "password" ? (
+        <>
+          <View style={styles.password}>
+            <AppInput
+              label="New password"
+              secureTextEntry
+              value={password}
+              onChangeText={(value) => { setPassword(value); setError(null); }}
+              placeholder="8 to 12 characters"
+              autoCapitalize="none"
+              autoCorrect={false}
+              textContentType="newPassword"
+              autoComplete="new-password"
+              returnKeyType="go"
+              onSubmitEditing={() => void submitNewPassword()}
+            />
+            <PasswordNeeds password={password} />
+          </View>
+          {error ? <AppText variant="label" tone="danger" accessibilityLiveRegion="polite" style={styles.center}>{error}</AppText> : null}
+          <AppButton title="Save password" loading={loading} onPress={() => void submitNewPassword()} />
+        </>
+      ) : (
+        <AppButton title="Sign in" onPress={() => navigation.replace("Login")} />
+      )}
     </AuthScreen>
   );
 }
 
-function PasswordField({
-  label,
-  value,
-  onChangeText,
-  visible,
-  onToggle,
-  placeholder
-}: {
-  label: string;
-  value: string;
-  onChangeText: (value: string) => void;
-  visible: boolean;
-  onToggle: () => void;
-  placeholder?: string;
-}) {
-  return (
-    <View style={styles.passwordWrap}>
-      <AppText variant="label" weight="semiBold" tone="muted">
-        {label}
-      </AppText>
-      <View style={styles.passwordInputRow}>
-        <TextInput
-          value={value}
-          onChangeText={onChangeText}
-          secureTextEntry={!visible}
-          placeholder={placeholder}
-          placeholderTextColor={colors.softText}
-          autoCapitalize="none"
-          autoCorrect={false}
-          textContentType="newPassword"
-          style={styles.passwordInput}
-        />
-        <Pressable accessibilityRole="button" onPress={onToggle} style={styles.eyeButton}>
-          {visible ? <EyeOff color={colors.primary} size={20} /> : <Eye color={colors.primary} size={20} />}
-        </Pressable>
-      </View>
-    </View>
-  );
-}
-
-function PasswordChecklist({ checks }: { checks: Array<{ label: string; ok: boolean }> }) {
-  return (
-    <View style={styles.ruleList}>
-      {checks.map((item) => (
-        <View key={item.label} style={styles.ruleRow}>
-          <View style={[styles.ruleIcon, item.ok && styles.ruleIconOk]}>
-            <CheckCircle2 color={item.ok ? colors.success : colors.softText} size={13} />
-          </View>
-          <AppText variant="caption" tone={item.ok ? "success" : "muted"} weight={item.ok ? "extraBold" : "regular"}>
-            {item.label}
-          </AppText>
-        </View>
-      ))}
-    </View>
-  );
-}
-
-function ChannelPill({ Icon, label, active, onPress }: { Icon: IconType; label: string; active: boolean; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.channelPill, active && styles.channelPillActive, pressed && styles.pressed]}>
-      <Icon color={active ? colors.white : colors.primary} size={16} />
-      <AppText variant="caption" weight="extraBold" tone={active ? "inverse" : "primary"}>
-        {label}
-      </AppText>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
-  authCard: {
-    borderRadius: radius.xl,
-    padding: spacing[5]
-  },
-  flex: {
-    flex: 1,
-    minWidth: 0
-  },
-  codeInput: {
-    textAlign: "center",
-    fontSize: 22,
-    letterSpacing: 10,
-    fontWeight: "700"
-  },
-  channelRow: {
-    flexDirection: "row",
-    gap: spacing[2]
-  },
-  channelPill: {
-    flex: 1,
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing[2],
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.white
-  },
-  channelPillActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary
-  },
-  otpHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3]
-  },
-  otpIcon: {
-    width: 42,
-    height: 42,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100]
-  },
-  passwordWrap: {
-    gap: spacing[2],
-    minWidth: 0
-  },
-  passwordInputRow: {
-    minHeight: 52,
-    flexDirection: "row",
-    alignItems: "center",
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingLeft: spacing[4],
-    paddingRight: spacing[2]
-  },
-  passwordInput: {
-    flex: 1,
-    minWidth: 0,
-    color: colors.ink,
-    fontSize: 16,
-    paddingVertical: spacing[3]
-  },
-  eyeButton: {
-    width: 40,
-    height: 40,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[50]
-  },
-  ruleList: {
-    gap: spacing[2],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: "#f8fafc",
-    padding: spacing[3]
-  },
-  ruleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    minWidth: 0
-  },
-  ruleIcon: {
-    width: 22,
-    height: 22,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white
-  },
-  ruleIconOk: {
-    borderColor: colors.brand[100],
-    backgroundColor: "#e9f7ef"
-  },
-  pressed: {
-    opacity: 0.78,
-    transform: [{ scale: 0.99 }]
-  }
+  password: { gap: spacing[2] },
+  center: { textAlign: "center" },
+  link: { minHeight: 40, justifyContent: "center" }
 });

@@ -26,6 +26,7 @@ import {
   MessageTemplate,
   NotificationsResponse,
   PaymentMethodsResponse,
+  PayoutDestinationBody,
   PayoutClaimResponse,
   PayoutsResponse,
   RatingSummary,
@@ -50,6 +51,7 @@ import {
   UpdateDocumentResponse,
   UpdatePayoutsBody,
   UpdatePayoutsResponse,
+  VerifyPayoutResponse,
   UpdateProfileBody,
   UpdateProfileResponse,
   UploadFileResponse
@@ -130,6 +132,15 @@ export function sendLocationPing(
   body: { lat: number; lng: number; headingDeg?: number; speedMps?: number; accuracyM?: number; transportBookingId?: number }
 ) {
   return apiRequest<{ ok: boolean }>("/api/driver/location", { token, method: "POST", body });
+}
+
+export async function fetchLocationStatus(token: string, driverId: number) {
+  const response = await apiRequest<{ driverLocation: null | { id: number | string; updatedAt?: string | null; accuracyM?: number | null } }>("/api/driver/map", { token });
+  const location = response.driverLocation;
+  // The development map can supply a demo marker. It is never proof that this
+  // driver's real location reached the API.
+  const ownLocation = location && typeof location.id === "number" && location.id === driverId ? location : null;
+  return { lastPingAt: ownLocation?.updatedAt ?? null, accuracyM: ownLocation?.accuracyM ?? null };
 }
 
 export function fetchMessageTemplates(token: string) {
@@ -277,6 +288,14 @@ export function fetchPaymentMethods(token: string) {
   return apiRequest<PaymentMethodsResponse>("/api/account/payment-methods", { token });
 }
 
+export function fetchSavedPayoutDestination(token: string) {
+  return apiRequest<import("./types").SavedPayoutDestinationResponse>("/api/account/payouts/destination", { token });
+}
+
+export function verifyPayoutDestination(token: string, body: PayoutDestinationBody) {
+  return apiRequest<VerifyPayoutResponse>("/api/account/payouts/verify", { token, method: "POST", body });
+}
+
 export function updatePayoutDetails(token: string, body: UpdatePayoutsBody) {
   return apiRequest<UpdatePayoutsResponse>("/api/account/payouts", { token, method: "PUT", body });
 }
@@ -295,6 +314,10 @@ export function deleteAccount(token: string) {
 
 export function fetchDriverLicense(token: string) {
   return apiRequest<LicenseInfo>("/api/driver/license", { token });
+}
+
+export function fetchDriverContract(token: string) {
+  return apiRequest<import("./types").DriverContractInfo>("/api/driver/contract", { token });
 }
 
 export function fetch2FAStatus(token: string) {

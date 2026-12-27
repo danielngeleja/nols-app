@@ -1,18 +1,14 @@
-import { useEffect, useRef, useState } from "react";
-import { Animated, Easing, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { StatusBar } from "expo-status-bar";
-import Svg, { Circle } from "react-native-svg";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Animated, Easing, StyleSheet, Text, View } from "react-native";
 
+import { bootLogoPlace } from "../lib/bootGlide";
+import { CONNECTION_WORDS, useConnection } from "../lib/useConnection";
+import { useReducedMotion } from "../lib/useReducedMotion";
 import { colors } from "../theme";
+import { BootSlogan } from "./BootSlogan";
 import { NolsafLogoMark } from "./NolsafLogoMark";
-
-export type BootStage = "secure" | "prepare" | "done";
-
-const CAPTION: Record<BootStage, string> = {
-  secure: "Securing your connection",
-  prepare: "Getting things ready",
-  done: "Welcome"
-};
+import { RunningLogo } from "./RunningLogo";
 
 // The mark as drawn by the native splash (assets/Splash.png at imageWidth 240):
 // about 93 x 103 dp, sitting 4 dp above and left of centre. The first frame here
@@ -20,173 +16,145 @@ const CAPTION: Record<BootStage, string> = {
 const MARK_W = 93;
 const MARK_H = 103;
 const MARK_NUDGE = -4;
-const RING = 150;
-const RING_STROKE = 2.5;
-// Once the fill plays the mark settles smaller, so the ring circles it with clear
-// space instead of crowding its edges.
-const MARK_SETTLED_SCALE = 0.6;
+/** It settles a little smaller while it loads. */
+const SETTLED = 0.62;
+/** Set once the slogan has been written to its last word on this phone. */
+const SLOGAN_KEY = "nolsaf.sloganSeen";
+/** Nothing about the slogan may ever keep the app closed. */
+const SLOGAN_LIMIT = 5000;
 
 /**
- * One continuous boot sequence, mounted once above the app for the whole start:
- *  1. the native splash picture (white, teal mark);
- *  2. a deep-green fill grows from behind the mark while the mark turns white,
- *     carrying the user from the white splash into the dark brand of the landing;
- *  3. a ring orbits the still mark and the caption follows real progress;
- *  4. when everything is ready the ring closes and the layer fades into the app.
- * `onShown` fires once the first frame is on screen, so the caller can hide the
- * native splash at that moment and the fill plays in view; `onFinished` fires
- * after the fade so the caller can unmount it.
+ * The app opening, mounted once above it for the whole start: the splash logo on
+ * white comes alive with a running light, and when the app is ready it glides to
+ * the logo of the first screen while the white clears. The very first opening on
+ * a phone also writes our slogan; after that, words only when something is wrong.
+ * `onShown` fires once the first frame is up, so the caller can hide the native
+ * splash; `onFinished` when this layer can go.
  */
-export function BootScreen({ stage, onShown, onFinished }: { stage: BootStage; onShown: () => void; onFinished: () => void }) {
-  const { width, height } = useWindowDimensions();
-  const fill = useRef(new Animated.Value(0)).current;
-  const spin = useRef(new Animated.Value(0)).current;
-  const ringIn = useRef(new Animated.Value(0)).current;
-  const exit = useRef(new Animated.Value(0)).current;
-  const [filled, setFilled] = useState(false);
-  const finishing = useRef(false);
+export function BootScreen({ ready, mayAsk, onShown, onFinished }: { ready: boolean; mayAsk: boolean; onShown: () => void; onFinished: () => void }) {
+  const still = useReducedMotion();
+  const net = useConnection(mayAsk);
+  const root = useRef<View>(null);
+  const settle = useRef(new Animated.Value(0)).current;
+  const go = useRef(new Animated.Value(0)).current;
+  const clear = useRef(new Animated.Value(0)).current;
   const [shown, setShown] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  /** From the middle of the screen to the first screen's logo; null is a plain fade. */
+  const [road, setRoad] = useState<{ x: number; y: number; scale: number } | null>(null);
+  /** null until the phone has said whether the slogan was seen before. */
+  const [slogan, setSlogan] = useState<"write" | "written" | "none" | null>(null);
+  const finished = useRef(onFinished);
+  finished.current = onFinished;
 
-  // Big enough to cover the screen from the centre in any orientation.
-  const diameter = Math.ceil(Math.hypot(width, height)) * 1.1;
+  useEffect(() => {
+    let live = true;
+    const decide = (first: boolean) => { if (live) setSlogan((now) => now ?? (first ? "write" : "none")); };
+    const quick = setTimeout(() => decide(false), 600);
+    AsyncStorage.getItem(SLOGAN_KEY).then((seen) => decide(!seen), () => decide(false));
+    return () => { live = false; clearTimeout(quick); };
+  }, []);
 
-  // Starts once the first frame is up and the native splash is gone, so it is seen.
+  const writing = slogan === "write";
+  const sloganWritten = useCallback(() => {
+    setSlogan("written");
+    void AsyncStorage.setItem(SLOGAN_KEY, "1").catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    if (!writing) return;
+    const limit = setTimeout(() => setSlogan("none"), SLOGAN_LIMIT);
+    return () => clearTimeout(limit);
+  }, [writing]);
+
   useEffect(() => {
     if (!shown) return;
-    const fillAnim = Animated.timing(fill, { toValue: 1, duration: 720, delay: 120, easing: Easing.bezier(0.65, 0, 0.35, 1), useNativeDriver: true });
-    const ringAnim = Animated.timing(ringIn, { toValue: 1, duration: 360, delay: 640, easing: Easing.out(Easing.cubic), useNativeDriver: true });
-    const spinLoop = Animated.loop(Animated.timing(spin, { toValue: 1, duration: 1100, easing: Easing.linear, useNativeDriver: true }));
-    fillAnim.start(({ finished }) => finished && setFilled(true));
-    ringAnim.start();
-    spinLoop.start();
-    return () => {
-      fillAnim.stop();
-      ringAnim.stop();
-      spinLoop.stop();
-    };
-  }, [fill, ringIn, shown, spin]);
+    const move = Animated.timing(settle, { toValue: 1, duration: 420, delay: 60, easing: Easing.inOut(Easing.cubic), useNativeDriver: true });
+    move.start(() => setSettled(true));
+    return () => move.stop();
+  }, [settle, shown]);
 
-  // Leave only once the brand fill has played, so a fast start never cuts it short.
   useEffect(() => {
-    if (stage !== "done" || !filled || finishing.current) return;
-    finishing.current = true;
-    Animated.timing(exit, { toValue: 1, duration: 380, delay: 220, easing: Easing.inOut(Easing.cubic), useNativeDriver: true }).start(() => onFinished());
-  }, [exit, filled, onFinished, stage]);
+    if (!ready || !settled || leaving || slogan === null || writing) return;
+    let live = true;
+    void Promise.all([still ? null : bootLogoPlace(), new Promise<{ x: number; y: number } | null>((done) => {
+      const limit = setTimeout(() => done(null), 200);
+      root.current?.measureInWindow((x, y, w, h) => { clearTimeout(limit); done({ x: x + w / 2 + MARK_NUDGE, y: y + h / 2 + MARK_NUDGE }); });
+    })]).then(([to, from]) => {
+      if (!live) return;
+      if (to && from) setRoad({ x: to.x - from.x, y: to.y - from.y, scale: to.width / MARK_W });
+      setLeaving(true);
+    });
+    return () => { live = false; };
+  }, [leaving, ready, settled, slogan, still, writing]);
 
-  const fillScale = fill.interpolate({ inputRange: [0, 1], outputRange: [0.02, 1] });
-  const tealMark = fill.interpolate({ inputRange: [0, 0.45, 1], outputRange: [1, 0, 0] });
-  const markScale = fill.interpolate({ inputRange: [0, 1], outputRange: [1, MARK_SETTLED_SCALE] });
-  const whiteMark = fill.interpolate({ inputRange: [0, 0.45, 1], outputRange: [0, 1, 1] });
-  const rotate = spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
-  const ringScale = ringIn.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] });
-  const textRise = ringIn.interpolate({ inputRange: [0, 1], outputRange: [8, 0] });
-  const layerOpacity = exit.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
-  const lift = exit.interpolate({ inputRange: [0, 1], outputRange: [1, 1.08] });
+  useEffect(() => {
+    if (!leaving) return;
+    const end = () => finished.current();
+    const move = Animated.parallel([
+      Animated.timing(clear, { toValue: 1, duration: 380, easing: Easing.out(Easing.quad), useNativeDriver: true }),
+      Animated.timing(go, { toValue: 1, duration: road ? 640 : 280, easing: Easing.bezier(0.65, 0, 0.2, 1), useNativeDriver: true })
+    ]);
+    move.start(end);
+    // The app must open even if an animation is ever cut short.
+    const limit = setTimeout(end, 1300);
+    return () => clearTimeout(limit);
+  }, [clear, go, leaving, road]);
 
-  const circumference = Math.PI * (RING - RING_STROKE);
-  // While loading the ring is a quarter arc that orbits; at "done" it closes to a full circle.
-  const arc = stage === "done" ? circumference : circumference * 0.26;
+  const scale = road
+    ? go.interpolate({ inputRange: [0, 1], outputRange: [SETTLED, road.scale] })
+    : settle.interpolate({ inputRange: [0, 1], outputRange: [1, SETTLED] });
+  const move = road
+    ? [{ translateX: go.interpolate({ inputRange: [0, 1], outputRange: [0, road.x] }) }, { translateY: go.interpolate({ inputRange: [0, 1], outputRange: [0, road.y] }) }]
+    : [];
+  // The slogan is never cut short; a message takes its place once it is written.
+  const words = leaving || writing || slogan === null ? "" : CONNECTION_WORDS[net] || (still && slogan === "none" ? "Loading" : "");
+  // Once a message has taken its place the slogan does not come back.
+  useEffect(() => { if (words && slogan === "written") setSlogan("none"); }, [slogan, words]);
 
-  // Keep the app behind the boot layer untouchable until the fade unmounts it.
   return (
-    <Animated.View
-      pointerEvents="auto"
+    <View
+      ref={root}
+      collapsable={false}
+      // The app behind cannot be touched until it shows.
+      pointerEvents={leaving ? "none" : "auto"}
       onLayout={() => {
         if (shown) return;
         setShown(true);
         onShown();
       }}
-      style={[StyleSheet.absoluteFill, styles.root, { opacity: layerOpacity }]}
+      style={[StyleSheet.absoluteFill, styles.root]}
     >
-      <StatusBar style={filled ? "light" : "dark"} />
+      <Animated.View style={[StyleSheet.absoluteFill, styles.sheet, { opacity: clear.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }]} />
       <Animated.View
-        style={[
-          styles.fill,
-          { width: diameter, height: diameter, borderRadius: diameter / 2, marginLeft: -diameter / 2, marginTop: -diameter / 2, transform: [{ scale: fillScale }] }
-        ]}
-      />
-
-      <Animated.View style={[styles.center, { transform: [{ translateX: MARK_NUDGE }, { translateY: MARK_NUDGE }, { scale: lift }] }]}>
-        <Animated.View style={[styles.ring, { opacity: ringIn, transform: [{ scale: ringScale }, { rotate }] }]}>
-          <Svg width={RING} height={RING}>
-            <Circle cx={RING / 2} cy={RING / 2} r={(RING - RING_STROKE) / 2} stroke="rgba(255,255,255,0.12)" strokeWidth={RING_STROKE} fill="none" />
-            <Circle
-              cx={RING / 2}
-              cy={RING / 2}
-              r={(RING - RING_STROKE) / 2}
-              stroke="rgba(255,255,255,0.9)"
-              strokeWidth={RING_STROKE}
-              strokeLinecap="round"
-              strokeDasharray={`${arc} ${circumference}`}
-              fill="none"
-            />
-          </Svg>
-        </Animated.View>
-        <Animated.View style={[styles.mark, { opacity: tealMark, transform: [{ scale: markScale }] }]}>
-          <NolsafLogoMark color={colors.primary} width={MARK_W} height={MARK_H} />
-        </Animated.View>
-        <Animated.View style={[styles.mark, { opacity: whiteMark, transform: [{ scale: markScale }] }]}>
-          <NolsafLogoMark color={colors.white} width={MARK_W} height={MARK_H} />
-        </Animated.View>
+        accessible
+        accessibilityRole="progressbar"
+        accessibilityLabel="Opening NoLSAF"
+        style={[styles.mark, { opacity: go.interpolate({ inputRange: [0, road ? 0.88 : 0.01, 1], outputRange: [1, 1, 0] }), transform: [...move, { scale }] }]}
+      >
+        <RunningLogo width={MARK_W} net={writing ? "on" : net} run={shown && !leaving} />
+        {/* The first screen's logo is white, so it turns white on its way there. */}
+        {road ? (
+          <Animated.View style={[StyleSheet.absoluteFill, { opacity: go.interpolate({ inputRange: [0, 0.45, 0.8, 1], outputRange: [0, 0, 1, 1] }) }]}>
+            <NolsafLogoMark color={colors.white} width={MARK_W} height={MARK_H} />
+          </Animated.View>
+        ) : null}
       </Animated.View>
-
-      <Animated.View style={[styles.words, { opacity: ringIn, transform: [{ translateY: textRise }] }]}>
-        <Text style={styles.brand} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} allowFontScaling={false}>NoLSAF</Text>
-        <Text style={styles.caption}>{CAPTION[stage]}</Text>
-      </Animated.View>
-    </Animated.View>
+      {settled && !words && (writing || slogan === "written") ? (
+        <Animated.View style={[styles.slogan, { opacity: clear.interpolate({ inputRange: [0, 0.6], outputRange: [1, 0], extrapolate: "clamp" }) }]}>
+          <BootSlogan still={still} onWritten={sloganWritten} />
+        </Animated.View>
+      ) : null}
+      {words ? <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={1.35} style={styles.words}>{words}</Text> : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: {
-    zIndex: 100,
-    elevation: 100,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.white
-  },
-  fill: {
-    position: "absolute",
-    left: "50%",
-    top: "50%",
-    backgroundColor: colors.primaryDeep
-  },
-  center: {
-    width: RING,
-    height: RING,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  ring: {
-    position: "absolute",
-    width: RING,
-    height: RING
-  },
-  mark: {
-    position: "absolute"
-  },
-  // Anchored to the ring, not the screen: always a clear gap below it on any height.
-  words: {
-    position: "absolute",
-    top: "50%",
-    left: 16,
-    right: 16,
-    marginTop: RING / 2 + MARK_NUDGE + 28,
-    alignItems: "center",
-    gap: 6
-  },
-  brand: {
-    color: colors.white,
-    fontSize: 22,
-    lineHeight: 28,
-    fontWeight: "800",
-    letterSpacing: 1.2
-  },
-  caption: {
-    color: "rgba(255,255,255,0.68)",
-    fontSize: 13,
-    lineHeight: 18,
-    fontWeight: "600"
-  }
+  root: { zIndex: 100, elevation: 100, alignItems: "center", justifyContent: "center" },
+  sheet: { backgroundColor: colors.white },
+  mark: { width: MARK_W, height: MARK_H, marginLeft: MARK_NUDGE * 2, marginTop: MARK_NUDGE * 2 },
+  slogan: { position: "absolute", top: "50%", left: 0, right: 0, marginTop: (MARK_H * SETTLED) / 2 + MARK_NUDGE },
+  // Hangs below the logo and never pushes it. The system font: ours may still be loading.
+  words: { position: "absolute", top: "50%", left: 24, right: 24, marginTop: (MARK_H * SETTLED) / 2 + 20, textAlign: "center", color: "#566b65", fontSize: 13, lineHeight: 19 }
 });

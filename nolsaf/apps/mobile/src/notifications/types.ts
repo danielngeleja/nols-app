@@ -4,6 +4,7 @@ export type NotificationItem = {
   body: string;
   createdAt: string;
   unread: boolean;
+  type?: string | null;
   meta?: any;
 };
 

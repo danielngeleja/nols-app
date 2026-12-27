@@ -7,7 +7,7 @@ import { createTripShare, type TripServiceKind } from "../tripSafety";
 import { colors } from "../theme";
 import { AppButton } from "./AppButton";
 
-export function ShareTripButton({ serviceKind, serviceId, title = "Share my trip" }: { serviceKind: TripServiceKind; serviceId: number; title?: string }) {
+export function ShareTripButton({ serviceKind, serviceId, title = "Share my trip", compact }: { serviceKind: TripServiceKind; serviceId: number; title?: string; compact?: boolean }) {
   const { token } = useAuth();
   const [loading, setLoading] = useState(false);
 
@@ -28,5 +28,5 @@ export function ShareTripButton({ serviceKind, serviceId, title = "Share my trip
     }
   };
 
-  return <AppButton title={loading ? "Creating secure link…" : title} variant="secondary" loading={loading} disabled={loading} icon={<Share2 color={colors.primary} size={16} />} onPress={share} />;
+  return <AppButton compact={compact} title={loading ? "Creating secure link…" : title} variant="secondary" loading={loading} disabled={loading} icon={<Share2 color={colors.primary} size={16} />} onPress={share} />;
 }

@@ -1,235 +1,117 @@
-import { useNavigation } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { Bike, Home, MapPin, Navigation, PlaneLanding } from "lucide-react-native";
-import { ReactNode } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { BedDouble, Bus, LocateFixed, type LucideIcon, Plane, Ship } from "lucide-react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Animated, Easing, Pressable, StyleSheet, View } from "react-native";
+import Svg, { Path } from "react-native-svg";
 
-import { TransportBookingContext } from "../bookings";
-import { RootStackParamList } from "../navigation/types";
+import { useAuth } from "../auth";
+import type { BookingListItem } from "../bookings";
+import { useReducedMotion } from "../lib/useReducedMotion";
+import type { RootStackParamList } from "../navigation/types";
 import { colors, radius, spacing } from "../theme";
-import { AppStack } from "./AppStack";
+import { fetchMyRides, rideFor, type RideListItem, type RideStart } from "../transport";
 import { AppText } from "./AppText";
 
-type GetThereSectionProps = {
-  /** The paid stay this transport will bring the customer to. When omitted the
-   *  section is a guest entry that routes to booking a stay first. */
-  booking?: TransportBookingContext;
-};
+const STARTS: Array<{ way: RideStart; name: string; Icon: LucideIcon }> = [
+  { way: "airport", name: "Airport", Icon: Plane }, { way: "bus_terminal", name: "Bus", Icon: Bus }, { way: "ferry_port", name: "Ferry", Icon: Ship }, { way: "here", name: "Here", Icon: LocateFixed }
+];
+const ROAD = 58;
+const Drawn = Animated.createAnimatedComponent(Path);
 
-/**
- * NoLSAF transport always ends at the customer's booked property, so the route
- * itself is the message: any pickup on the left, the stay as the fixed,
- * filled end on the right. Two actions, no pitch. Guests are sent to book a
- * stay first, since a ride needs a destination.
- */
-export function GetThereSection({ booking }: GetThereSectionProps) {
+/** A ride to the stay: touch where it starts and the road to the stay is drawn. */
+export function GetThereSection({ stay }: { stay: BookingListItem | null }) {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { token } = useAuth();
+  const still = useReducedMotion();
+  const [at, setAt] = useState(0);
+  const [width, setWidth] = useState(0);
+  const [ride, setRide] = useState<RideListItem | null>(null);
+  const drawn = useRef(new Animated.Value(1)).current;
 
-  function openTransport(mode: "scheduled" | "instant") {
-    if (!booking) {
-      navigation.navigate("VerifiedStays");
-      return;
-    }
-    navigation.navigate("AddTransport", {
-      bookingId: booking.bookingId,
-      bookingRef: booking.bookingReference,
-      mode,
-      propertyId: booking.propertyId,
-      propertyTitle: booking.propertyTitle,
-      propertyArea: booking.propertyArea
-    });
+  useEffect(() => {
+    drawn.setValue(still ? 1 : 0);
+    if (still) return;
+    // A path is not drawn on the native driver; it is one short move after a touch.
+    const move = Animated.timing(drawn, { toValue: 1, duration: 650, easing: Easing.out(Easing.cubic), useNativeDriver: false });
+    move.start();
+    return () => move.stop();
+  }, [at, drawn, still]);
+
+  useFocusEffect(useCallback(() => {
+    if (!token || !stay) { setRide(null); return; }
+    let open = true;
+    fetchMyRides(token, { page: 1, pageSize: 50 })
+      .then(({ items }) => { if (open) setRide(rideFor({ propertyId: stay.property?.id, checkIn: stay.checkIn, checkOut: stay.checkOut }, items ?? [])); })
+      .catch(() => undefined);
+    return () => { open = false; };
+  }, [stay, token]));
+
+  const unpaid = ride?.status === "PAYMENT_PENDING";
+  const { way } = STARTS[at];
+  const name = stay?.property?.title || "Your stay";
+  const line = !stay ? "Book a stay, then add the ride to it." : unpaid ? "Your ride is not paid yet." : ride ? "Your ride is set." : way === "here" ? "We find you and send a driver." : "The driver waits when you arrive.";
+  function go() {
+    if (!stay) navigation.navigate("VerifiedStays");
+    else if (ride) navigation.navigate("RideDetail", { id: ride.id, ref: ride.rideReference });
+    else navigation.navigate("AddTransport", { bookingId: stay.id, bookingRef: stay.bookingReference, propertyId: stay.property?.id ?? null, propertyTitle: name, way });
   }
 
+  // A little longer than the longest road, so one dash covers it.
+  const long = Math.hypot(width / 2, ROAD) * 1.25;
+  const road = (index: number) => {
+    const x = (width / STARTS.length) * (index + 0.5), end = width / 2;
+    return `M ${x} 0 C ${x} ${ROAD * 0.7} ${end} ${ROAD * 0.3} ${end} ${ROAD}`;
+  };
   return (
-    <AppStack gap={3}>
-      <View style={styles.header}>
-        <AppText variant="title" weight="extraBold" numberOfLines={1}>Get there</AppText>
-        <AppText variant="caption" tone="muted" numberOfLines={1}>
-          {booking ? "Rides to your booked stay" : "Book a stay, then add a ride"}
-        </AppText>
-      </View>
-
-      <View style={styles.card}>
-        <View style={styles.route} accessible accessibilityLabel={`From any pickup to ${booking ? booking.propertyTitle : "your stay"}`}>
-          <View style={styles.end}>
-            <View style={styles.from}>
-              <MapPin color={colors.primary} size={16} />
-            </View>
-            <AppText variant="caption" weight="semiBold" tone="muted" numberOfLines={1}>Pickup</AppText>
-          </View>
-
-          <View style={styles.track}>
-            <View style={styles.line}>
-              {Array.from({ length: 14 }).map((_, i) => (
-                <View key={i} style={styles.dash} />
-              ))}
-            </View>
-            <View style={styles.rider}>
-              <Bike color={colors.primary} size={14} />
-            </View>
-          </View>
-
-          <View style={[styles.end, styles.endRight]}>
-            <View style={styles.to}>
-              <Home color={colors.white} size={16} />
-            </View>
-            <AppText variant="caption" weight="bold" numberOfLines={1} style={styles.stayLabel}>
-              {booking ? booking.propertyTitle : "Your stay"}
-            </AppText>
-          </View>
+    <View style={styles.wrap}>
+      <AppText accessibilityRole="header" variant="title" weight="extraBold" numberOfLines={1}>A ride to your stay</AppText>
+      <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
+        <View accessibilityRole="radiogroup" style={styles.starts}>
+          {STARTS.map(({ way: from, name: label, Icon }, index) => {
+            const on = index === at;
+            return (
+              <Pressable key={from} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: on }} onPress={() => setAt(index)} style={styles.start}>
+                <AppText variant="caption" weight={on ? "semiBold" : "regular"} tone={on ? "primary" : "muted"} maxFontSizeMultiplier={1.2}>{label}</AppText>
+                <View style={[styles.round, on && styles.roundOn]}><Icon color={on ? colors.white : colors.primary} size={20} /></View>
+              </Pressable>
+            );
+          })}
         </View>
-
-        <View style={styles.actions}>
-          <Action
-            icon={<PlaneLanding color={colors.primary} size={18} />}
-            label="Transfer"
-            hint="Timed to arrival"
-            onPress={() => openTransport("scheduled")}
-          />
-          <View style={styles.divider} />
-          <Action
-            icon={<Navigation color={colors.warning} size={18} />}
-            warm
-            label="Pickup now"
-            hint="From where you are"
-            onPress={() => openTransport("instant")}
-          />
+        <View pointerEvents="none" style={styles.road}>
+          {width ? (
+            <Svg width={width} height={ROAD}>
+              {STARTS.map(({ way: from }, index) => <Path key={from} d={road(index)} stroke={colors.brand[100]} strokeWidth={2} fill="none" />)}
+              <Drawn key={way} d={road(at)} stroke={colors.primary} strokeWidth={3} strokeLinecap="round" fill="none" strokeDasharray={[long, long]}
+                strokeDashoffset={drawn.interpolate({ inputRange: [0, 1], outputRange: [long, 0] })} />
+            </Svg>
+          ) : null}
         </View>
+        <View style={styles.end}><View style={[styles.round, styles.roundOn]}><BedDouble color={colors.white} size={20} /></View></View>
       </View>
-    </AppStack>
-  );
-}
-
-function Action({ icon, label, hint, warm, onPress }: { icon: ReactNode; label: string; hint: string; warm?: boolean; onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${label}, ${hint}`}
-      onPress={onPress}
-      style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
-    >
-      <View style={[styles.actionIcon, warm && styles.actionIconWarm]}>{icon}</View>
-      <View style={styles.actionText}>
-        <AppText variant="bodySmall" weight="bold" numberOfLines={1}>{label}</AppText>
-        <AppText variant="caption" tone="soft" numberOfLines={1}>{hint}</AppText>
+      <View style={styles.foot}>
+        <View style={styles.flex}>
+          <AppText variant="body" weight="bold" numberOfLines={1}>{name}</AppText>
+          <AppText variant="label" tone="muted">{line}</AppText>
+        </View>
+        <Pressable accessibilityRole="button" onPress={go} style={({ pressed }) => [styles.go, pressed && styles.pressed]}>
+          <AppText variant="label" weight="semiBold" tone="inverse">{!stay ? "Find a stay" : unpaid ? "Pay" : ride ? "See the ride" : "Add a ride"}</AppText>
+        </Pressable>
       </View>
-    </Pressable>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    gap: 2
-  },
-  card: {
-    minWidth: 0,
-    overflow: "hidden",
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.card
-  },
-  route: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    paddingHorizontal: spacing[4],
-    paddingTop: spacing[4],
-    paddingBottom: spacing[3],
-    gap: spacing[2]
-  },
-  end: {
-    alignItems: "flex-start",
-    gap: 6,
-    maxWidth: 110
-  },
-  endRight: {
-    alignItems: "flex-end"
-  },
-  from: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1.5,
-    borderColor: colors.primary,
-    backgroundColor: colors.white
-  },
-  to: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.primary
-  },
-  stayLabel: {
-    textAlign: "right"
-  },
-  track: {
-    flex: 1,
-    height: 32,
-    justifyContent: "center",
-    alignItems: "center"
-  },
-  line: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    flexDirection: "row",
-    justifyContent: "space-between"
-  },
-  dash: {
-    width: 6,
-    height: 2,
-    borderRadius: 1,
-    backgroundColor: "rgba(2,102,94,0.35)"
-  },
-  rider: {
-    width: 28,
-    height: 28,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100]
-  },
-  actions: {
-    flexDirection: "row",
-    alignItems: "stretch",
-    borderTopWidth: 1,
-    borderTopColor: colors.border
-  },
-  divider: {
-    width: 1,
-    backgroundColor: colors.border
-  },
-  action: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[3]
-  },
-  actionPressed: {
-    backgroundColor: colors.brand[50]
-  },
-  actionIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50]
-  },
-  actionIconWarm: {
-    backgroundColor: "#fff8e6"
-  },
-  actionText: {
-    flex: 1,
-    minWidth: 0
-  }
+  wrap: { gap: spacing[3] },
+  starts: { flexDirection: "row" },
+  start: { flex: 1, alignItems: "center", gap: 6 },
+  round: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: colors.brand[100], backgroundColor: colors.white },
+  roundOn: { borderColor: colors.primary, backgroundColor: colors.primary },
+  road: { height: ROAD },
+  end: { alignItems: "center" },
+  foot: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  flex: { flex: 1, minWidth: 0 },
+  go: { minHeight: 44, justifyContent: "center", borderRadius: radius.sm, backgroundColor: colors.primary, paddingHorizontal: spacing[4] },
+  pressed: { opacity: 0.75 }
 });

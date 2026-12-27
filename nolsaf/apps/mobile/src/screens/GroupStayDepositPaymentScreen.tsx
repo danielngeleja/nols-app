@@ -6,6 +6,8 @@ import * as WebBrowser from "expo-web-browser";
 
 import { useAuth } from "../auth";
 import {
+  LoadProblem,
+  PageLoading,
   AmountText,
   AppButton,
   AppCard,
@@ -16,8 +18,7 @@ import {
   CodeText,
   MnoPhoneStatus,
   SafeScreen,
-  ScreenHeader,
-  StateView
+  ScreenHeader
 } from "../components";
 import { useSecureScreen } from "../lib/secureScreen";
 import { apiBaseUrl, ApiError } from "../lib/apiClient";
@@ -345,7 +346,7 @@ export function GroupStayDepositPaymentScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Pay deposit" onBack={() => navigation.goBack()} />
         <View style={styles.centerFill}>
-          <ActivityIndicator color={colors.primary} />
+          <PageLoading label="Loading your deposit" />
         </View>
       </SafeScreen>
     );
@@ -356,7 +357,7 @@ export function GroupStayDepositPaymentScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Pay deposit" onBack={() => navigation.goBack()} />
         <View style={styles.centerFill}>
-          <StateView title="Could not load payment" message={loadError || "Group stay request not found."} actionLabel="Try again" onAction={load} />
+          <LoadProblem what="Your payment" message={loadError || "Group stay request not found."} onRetry={load} />
         </View>
       </SafeScreen>
     );

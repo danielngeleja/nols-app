@@ -1,7 +1,8 @@
-import { createContext, PropsWithChildren, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, PropsWithChildren, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { signInWithNativePasskey } from "@nolsaf/native-ui";
 
-import { clearStoredToken, getStoredToken, storeToken } from "./secureSession";
+import { restoreSession } from "./restoreSession";
+import { clearStoredToken, getStoredAccount, getStoredToken, storeAccount, storeToken } from "./secureSession";
 import { getCurrentAccount, loginWithPassword, logoutSession, registerCustomer, updateAccountProfile, verifyAccountMfa } from "./authApi";
 import { AccountMfaChallenge, AuthState, AuthUser, RegisterCustomerInput, UpdateProfileInput } from "./types";
 import { ApiError, setUnauthorizedHandler } from "../lib/apiClient";
@@ -58,31 +59,56 @@ export function AuthProvider({ children }: PropsWithChildren) {
     });
   }, []);
 
-  const bootstrap = useCallback(async () => {
-    try {
-      const token = await getStoredToken();
-      if (!token) {
-        becomeGuest(null);
-        return;
-      }
+  // Goes up whenever the session changes hands, so an older restore can no longer touch it.
+  const turn = useRef(0);
 
-      const user = await getCurrentAccount(token);
-      applyAuthenticatedState(token, user);
+  const bootstrap = useCallback(async () => {
+    const mine = ++turn.current;
+    const live = () => turn.current === mine;
+    let token: string | null;
+    try {
+      token = await getStoredToken();
     } catch {
-      await clearStoredToken();
-      becomeGuest(null);
+      // The phone can no longer read its own saved sign-in.
+      await clearStoredToken().catch(() => undefined);
+      token = null;
     }
+    if (!live()) return;
+    if (!token) {
+      becomeGuest(null);
+      return;
+    }
+    const known = token;
+    const saved = await getStoredAccount(known);
+    await restoreSession({
+      token: known,
+      saved,
+      ask: getCurrentAccount,
+      live,
+      open: (user) => applyAuthenticatedState(known, user),
+      // On a 401 the handler below has already said why; its message stays.
+      ended: () => void clearStoredToken().catch(() => undefined).then(() => {
+        if (live()) setState((now) => (now.status === "guest" ? now : { status: "guest", token: null, user: null, error: null }));
+      }),
+      giveUp: () => becomeGuest(null)
+    });
   }, [applyAuthenticatedState, becomeGuest]);
 
   useEffect(() => {
     void bootstrap();
+    return () => { turn.current++; };
   }, [bootstrap]);
+
+  useEffect(() => {
+    if (state.status === "authenticated" && state.token && state.user) void storeAccount(state.token, state.user).catch(() => undefined);
+  }, [state.status, state.token, state.user]);
 
   const [pendingMfa, setPendingMfa] = useState<PendingMfa | null>(null);
 
   useEffect(() => {
     setUnauthorizedHandler(async ({ code }) => {
-      await clearStoredToken();
+      turn.current++;
+      await clearStoredToken().catch(() => undefined);
       becomeGuest(
         code === "MFA_REQUIRED"
           ? "Your account now uses an authenticator app. Sign in again and enter its code."
@@ -95,6 +121,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   /** Stores a new session and loads the full profile, falling back to the sign-in user. */
   const adoptSession = useCallback(
     async (token: string, fallbackUser?: AuthUser) => {
+      turn.current++;
       await storeToken(token);
       try {
         const profile = await getCurrentAccount(token);
@@ -190,6 +217,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   const signOut = useCallback(async () => {
     const token = state.token;
+    turn.current++;
     try {
       if (token) await unregisterPushDevice(token);
     } catch {

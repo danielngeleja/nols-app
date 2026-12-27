@@ -1,71 +1,38 @@
 import * as DocumentPicker from "expo-document-picker";
-import { File, Paths } from "expo-file-system";
 import { useFocusEffect } from "@react-navigation/native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { BookOpen, Camera, Check, ChevronDown, FileBadge, Globe, IdCard, ShieldCheck } from "lucide-react-native";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, View } from "react-native";
+import { BookOpen, Camera, Check, FileBadge, IdCard, LockKeyhole, UserRound } from "lucide-react-native";
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { AppState, Image, Pressable, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
-import { AppButton, AppCard, AppInput, AppStack, AppText, SafeScreen, ScreenHeader } from "../components";
+import { LoadProblem, PageLoading, AppButton, AppInput, AppText, SafeScreen, ScreenHeader } from "../components";
+import { CountryField } from "../components/CountryField";
+import { DateParts } from "../components/DateParts";
+import { countryName } from "../lib/countries";
+import { MAX_PHOTO_BYTES, PickedPhoto, photoMime, removePickerCopy } from "../lib/pickedPhoto";
 import { useSecureScreen } from "../lib/secureScreen";
 import { RootStackParamList } from "../navigation/types";
 import { readStayIdentity, StayIdentity } from "../properties/longStayApi";
-import { darDay, formatStayDay, isStayDay } from "../properties/longStayDates";
+import { CARD_COUNTRIES, cleanName, cleanNumber, IdentityDraft, identityProblems } from "../properties/identityCheck";
+import { formatStayDay } from "../properties/longStayDates";
 import { IdentityPhoto, StayDocumentType, submitStayIdentity, uploadStayIdentityPhoto } from "../properties/longStayIdentityApi";
 import { colors, radius, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "LongStayIdentity">;
 type Slot = "front" | "back" | "selfie";
-type PickedPhoto = { asset: DocumentPicker.DocumentPickerAsset; mime: "image/jpeg" | "image/png" };
 type Draft = Partial<Record<Slot, PickedPhoto>>;
 const documentTypes: { value: StayDocumentType; label: string; Icon: typeof IdCard }[] = [
   { value: "NATIONAL_ID", label: "National ID", Icon: IdCard },
   { value: "PASSPORT", label: "Passport", Icon: BookOpen },
-  { value: "RES_PERMIT", label: "Tanzania residence permit", Icon: FileBadge }
+  { value: "RES_PERMIT", label: "Residence permit", Icon: FileBadge }
 ];
-const cards = [
-  { code: "TZ", label: "Tanzania" },
-  { code: "KE", label: "Kenya" },
-  { code: "UG", label: "Uganda" },
-  { code: "RW", label: "Rwanda" },
-  { code: "BI", label: "Burundi" }
-];
-const cardNumbers: Record<string, RegExp> = {
-  TZ: /^\d{20}$/,
-  KE: /^\d{7,9}$/,
-  UG: /^C[MF][A-Z0-9]{12}$/,
-  RW: /^\d{16}$/,
-  BI: /^[A-Z0-9]{6,20}$/
-};
-const statusText = {
-  NONE: "ID needed",
-  PENDING: "ID under review",
-  APPROVED: "ID approved",
-  REJECTED: "ID needs attention"
-};
-
-function removePickerCopy(photo: PickedPhoto | undefined) {
-  if (!photo || Platform.OS === "web") return;
-  try {
-    const prefix = `${Paths.cache.uri.replace(/\/$/, "")}/DocumentPicker/`;
-    if (!photo.asset.uri.startsWith(prefix)) return;
-    const relativeName = decodeURIComponent(photo.asset.uri.slice(prefix.length));
-    if (!relativeName || relativeName === "." || relativeName === ".." || /[/\\]/.test(relativeName)) return;
-    const file = new File(photo.asset.uri);
-    if (file.exists) file.delete();
-  } catch {
-    // This only cleans up a temporary cache copy. It does not affect submission.
-  }
-}
-
 export function LongStayIdentityScreen({ navigation }: Props) {
   useSecureScreen();
   const { token } = useAuth();
   const [identity, setIdentity] = useState<StayIdentity | null>(null);
   const [idType, setIdType] = useState<StayDocumentType>("NATIONAL_ID");
   const [country, setCountry] = useState("TZ");
-  const [countryPickerOpen, setCountryPickerOpen] = useState(false);
   const [nationality, setNationality] = useState("");
   const [number, setNumber] = useState("");
   const [name, setName] = useState("");
@@ -76,6 +43,8 @@ export function LongStayIdentityScreen({ navigation }: Props) {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  /** Mistakes are shown only after a first try to send. */
+  const [tried, setTried] = useState(false);
   const draft = useRef<Draft>({});
   const uploaded = useRef<Partial<Record<Slot, IdentityPhoto>>>({});
   const mounted = useRef(true);
@@ -121,11 +90,15 @@ export function LongStayIdentityScreen({ navigation }: Props) {
 
   const needsBack = idType !== "PASSPORT";
   const needsNationality = idType !== "NATIONAL_ID";
-  const needsCountry = idType !== "RES_PERMIT";
-  const issuingCountryName = cards.find(({ code }) => country === code)?.label ?? "Choose country";
   const eligible = Boolean(identity?.phoneVerified && !identity.barred);
   const canReplace = identity?.status === "PENDING" || (identity?.status === "APPROVED" && identity.expiring);
   const showForm = eligible && (identity?.status === "NONE" || identity?.status === "REJECTED" || (canReplace && editing));
+
+  const details: IdentityDraft = { idType, country, nationality, number, name, born, expires };
+  const problems = identityProblems(details);
+  const detailsDone = !Object.keys(problems).length;
+  const photosDone = Boolean(files.front && files.selfie && (!needsBack || files.back));
+  const shown = tried ? problems : {};
 
   function clearPhotos() {
     for (const photo of Object.values(draft.current)) removePickerCopy(photo);
@@ -143,11 +116,12 @@ export function LongStayIdentityScreen({ navigation }: Props) {
       if (result.canceled) return;
       const asset = result.assets[0];
       if (!asset) return;
-      const mime = asset.mimeType || (/\.png$/i.test(asset.name) ? "image/png" : /\.jpe?g$/i.test(asset.name) ? "image/jpeg" : null);
-      const photo = { asset, mime: mime === "image/png" ? "image/png" : "image/jpeg" } as const;
-      if (!mounted.current || locked.current || (mime !== "image/jpeg" && mime !== "image/png") || (asset.size != null && asset.size > 2 * 1024 * 1024)) {
+      const mime = photoMime(asset);
+      const photo: PickedPhoto = { asset, mime: mime ?? "image/jpeg" };
+      const tooLarge = asset.size != null && asset.size > MAX_PHOTO_BYTES;
+      if (!mounted.current || locked.current || !mime || tooLarge) {
         removePickerCopy(photo);
-        if (mounted.current && !locked.current) setError("Choose a JPG or PNG photo up to 2 MB.");
+        if (mounted.current && !locked.current) setError(tooLarge ? "This photo is larger than 2 MB. Choose a smaller one, or a screenshot of it." : "Choose a JPG or PNG photo.");
         return;
       }
       removePickerCopy(draft.current[slot]);
@@ -164,37 +138,9 @@ export function LongStayIdentityScreen({ navigation }: Props) {
   async function submit() {
     if (!token || !showForm || locked.current || choosingPhoto.current || loading) return;
     const auth = token;
-    const idCountry = needsCountry ? country.trim().toUpperCase() : null;
-    const citizenship = needsNationality ? nationality.trim().toUpperCase() : null;
-    const idNumber = number.trim().toUpperCase().replace(/[\s-]/g, "");
-    const holderName = name.trim().replace(/\s+/g, " ");
-    if ((needsCountry && !idCountry) || (needsNationality && !citizenship) || !idNumber || !holderName || !born.trim() || !expires.trim()) {
-      setError("Fill in every required document detail.");
-      return;
-    }
-    if ((needsCountry && !/^[A-Z]{2}$/.test(idCountry ?? "")) || (needsNationality && !/^[A-Z]{2}$/.test(citizenship ?? ""))) {
-      setError("Enter the two-letter country codes for your document.");
-      return;
-    }
-    const validNumber = idType === "NATIONAL_ID" ? cardNumbers[idCountry ?? ""]?.test(idNumber)
-      : /\d/.test(idNumber) && (idType === "PASSPORT" ? /^[A-Z0-9]{6,9}$/ : /^[A-Z0-9]{6,20}$/).test(idNumber);
-    if (!validNumber || !/^[\p{L}][\p{L}\p{M} .,'-]{1,119}$/u.test(holderName)) {
-      setError("Enter your document number and name as printed on the ID.");
-      return;
-    }
-    if (idType === "RES_PERMIT" && citizenship === "TZ") {
-      setError("Tanzanian citizens can use a NIDA card or passport.");
-      return;
-    }
-    const today = darDay();
-    const year = Number(today.slice(0, 4)) - Number(born.slice(0, 4));
-    const age = year - (today.slice(5) < born.slice(5) ? 1 : 0);
-    if (!isStayDay(born) || age < 18 || age > 120 || !isStayDay(expires) || expires < darDay(new Date(), 30)) {
-      setError("Check your date of birth and choose an ID valid for at least 30 more days. Tenants must be at least 18.");
-      return;
-    }
-    if (!files.front || (needsBack && !files.back) || !files.selfie) {
-      setError("Attach each required photo before submitting.");
+    setTried(true);
+    if (!detailsDone || !photosDone) {
+      setError(detailsDone ? "Add the photos that are missing." : "Look at the parts marked in red.");
       return;
     }
     locked.current = true;
@@ -214,7 +160,7 @@ export function LongStayIdentityScreen({ navigation }: Props) {
       const back = needsBack ? await upload("back") : null;
       const selfie = await upload("selfie");
       if (!mounted.current) return;
-      const result = await submitStayIdentity(auth, { idType, idCountry, nationality: citizenship, idNumber, holderName, dateOfBirth: born, expiresOn: expires, front, back, selfie });
+      const result = await submitStayIdentity(auth, { idType, idCountry: idType === "RES_PERMIT" ? null : country, nationality: needsNationality ? nationality : null, idNumber: cleanNumber(number), holderName: cleanName(name), dateOfBirth: born, expiresOn: expires, front, back, selfie });
       if (!mounted.current) return;
       setIdentity(result);
       setEditing(false);
@@ -223,6 +169,7 @@ export function LongStayIdentityScreen({ navigation }: Props) {
       setName("");
       setBorn("");
       setExpires("");
+      setTried(false);
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : "Could not submit your ID.");
     } finally {
@@ -231,150 +178,173 @@ export function LongStayIdentityScreen({ navigation }: Props) {
     }
   }
 
+  function chooseType(value: StayDocumentType) {
+    if (idType === value || locked.current || choosingPhoto.current) return;
+    setIdType(value);
+    setNumber("");
+    setCountry(value === "NATIONAL_ID" ? "TZ" : "");
+    setNationality("");
+    setError("");
+    setTried(false);
+    clearPhotos();
+  }
+
   return (
-    <SafeScreen>
-      <AppStack gap={4}>
-        <ScreenHeader title="Long-stay ID" onBack={() => navigation.goBack()} />
-        {loading && !identity ? <ActivityIndicator accessibilityLabel="Loading ID status" color={colors.primary} /> : null}
-        {identity ? (
-          <AppCard tone={identity.status === "APPROVED" ? "success" : "default"}>
-            <AppStack gap={2}>
-              <View style={styles.status}>
-                <ShieldCheck size={20} color={colors.primary} />
-                <AppText variant="titleSm" weight="bold">{statusText[identity.status]}</AppText>
-              </View>
-              {identity.idExpiresOn ? <AppText variant="caption" tone="muted">Document expires {formatStayDay(identity.idExpiresOn)}</AppText> : null}
-              {identity.rejectReason ? <AppText variant="bodySmall" tone="danger">{identity.rejectReason}</AppText> : null}
-              {identity.barred ? <AppText variant="bodySmall" tone="danger">Contact NoLSAF support about your Longstay account.</AppText> : null}
-              {!identity.phoneVerified && !identity.barred ? (
-                <AppButton title="Verify phone" variant="secondary" onPress={() => navigation.push("ProfileCompletion", { verifyPhone: true })} />
-              ) : null}
-              {eligible && canReplace && !editing ? (
-                <AppButton title={identity.status === "PENDING" ? "Replace submitted ID" : "Submit a newer ID"}
-                  variant="secondary" disabled={loading} onPress={() => setEditing(true)} />
-              ) : null}
-            </AppStack>
-          </AppCard>
-        ) : null}
-        {showForm ? (
-          <AppCard>
-            <AppStack gap={3}>
-              <AppText variant="titleSm" weight="bold">Document details</AppText>
-              <RequiredLabel>Document type</RequiredLabel>
-              <View accessibilityRole="radiogroup" accessibilityLabel="Document type" style={styles.selectionGroup}>
-                {documentTypes.map(({ value, label, Icon }, index) => {
-                  const selected = idType === value;
+    <SafeScreen contentStyle={styles.page}>
+      <ScreenHeader title="Your ID" subtitle="Once, for every long stay" onBack={() => navigation.goBack()} />
+      {loading && !identity ? <PageLoading label="Loading your ID" /> : null}
+      {!loading && !identity ? <LoadProblem what="Your ID" message={error} onRetry={() => void load()} /> : null}
+      {identity ? <Standing identity={identity} /> : null}
+      {identity && !identity.phoneVerified && !identity.barred ? <AppButton title="Verify my phone first" onPress={() => navigation.push("ProfileCompletion", { verifyPhone: true })} /> : null}
+      {identity?.barred ? <AppButton title="Talk to NoLSAF" onPress={() => navigation.navigate("AccountResources", { mode: "support" })} /> : null}
+      {eligible && canReplace && !editing ? (
+        <AppButton title={identity?.status === "PENDING" ? "Send another one" : "Send my newer ID"} variant="secondary" disabled={loading} onPress={() => setEditing(true)} />
+      ) : null}
+
+      {showForm ? (
+        <View>
+          <Step n={1} title="Which ID do you have?" done={!problems.country && !problems.nationality}>
+            <View accessibilityRole="radiogroup" accessibilityLabel="Which ID do you have" style={styles.kinds}>
+              {documentTypes.map(({ value, label, Icon }) => {
+                const on = idType === value;
+                return (
+                  <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: on, disabled: busy }} disabled={busy} onPress={() => chooseType(value)} style={[styles.kind, on && styles.on]}>
+                    <Icon size={24} color={on ? colors.white : colors.primary} />
+                    <AppText variant="label" weight={on ? "semiBold" : "regular"} tone={on ? "inverse" : "default"} style={styles.center}>{label}</AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {idType === "NATIONAL_ID" ? (
+              <View accessibilityRole="radiogroup" accessibilityLabel="Country of the card" style={styles.places}>
+                {CARD_COUNTRIES.map((code) => {
+                  const on = country === code;
                   return (
-                    <Pressable
-                      key={value}
-                      accessibilityRole="radio"
-                      accessibilityState={{ checked: selected, disabled: busy }}
-                      disabled={busy}
-                      style={({ pressed }) => [styles.selectionRow, index > 0 && styles.selectionDivider, selected && styles.selectionActive, pressed && styles.pressed]}
-                      onPress={() => {
-                        if (selected || locked.current || choosingPhoto.current) return;
-                        setIdType(value);
-                        setNumber("");
-                        setCountry(value === "NATIONAL_ID" ? "TZ" : "");
-                        setCountryPickerOpen(false);
-                        setError("");
-                        clearPhotos();
-                      }}
-                    >
-                      <View style={styles.selectionIcon}><Icon size={18} color={colors.primary} /></View>
-                      <AppText variant="bodySmall" weight={selected ? "bold" : "semiBold"} style={styles.grow}>{label}</AppText>
-                      <View style={[styles.radio, selected && styles.radioSelected]}>
-                        {selected ? <View style={styles.radioDot} /> : null}
-                      </View>
+                    <Pressable key={code} accessibilityRole="radio" accessibilityState={{ checked: on, disabled: busy }} disabled={busy} hitSlop={4} onPress={() => setCountry(code)} style={[styles.place, on && styles.placeOn]}>
+                      <AppText variant="label" weight={on ? "semiBold" : "regular"} tone={on ? "primary" : "muted"}>{countryName(code)}</AppText>
                     </Pressable>
                   );
                 })}
               </View>
-              {idType === "NATIONAL_ID" ? (
-                <>
-                  <RequiredLabel>Issuing country</RequiredLabel>
-                  <View style={styles.selectionGroup}>
-                    <Pressable accessibilityRole="button" accessibilityState={{ expanded: countryPickerOpen, disabled: busy }}
-                      disabled={busy} onPress={() => setCountryPickerOpen((open) => !open)}
-                      accessibilityLabel={`Issuing country, required. ${issuingCountryName}`}
-                      style={({ pressed }) => [styles.selectionRow, pressed && styles.pressed]}>
-                      <View style={styles.selectionIcon}><Globe size={18} color={colors.primary} /></View>
-                      <AppText variant="bodySmall" weight="semiBold" style={styles.grow}>{issuingCountryName}</AppText>
-                      <ChevronDown size={17} color={colors.primary} style={countryPickerOpen ? styles.chevronOpen : undefined} />
-                    </Pressable>
-                    {countryPickerOpen ? cards.map(({ code, label }) => (
-                      <Pressable key={code} accessibilityRole="radio" accessibilityState={{ checked: country === code, disabled: busy }} disabled={busy}
-                        style={({ pressed }) => [styles.countryRow, styles.selectionDivider, country === code && styles.selectionActive, pressed && styles.pressed]}
-                        onPress={() => { setCountry(code); setCountryPickerOpen(false); }}>
-                        <AppText variant="bodySmall" style={styles.grow}>{label}</AppText>
-                        {country === code ? <Check size={17} color={colors.primary} /> : null}
-                      </Pressable>
-                    )) : null}
-                  </View>
-                </>
-              ) : needsCountry ? (
-                <AppInput required label="Issuing country code" accessibilityLabel="Issuing country code, required" placeholder="Example: TZ" autoCapitalize="characters" maxLength={2} value={country} onChangeText={setCountry} editable={!busy} />
-              ) : null}
-              {needsNationality ? <AppInput required label="Nationality country code" accessibilityLabel="Nationality country code, required" placeholder="Example: KE" autoCapitalize="characters" maxLength={2} value={nationality} onChangeText={setNationality} editable={!busy} /> : null}
-              <AppInput required label="Document number" accessibilityLabel="Document number, required" secureTextEntry autoCapitalize="characters" maxLength={40} value={number} onChangeText={setNumber} editable={!busy} />
-              <AppInput required label="Full name as printed on ID" accessibilityLabel="Full name as printed on ID, required" maxLength={120} value={name} onChangeText={setName} editable={!busy} />
-              <AppInput required label="Date of birth" accessibilityLabel="Date of birth, required" placeholder="YYYY-MM-DD" maxLength={10} value={born} onChangeText={setBorn} editable={!busy} />
-              <AppInput required label="Expiry date" accessibilityLabel="Expiry date, required" placeholder="YYYY-MM-DD" maxLength={10} value={expires} onChangeText={setExpires} editable={!busy} />
-            </AppStack>
-          </AppCard>
-        ) : null}
-        {showForm ? (
-          <AppCard>
-            <AppStack gap={3}>
-              <AppText variant="titleSm" weight="bold">Document photos</AppText>
-              <AppText variant="caption" tone="muted">Photos are uploaded to NoLSAF’s private document storage when you submit. Use JPG or PNG files up to 2 MB each.</AppText>
-              <PhotoButton label={idType === "PASSPORT" ? "Passport photo page" : "Front of ID"} picked={Boolean(files.front)} disabled={busy} onPress={() => void pick("front")} />
-              {needsBack ? <PhotoButton label="Back of ID" picked={Boolean(files.back)} disabled={busy} onPress={() => void pick("back")} /> : null}
-              <PhotoButton label="Selfie holding your ID" picked={Boolean(files.selfie)} disabled={busy} onPress={() => void pick("selfie")} />
-              <AppButton title="Submit ID for review" disabled={loading} loading={busy} onPress={() => void submit()} />
-            </AppStack>
-          </AppCard>
-        ) : null}
-        {error ? <AppText tone="danger" accessibilityRole="alert">{error}</AppText> : null}
-        <AppButton title="Refresh ID status" variant="secondary" disabled={busy || loading} onPress={() => void load()} />
-      </AppStack>
+            ) : null}
+            {idType === "PASSPORT" ? <CountryField label="Country that gave the passport" value={country} error={shown.country} disabled={busy} onChange={(code) => { setCountry(code); if (!nationality) setNationality(code); }} /> : null}
+            {needsNationality ? <CountryField label="Your nationality" value={nationality} error={shown.nationality} disabled={busy} onChange={setNationality} /> : null}
+          </Step>
+
+          <Step n={2} title="As it is printed" done={detailsDone}>
+            <AppInput label="Number" accessibilityLabel="Document number" secureTextEntry autoCapitalize="characters" autoCorrect={false} maxLength={40} value={number} error={shown.number} onChangeText={setNumber} editable={!busy} style={styles.input}
+              hint={idType === "NATIONAL_ID" && country === "TZ" ? <AppText variant="label" tone={cleanNumber(number).length === 20 ? "success" : "muted"}>{`${cleanNumber(number).length} of 20`}</AppText> : undefined} />
+            <AppInput label="Full name" accessibilityLabel="Full name as printed" autoCapitalize="words" autoCorrect={false} maxLength={120} value={name} error={shown.name} onChangeText={setName} editable={!busy} style={styles.input} />
+            <DateParts key={`born-${identity?.status}`} label="Date of birth" value={born} error={shown.born} disabled={busy} onChange={setBorn} />
+            <DateParts key={`last-${identity?.status}`} label="Last day it is valid" value={expires} error={shown.expires} disabled={busy} onChange={setExpires} />
+          </Step>
+
+          <Step n={3} title="Clear photos" done={photosDone} last>
+            <AppText variant="label" tone="muted">All four corners in the picture, every word easy to read. JPG or PNG, up to 2 MB each.</AppText>
+            <View style={styles.photos}>
+              <PhotoFrame label={idType === "PASSPORT" ? "Photo page" : "Front"} photo={files.front} missing={tried && !files.front} disabled={busy} onPress={() => void pick("front")} />
+              {needsBack ? <PhotoFrame label="Back" photo={files.back} missing={tried && !files.back} disabled={busy} onPress={() => void pick("back")} /> : null}
+              <PhotoFrame face label="You, holding it" photo={files.selfie} missing={tried && !files.selfie} disabled={busy} onPress={() => void pick("selfie")} />
+            </View>
+          </Step>
+
+          <View style={styles.send}>
+            {error ? <AppText variant="bodySmall" tone="danger" accessibilityRole="alert">{error}</AppText> : null}
+            <AppButton title="Send my ID" disabled={loading} loading={busy} onPress={() => void submit()} />
+            {editing ? <AppButton title="Not now" variant="secondary" disabled={busy} onPress={() => { setEditing(false); setError(""); }} /> : null}
+            <View style={styles.private}>
+              <LockKeyhole size={16} color={colors.primary} />
+              <AppText variant="label" tone="muted" style={styles.grow}>Kept private and read only by NoLSAF. The landlord never sees these photos.</AppText>
+            </View>
+          </View>
+        </View>
+      ) : null}
+      {identity && !showForm && error ? <AppText variant="bodySmall" tone="danger" accessibilityRole="alert">{error}</AppText> : null}
+      {identity?.status === "PENDING" && !editing ? <AppButton title="Check again" variant="ghost" loading={loading} onPress={() => void load()} /> : null}
     </SafeScreen>
   );
 }
 
-function RequiredLabel({ children }: { children: string }) {
+/** The ID as a card: its colour and words say where it stands. */
+function Standing({ identity }: { identity: StayIdentity }) {
+  const { status } = identity;
+  const wrong = identity.barred || status === "REJECTED";
+  const ink = wrong ? colors.warning : status === "APPROVED" ? colors.success : colors.primary;
+  const words = identity.barred ? { title: "Long stays are closed for your account", text: "Talk to NoLSAF and we will look at it with you." }
+    : status === "APPROVED" ? { title: identity.expiring ? "Approved, but it ends soon" : "Your ID is approved", text: "You can sign a lease and pay." }
+      : status === "PENDING" ? { title: "We are checking your ID", text: "You can ask for a home while you wait. You need the approval to sign." }
+        : status === "REJECTED" ? { title: "Please send it again", text: identity.rejectReason || "We could not accept this ID." }
+          : { title: "No ID yet", text: "You need it before you sign a lease. It takes about two minutes." };
   return (
-    <AppText variant="label" weight="semiBold" tone="muted">
-      {children}<AppText variant="label" weight="bold" tone="danger">{" *"}</AppText>
-    </AppText>
+    <View accessible accessibilityLiveRegion="polite" style={[styles.standing, { borderColor: ink }]}>
+      <View style={[styles.face, { borderColor: ink }]}><UserRound size={26} color={ink} /></View>
+      <View style={styles.grow}>
+        <AppText variant="body" weight="bold" tone={wrong ? "warning" : status === "APPROVED" ? "success" : "primary"}>{words.title}</AppText>
+        <AppText variant="label" tone="muted">{words.text}</AppText>
+        {identity.idExpiresOn ? <AppText variant="label" tone="muted">Valid until {formatStayDay(identity.idExpiresOn)}</AppText> : null}
+      </View>
+      {status === "APPROVED" && !wrong ? <View style={styles.stamp}><Check size={16} color={colors.white} strokeWidth={3} /></View> : null}
+    </View>
   );
 }
 
-function PhotoButton({ label, picked, disabled, onPress }: { label: string; picked: boolean; disabled: boolean; onPress: () => void }) {
-  const Icon = picked ? Check : Camera;
+/** One of three steps on a line. The circle turns green when its part is ready. */
+function Step({ n, title, done, last, children }: { n: number; title: string; done: boolean; last?: boolean; children: ReactNode }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${label}, required. ${picked ? "Photo added. Replace photo" : "Add photo"}`}
-      disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.selectionRow, styles.photoRow, pressed && styles.pressed]}>
-      <View style={styles.selectionIcon}><Icon size={18} color={colors.primary} /></View>
-      <View style={styles.grow}><RequiredLabel>{label}</RequiredLabel></View>
-      <AppText variant="caption" weight="semiBold" tone="primary">{picked ? "Replace" : "Add photo"}</AppText>
+    <View style={styles.step}>
+      <View style={styles.rail}>
+        <View style={[styles.dot, done && styles.dotDone]}>{done ? <Check size={15} color={colors.white} strokeWidth={3} /> : <AppText variant="label" weight="bold" tone="primary">{n}</AppText>}</View>
+        {last ? null : <View style={[styles.line, done && styles.lineDone]} />}
+      </View>
+      <View style={styles.body}>
+        <AppText accessibilityRole="header" accessibilityLabel={`${title}. ${done ? "Ready" : "Not ready yet"}`} variant="body" weight="bold">{title}</AppText>
+        {children}
+      </View>
+    </View>
+  );
+}
+
+function PhotoFrame({ label, photo, face, missing, disabled, onPress }: { label: string; photo?: PickedPhoto; face?: boolean; missing: boolean; disabled: boolean; onPress: () => void }) {
+  const Icon = face ? UserRound : Camera;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`${label}. ${photo ? "Photo added. Touch to change it" : "Add a photo"}`} disabled={disabled} onPress={onPress} style={styles.photo}>
+      <View style={[styles.frame, photo && styles.frameOn, missing && styles.frameMissing]}>
+        {photo ? <Image source={{ uri: photo.asset.uri }} resizeMode="cover" style={StyleSheet.absoluteFill} /> : <Icon size={24} color={missing ? colors.danger : colors.primary} />}
+        {photo ? <View style={styles.tick}><Check size={13} color={colors.white} strokeWidth={3} /></View> : null}
+      </View>
+      <AppText variant="label" tone={missing ? "danger" : "muted"} style={styles.center}>{label}</AppText>
     </Pressable>
   );
 }
 
+const DOT = 28;
 const styles = StyleSheet.create({
-  status: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  page: { gap: spacing[4] },
   grow: { flex: 1, minWidth: 0 },
-  selectionGroup: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, overflow: "hidden" },
-  photoRow: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md },
-  selectionRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], minHeight: 54, paddingHorizontal: spacing[3], paddingVertical: spacing[2] },
-  selectionIcon: { width: 32, height: 32, borderRadius: radius.sm, backgroundColor: colors.brand[50], alignItems: "center", justifyContent: "center" },
-  selectionDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  selectionActive: { backgroundColor: colors.brand[50] },
-  radio: { width: 18, height: 18, borderWidth: 1, borderColor: colors.softText, borderRadius: radius.full, alignItems: "center", justifyContent: "center" },
-  radioSelected: { borderColor: colors.primary },
-  radioDot: { width: 8, height: 8, borderRadius: radius.full, backgroundColor: colors.primary },
-  chevronOpen: { transform: [{ rotate: "180deg" }] },
-  countryRow: { flexDirection: "row", alignItems: "center", minHeight: 46, gap: spacing[2], paddingHorizontal: spacing[3], paddingVertical: spacing[2] },
-  pressed: { opacity: 0.7 }
+  center: { textAlign: "center" },
+  standing: { flexDirection: "row", alignItems: "center", gap: spacing[3], padding: spacing[3], borderWidth: 1.5, borderRadius: radius.sm, backgroundColor: colors.card },
+  face: { width: 44, height: 52, borderWidth: 1.5, borderRadius: 6, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
+  stamp: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: colors.success },
+  step: { flexDirection: "row", gap: spacing[3] },
+  rail: { width: DOT, alignItems: "center" },
+  dot: { width: DOT, height: DOT, borderRadius: DOT / 2, borderWidth: 1.5, borderColor: colors.brand[300], alignItems: "center", justifyContent: "center", backgroundColor: colors.white },
+  dotDone: { backgroundColor: colors.success, borderColor: colors.success },
+  line: { flex: 1, width: 2, backgroundColor: colors.brand[100] },
+  lineDone: { backgroundColor: colors.success },
+  body: { flex: 1, minWidth: 0, gap: spacing[3], paddingTop: 2, paddingBottom: spacing[5] },
+  kinds: { flexDirection: "row", gap: spacing[2] },
+  kind: { flex: 1, minWidth: 0, minHeight: 78, alignItems: "center", justifyContent: "center", gap: spacing[1], padding: spacing[1], borderWidth: 1, borderColor: colors.brand[200], borderRadius: radius.sm, backgroundColor: colors.card },
+  on: { backgroundColor: colors.primary, borderColor: colors.primary },
+  places: { flexDirection: "row", flexWrap: "wrap", columnGap: spacing[4], rowGap: spacing[1] },
+  place: { minHeight: 34, justifyContent: "center", borderBottomWidth: 2, borderColor: "transparent" },
+  placeOn: { borderColor: colors.primary },
+  input: { minHeight: 46, borderRadius: radius.sm, fontSize: 15, paddingHorizontal: spacing[3] },
+  photos: { flexDirection: "row", gap: spacing[2] },
+  photo: { flex: 1, minWidth: 0, gap: spacing[1] },
+  frame: { height: 76, alignItems: "center", justifyContent: "center", overflow: "hidden", borderWidth: 1.5, borderStyle: "dashed", borderColor: colors.brand[300], borderRadius: radius.sm, backgroundColor: colors.brand[50] },
+  frameOn: { borderStyle: "solid", borderColor: colors.success },
+  frameMissing: { borderColor: colors.danger },
+  tick: { position: "absolute", right: 4, bottom: 4, width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: colors.success },
+  send: { gap: spacing[3] },
+  private: { flexDirection: "row", alignItems: "flex-start", gap: spacing[2] }
 });

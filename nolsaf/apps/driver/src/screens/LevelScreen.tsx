@@ -1,5 +1,5 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { AppButton, AppCard, AppInput, AppStack, AppText, colors, radius, ResponsiveRow, spacing, StateView } from "@nolsaf/native-ui";
+import { AppButton, AppCard, AppInput, AppStack, AppText, colors, radius, ResponsiveRow, SafeScreen, spacing, StateView } from "@nolsaf/native-ui";
 import { ArrowLeft, Check, CheckCircle2, Clock, DollarSign, MessageSquare, Star, Target, TrendingUp } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
@@ -191,7 +191,7 @@ export function LevelScreen({ navigation }: Props) {
   }, [level]);
 
   return (
-    <View style={styles.root}>
+    <SafeScreen scroll={false} padded={false} contentStyle={styles.root}>
       <View style={styles.headerRow}>
         <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
           <ArrowLeft color={colors.ink} size={22} />
@@ -212,32 +212,26 @@ export function LevelScreen({ navigation }: Props) {
           <StateView title="Could not load your level" message={error} actionLabel="Try again" onAction={() => load()} />
         ) : level ? (
           <AppStack gap={4}>
-            <AppCard tone="brand" style={styles.heroCard}>
-              <AppText variant="bodySmall" tone="inverse">
-                Current level
-              </AppText>
-              <AppText variant="headline" weight="extraBold" tone="inverse">
-                {level.levelName}
-              </AppText>
-              <AppText variant="bodySmall" tone="inverse">
-                Next: {level.nextLevelName}
-              </AppText>
+            <View style={styles.levelSummary}>
+              <View style={styles.levelSummaryTop}>
+                <View>
+                  <AppText variant="caption" tone="muted">YOUR DRIVER LEVEL</AppText>
+                  <AppText variant="headline" weight="extraBold">{level.levelName}</AppText>
+                </View>
+                <View style={styles.levelMark}><Star color={colors.primary} size={25} /></View>
+              </View>
               {level.currentLevel < 3 ? (
                 <View style={styles.heroProgressBlock}>
                   <View style={styles.progressLabelRow}>
-                    <AppText variant="caption" tone="inverse">
-                      Progress to {level.nextLevelName}
-                    </AppText>
-                    <AppText variant="caption" weight="bold" tone="inverse">
-                      {overallProgress}%
-                    </AppText>
+                    <AppText variant="caption" tone="muted">Next · {level.nextLevelName}</AppText>
+                    <AppText variant="caption" weight="bold">{overallProgress}% complete</AppText>
                   </View>
                   <View style={styles.heroProgressTrack}>
                     <View style={[styles.heroProgressFill, { width: `${Math.max(0, Math.min(100, overallProgress))}%` }]} />
                   </View>
                 </View>
-              ) : null}
-            </AppCard>
+              ) : <AppText variant="caption" tone="success">Highest level reached</AppText>}
+            </View>
 
             <AppCard style={styles.card}>
               <AppText variant="titleSm" weight="bold">
@@ -307,7 +301,7 @@ export function LevelScreen({ navigation }: Props) {
           </AppStack>
         ) : null}
       </ScrollView>
-    </View>
+    </SafeScreen>
   );
 }
 
@@ -415,12 +409,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[3],
     paddingHorizontal: spacing[4],
-    paddingTop: spacing[4]
+    paddingTop: spacing[2],
+    paddingBottom: spacing[2]
   },
   backButton: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,
@@ -435,19 +430,22 @@ const styles = StyleSheet.create({
   heroCard: {
     gap: spacing[1]
   },
+  levelSummary: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 18, gap: 12 },
+  levelSummaryTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  levelMark: { width: 46, height: 46, borderRadius: 12, backgroundColor: colors.brand[50], alignItems: "center", justifyContent: "center" },
   heroProgressBlock: {
     marginTop: spacing[2]
   },
   heroProgressTrack: {
     height: 8,
     borderRadius: radius.full,
-    backgroundColor: "rgba(255,255,255,0.25)",
+    backgroundColor: colors.brand[50],
     overflow: "hidden"
   },
   heroProgressFill: {
     height: 8,
     borderRadius: radius.full,
-    backgroundColor: colors.white
+    backgroundColor: colors.primary
   },
   card: {
     gap: spacing[3]

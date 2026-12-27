@@ -19,6 +19,8 @@ export type NearbyFacility = {
   type?: string;
   ownership?: string;
   distanceKm?: number;
+  /** "Walking", "Boda", "Public Transport", "Car/Taxi", as the owner ticked them. */
+  reachableBy?: string[];
 };
 
 export type ParsedServices = {
@@ -164,7 +166,8 @@ export function parsePropertyServices(servicesRaw: unknown): ParsedServices {
             name: o.name != null ? String(o.name).trim() : undefined,
             type: o.type != null ? String(o.type).trim() : undefined,
             ownership: o.ownership != null ? String(o.ownership).trim() : undefined,
-            distanceKm: Number.isFinite(dist) ? dist : undefined
+            distanceKm: Number.isFinite(dist) ? dist : undefined,
+            reachableBy: Array.isArray(o.reachableBy) ? o.reachableBy.map(String) : undefined
           };
         }
         const s = String(f).trim();

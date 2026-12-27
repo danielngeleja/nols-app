@@ -1,5 +1,5 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { AmountText, AppCard, AppStack, AppText, colors, radius, ResponsiveRow, spacing, StateView, StatusBadge } from "@nolsaf/native-ui";
+import { AmountText, AppCard, AppStack, AppText, colors, radius, ResponsiveRow, SafeScreen, spacing, StateView, StatusBadge } from "@nolsaf/native-ui";
 import {
   AlertCircle,
   ArrowLeft,
@@ -148,7 +148,7 @@ export function BonusScreen({ navigation }: Props) {
   const chartData = useMemo(() => groupBonusHistory(history, chartPeriod), [history, chartPeriod]);
 
   return (
-    <View style={styles.root}>
+    <SafeScreen scroll={false} padded={false} contentStyle={styles.root}>
       <View style={styles.headerRow}>
         <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
           <ArrowLeft color={colors.ink} size={22} />
@@ -193,49 +193,25 @@ export function BonusScreen({ navigation }: Props) {
               </AppCard>
             ) : null}
 
-            {history.length > 0 ? (
-              <ResponsiveRow gap={3} style={styles.statsRow}>
-                <AppCard style={styles.summaryCard}>
-                  <View style={styles.summaryCardHeader}>
-                    <View style={styles.summaryCardText}>
-                      <AppText variant="caption" tone="muted">
-                        Total Bonuses
-                      </AppText>
-                      <AmountText amount={totals.total} variant="bodySmall" />
-                    </View>
-                    <View style={[styles.summaryIconCircle, { backgroundColor: colors.brand[50] }]}>
-                      <Gift color={colors.primary} size={18} />
-                    </View>
-                  </View>
-                </AppCard>
-                <AppCard style={styles.summaryCard}>
-                  <View style={styles.summaryCardHeader}>
-                    <View style={styles.summaryCardText}>
-                      <AppText variant="caption" tone="muted">
-                        Paid
-                      </AppText>
-                      <AmountText amount={totals.paid} variant="bodySmall" tone="success" />
-                    </View>
-                    <View style={[styles.summaryIconCircle, { backgroundColor: "#ecfdf5" }]}>
-                      <CheckCircle2 color={colors.success} size={18} />
-                    </View>
-                  </View>
-                </AppCard>
-                <AppCard style={styles.summaryCard}>
-                  <View style={styles.summaryCardHeader}>
-                    <View style={styles.summaryCardText}>
-                      <AppText variant="caption" tone="muted">
-                        Pending
-                      </AppText>
-                      <AmountText amount={totals.pending} variant="bodySmall" tone="warning" />
-                    </View>
-                    <View style={[styles.summaryIconCircle, { backgroundColor: "#fffbeb" }]}>
-                      <Clock color={colors.warning} size={18} />
-                    </View>
-                  </View>
-                </AppCard>
-              </ResponsiveRow>
-            ) : null}
+            <View style={styles.bonusSummary}>
+              <View style={styles.bonusSummaryTop}>
+                <View>
+                  <AppText variant="caption" tone="muted">Total bonuses</AppText>
+                  <AmountText amount={totals.total} variant="title" />
+                </View>
+                <Gift color={colors.primary} size={21} />
+              </View>
+              <View style={styles.bonusSummaryBottom}>
+                <View style={styles.bonusSummaryMetric}>
+                  <CheckCircle2 color={colors.success} size={15} />
+                  <View><AppText variant="caption" tone="muted">Paid</AppText><AmountText amount={totals.paid} variant="bodySmall" /></View>
+                </View>
+                <View style={styles.bonusSummaryMetric}>
+                  <Clock color={colors.warning} size={15} />
+                  <View><AppText variant="caption" tone="muted">Pending</AppText><AmountText amount={totals.pending} variant="bodySmall" /></View>
+                </View>
+              </View>
+            </View>
 
             {performance ? (
               <AppCard style={styles.card}>
@@ -510,7 +486,7 @@ export function BonusScreen({ navigation }: Props) {
           </AppStack>
         )}
       </ScrollView>
-    </View>
+    </SafeScreen>
   );
 }
 
@@ -623,17 +599,22 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.surface
   },
+  bonusSummary: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 16, gap: 14 },
+  bonusSummaryTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  bonusSummaryBottom: { flexDirection: "row", borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12 },
+  bonusSummaryMetric: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8 },
   headerRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: spacing[3],
     paddingHorizontal: spacing[4],
-    paddingTop: spacing[4]
+    paddingTop: spacing[2],
+    paddingBottom: spacing[2]
   },
   backButton: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,

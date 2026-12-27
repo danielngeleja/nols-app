@@ -136,9 +136,9 @@ export type AvailabilityResponse = {
   items: Array<{ id: number; roomsAvailable: number | null; totalRooms: number | null }>;
 };
 
-/** Rooms available on a chosen day for the given property ids. */
-export async function fetchPropertiesAvailability(ids: number[], date: string) {
-  const query = new URLSearchParams({ ids: ids.join(","), date });
+/** Rooms free for every night between two days, for the given property ids. */
+export async function fetchPropertiesAvailability(ids: number[], checkIn: string, checkOut: string) {
+  const query = new URLSearchParams({ ids: ids.join(","), checkIn, checkOut });
   return apiRequest<AvailabilityResponse>(`/api/public/properties/availability?${query.toString()}`);
 }
 

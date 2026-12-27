@@ -8,6 +8,7 @@ export * from "./AppText";
 export * from "./BottomActionBar";
 export * from "./CodeText";
 export * from "./ConfirmSheet";
+export * from "./CrashBoundary";
 export * from "./DeltaBadge";
 export * from "./HeroStat";
 export * from "./MiniTrendChart";

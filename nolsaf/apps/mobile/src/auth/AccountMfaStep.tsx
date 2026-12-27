@@ -2,7 +2,7 @@ import { KeyRound, LifeBuoy, ShieldCheck } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
-import { AppButton, AppCard, AppInput, AppStack, AppText } from "../components";
+import { AppButton, AppInput, AppStack, AppText } from "../components";
 import { ApiError } from "../lib/apiClient";
 import { colors, radius, spacing } from "../theme";
 import { useAuth } from "./AuthProvider";
@@ -68,7 +68,7 @@ export function AccountMfaStep({ onRestart }: { onRestart: (message: string) => 
   }
 
   return (
-    <AppCard style={styles.card}>
+    <View>
       <AppStack gap={4}>
         <View style={styles.head}>
           <View style={styles.headIcon}>
@@ -148,7 +148,7 @@ export function AccountMfaStep({ onRestart }: { onRestart: (message: string) => 
           </Pressable>
         </View>
       </AppStack>
-    </AppCard>
+    </View>
   );
 }
 
@@ -161,10 +161,6 @@ function formatClock(seconds: number) {
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: radius.xl,
-    padding: spacing[5]
-  },
   head: {
     flexDirection: "row",
     alignItems: "flex-start",

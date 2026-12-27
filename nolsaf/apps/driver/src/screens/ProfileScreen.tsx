@@ -6,15 +6,15 @@ import {
   AppStack,
   AppText,
   colors,
-  NolsafLogoMark,
   radius,
+  SafeScreen,
   spacing,
   StateView,
   StatusBadge
 } from "@nolsaf/native-ui";
 import * as ImagePicker from "expo-image-picker";
 import * as Sharing from "expo-sharing";
-import { AlertCircle, ArrowLeft, Car, Check, ChevronLeft, ChevronRight, CreditCard, Download, Eye, EyeOff, IdCard, Landmark, Lock, Shield, Smartphone, Trash2, UserCircle, X } from "lucide-react-native";
+import { AlertCircle, ArrowLeft, BadgeCheck, Camera, Car, Check, ChevronRight, CreditCard, Download, FileText, IdCard, Landmark, Lock, Shield, Smartphone, Trash2, UserCircle, Wallet, X } from "lucide-react-native";
 import * as QRCode from "qrcode";
 import { ComponentProps, useCallback, useEffect, useRef, useState } from "react";
 import { Image, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
@@ -25,15 +25,17 @@ import { useAuth } from "../auth/AuthProvider";
 import {
   confirmContactChange,
   fetchPaymentMethods,
+  fetchSavedPayoutDestination,
   fetchProfile,
   requestContactChange,
   updateDocument,
   updateDriverProfile,
   updatePayoutDetails,
+  verifyPayoutDestination,
   uploadFile,
   deleteAccount
 } from "../driver/driverApi";
-import { ContactField, DOCUMENT_STATUS_TONE, DocumentType, DriverProfile } from "../driver/types";
+import { ContactField, DocumentType, DriverProfile, SavedPayoutDestinationResponse, VerifyPayoutResponse } from "../driver/types";
 import { env } from "../lib/env";
 import { RootStackParamList } from "../navigation/types";
 
@@ -46,38 +48,21 @@ const DOCUMENT_TYPES: Array<{ type: DocumentType; label: string; icon: typeof Id
   { type: "INSURANCE", label: "Insurance", icon: Shield }
 ];
 
+const MOBILE_PROVIDERS = [
+  { code: "vodacom", label: "M-Pesa" },
+  { code: "yas", label: "Mixx by Yas" },
+  { code: "airtel", label: "Airtel Money" },
+  { code: "halotel", label: "HaloPesa" },
+  { code: "azampesa", label: "AzamPesa" }
+] as const;
+
+function payoutProviderName(code: string) {
+  return MOBILE_PROVIDERS.find((provider) => provider.code === code.toLowerCase())?.label || code;
+}
+
 const ID_CARD_ASPECT_RATIO = 85.6 / 53.98;
-const ID_CARD_EXPORT_WIDTH = 856;
-const ID_CARD_EXPORT_HEIGHT = Math.round(ID_CARD_EXPORT_WIDTH / ID_CARD_ASPECT_RATIO);
+const ID_CARD_EXPORT_WIDTH = 408;
 const LICENSE_DOC_TYPES = new Set(["DRIVER_LICENSE", "DRIVING_LICENSE", "DRIVER_LICENCE", "DRIVING_LICENCE", "LICENSE"]);
-
-function publicIdCode(profile: DriverProfile) {
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const seed = `NLS:${profile.id ?? ""}`;
-  let hash = 2166136261;
-  for (let index = 0; index < seed.length; index += 1) {
-    hash ^= seed.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  let value = hash >>> 0;
-  let code = "";
-  for (let index = 0; index < 4; index += 1) {
-    code += alphabet[value % alphabet.length];
-    value = Math.floor(value / alphabet.length);
-  }
-  return code;
-}
-
-function twoDigitYear(value: Date | null | undefined) {
-  if (!value || Number.isNaN(value.getTime())) return "XX";
-  return String(value.getFullYear()).slice(-2);
-}
-
-function driverIdNumber(profile: DriverProfile, licenseExpiry?: Date | null) {
-  const id = Number(profile.id);
-  const idPart = Number.isFinite(id) && id > 0 ? String(id) : "PENDING";
-  return `NLS/D/${idPart}/${publicIdCode(profile)}/${twoDigitYear(new Date())}${twoDigitYear(licenseExpiry)}`;
-}
 
 const SUPPORTED_LANGUAGES: Array<{ code: string; label: string; flag: string }> = [
   { code: "sw", label: "Swahili", flag: "🇹🇿" },
@@ -91,16 +76,6 @@ const SUPPORTED_LANGUAGES: Array<{ code: string; label: string; flag: string }> 
   { code: "hi", label: "Hindi", flag: "🇮🇳" },
   { code: "it", label: "Italian", flag: "🇮🇹" }
 ];
-
-function display(value: string | number | null | undefined) {
-  const text = value == null ? "" : String(value).trim();
-  return text || "--";
-}
-
-function maskAccountNumber(value: string) {
-  if (!value || value.length <= 4) return value;
-  return "•".repeat(Math.max(4, value.length - 4)) + value.slice(-4);
-}
 
 function normalizeName(value: string) {
   return value.trim().toLowerCase().replace(/\s+/g, " ");
@@ -124,7 +99,7 @@ function describeApiError(e: unknown, fallback: string) {
 }
 
 function hasDocument(profile: DriverProfile, type: DocumentType) {
-  return Boolean(profile.documents?.some((doc) => doc.type === type && doc.url));
+  return Boolean(profile.documents?.some((doc) => doc.type === type && doc.url && doc.status === "APPROVED"));
 }
 
 function getLatestDocument(profile: DriverProfile, type: DocumentType) {
@@ -183,13 +158,16 @@ function isExpired(date: Date | null) {
 }
 
 function getVerificationUrl(profile: DriverProfile) {
+  if (!profile.driverVerificationCode) return "";
   const base = (env.appUrl || "https://nolsaf.com").replace(/\/$/, "");
-  return `${base}/verify/driver/${encodeURIComponent(driverIdNumber(profile, getLicenseExpiry(profile)))}`;
+  return `${base}/verify/driver/${encodeURIComponent(profile.driverVerificationCode)}`;
 }
 
 function getMissingIdCardItems(profile: DriverProfile, licenseExpiry: Date | null) {
   const missing: string[] = [];
+  if (profile.kycStatus !== "APPROVED_KYC") missing.push("Driver approval");
   if (!(profile.fullName || profile.name)) missing.push("Full name");
+  if (!profile.driverVerificationCode) missing.push("Driver ID not issued");
   if (!(profile.plateNumber || profile.vehiclePlate)) missing.push("Vehicle plate");
   if (!profile.vehicleType) missing.push("Vehicle type");
   if (!(profile.operationArea || profile.region)) missing.push("Operation area or region");
@@ -201,12 +179,32 @@ function getMissingIdCardItems(profile: DriverProfile, licenseExpiry: Date | nul
   return missing;
 }
 
+type ProfileSection = "overview" | "details" | "payout" | "documents" | "account";
+
+const PROFILE_SECTIONS: Array<{ key: ProfileSection; label: string; icon: typeof UserCircle }> = [
+  { key: "overview", label: "Overview", icon: UserCircle },
+  { key: "details", label: "Details", icon: Car },
+  { key: "payout", label: "Payout", icon: Wallet },
+  { key: "documents", label: "Documents", icon: FileText },
+  { key: "account", label: "Account", icon: Shield }
+];
+
+const SECTION_COPY: Record<ProfileSection, { title: string; subtitle: string }> = {
+  overview: { title: "Driver identity", subtitle: "Your approved profile and official NoLSAF ID." },
+  details: { title: "Your details", subtitle: "Keep your contact, vehicle and service details current." },
+  payout: { title: "Payout destination", subtitle: "Verify where your earnings should be sent." },
+  documents: { title: "Driver documents", subtitle: "Manage the records used for approval and renewal." },
+  account: { title: "Account controls", subtitle: "Review permanent account actions." }
+};
+
 export function ProfileScreen({ navigation }: Props) {
   const { token, user, signOut } = useAuth();
   const idCardExportRef = useRef<View>(null);
   const [profile, setProfile] = useState<DriverProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<ProfileSection>("overview");
+  const profileScrollRef = useRef<ScrollView>(null);
 
   const [personal, setPersonal] = useState({
     fullName: "",
@@ -228,8 +226,7 @@ export function ProfileScreen({ navigation }: Props) {
     plateNumber: "",
     licenseNumber: "",
     nin: "",
-    operationArea: "",
-    paymentPhone: ""
+    operationArea: ""
   });
   const [savingDriving, setSavingDriving] = useState(false);
   const [drivingMessage, setDrivingMessage] = useState<string | null>(null);
@@ -239,20 +236,26 @@ export function ProfileScreen({ navigation }: Props) {
   const [languagesMessage, setLanguagesMessage] = useState<string | null>(null);
 
   const [payout, setPayout] = useState({
+    method: "MOBILE_MONEY" as "BANK" | "MOBILE_MONEY",
     bankAccountName: "",
+    bankName: "",
     bankAccountNumber: "",
     bankBranch: "",
     mobileMoneyProvider: "",
-    mobileMoneyNumber: "",
-    payoutPreferred: "" as "" | "BANK" | "MOBILE_MONEY"
+    mobileMoneyNumber: ""
   });
+  const [savedPayout, setSavedPayout] = useState<SavedPayoutDestinationResponse["data"]["destination"]>(null);
+  const [payoutLoadError, setPayoutLoadError] = useState(false);
+  const [editingPayout, setEditingPayout] = useState(false);
   const [savingPayout, setSavingPayout] = useState(false);
   const [payoutMessage, setPayoutMessage] = useState<string | null>(null);
-  const [showBankAccount, setShowBankAccount] = useState(false);
-  const [showMobileMoneyNumber, setShowMobileMoneyNumber] = useState(false);
+  const [payoutChallenge, setPayoutChallenge] = useState<VerifyPayoutResponse["data"] | null>(null);
+  const [renewingLicense, setRenewingLicense] = useState(false);
 
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
   const [documentUploading, setDocumentUploading] = useState<DocumentType | null>(null);
+  const [documentError, setDocumentError] = useState<string | null>(null);
   const [licenseExpiresOn, setLicenseExpiresOn] = useState("");
   const [deleteStep, setDeleteStep] = useState<null | "confirm" | "verify">(null);
   const [deleteNameInput, setDeleteNameInput] = useState("");
@@ -281,7 +284,9 @@ export function ProfileScreen({ navigation }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const [profileRes, paymentRes] = await Promise.all([fetchProfile(token), fetchPaymentMethods(token)]);
+      const [profileRes, paymentRes, destinationRes] = await Promise.all([fetchProfile(token), fetchPaymentMethods(token), fetchSavedPayoutDestination(token).catch(() => null)]);
+      setSavedPayout(destinationRes?.data.destination ?? null);
+      setPayoutLoadError(destinationRes === null);
       setProfile(profileRes);
       setLicenseExpiresOn(toDateInputValue(getLicenseExpiry(profileRes)));
       const p = paymentRes.data.payout ?? {};
@@ -307,17 +312,17 @@ export function ProfileScreen({ navigation }: Props) {
         plateNumber: firstText(profileRes.plateNumber, profileRes.vehiclePlate, extras.plateNumber, extras.vehiclePlate),
         licenseNumber: firstText(profileRes.licenseNumber, extras.licenseNumber),
         nin: firstText(profileRes.nin, extras.nin),
-        operationArea: firstText(profileRes.operationArea, extras.operationArea, profileRes.region, extras.region),
-        paymentPhone: firstText(profileRes.paymentPhone, extras.paymentPhone, p.mobileMoneyNumber)
+        operationArea: firstText(profileRes.operationArea, extras.operationArea, profileRes.region, extras.region)
       });
       setLanguages(Array.isArray(profileRes.languages) ? profileRes.languages : []);
       setPayout({
-        bankAccountName: p.bankAccountName || "",
-        bankAccountNumber: p.bankAccountNumber || "",
+        method: destinationRes?.data.destination?.type || (p.payoutPreferred === "BANK" ? "BANK" : "MOBILE_MONEY"),
+        bankAccountName: firstText(profileRes.fullName, profileRes.name),
+        bankName: p.bankName || "",
+        bankAccountNumber: "",
         bankBranch: p.bankBranch || "",
         mobileMoneyProvider: p.mobileMoneyProvider || "",
-        mobileMoneyNumber: firstText(p.mobileMoneyNumber, profileRes.paymentPhone, extras.paymentPhone),
-        payoutPreferred: p.payoutPreferred || ""
+        mobileMoneyNumber: ""
       });
     } catch (e) {
       setError(describeApiError(e, "Failed to load your profile."));
@@ -330,6 +335,10 @@ export function ProfileScreen({ navigation }: Props) {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    setPayoutChallenge(null);
+  }, [payout]);
+
   async function savePersonal() {
     if (!token) return;
     setSavingPersonal(true);
@@ -341,6 +350,7 @@ export function ProfileScreen({ navigation }: Props) {
         nationality: personal.nationality || null,
         gender: personal.gender || null,
         dateOfBirth: personal.dateOfBirth || null,
+        nin: driving.nin || null,
         region: personal.region || null,
         district: personal.district || null
       });
@@ -363,9 +373,7 @@ export function ProfileScreen({ navigation }: Props) {
         vehiclePlate: driving.vehiclePlate || null,
         plateNumber: driving.plateNumber || null,
         licenseNumber: driving.licenseNumber || null,
-        nin: driving.nin || null,
-        operationArea: driving.operationArea || null,
-        paymentPhone: driving.paymentPhone || null
+        operationArea: driving.operationArea || null
       });
       setDrivingMessage("Saved.");
     } catch (e) {
@@ -395,25 +403,45 @@ export function ProfileScreen({ navigation }: Props) {
 
   async function savePayout() {
     if (!token) return;
-    const accountName = payout.bankAccountName.trim();
-    if (accountName && normalizeName(accountName) !== normalizeName(registeredName)) {
-      setPayoutMessage("Name mismatch. Please provide your real name.");
-      return;
+    setSavingPayout(true);
+    setPayoutMessage(null);
+    setPayoutChallenge(null);
+    try {
+      const destination = payout.method === "BANK"
+        ? {
+            payoutPreferred: "BANK" as const,
+            bankAccountName: (payout.bankAccountName || registeredName).trim(),
+            bankName: payout.bankName.trim(),
+            bankAccountNumber: payout.bankAccountNumber.trim(),
+            bankBranch: payout.bankBranch.trim()
+          }
+        : {
+            payoutPreferred: "MOBILE_MONEY" as const,
+            mobileMoneyProvider: payout.mobileMoneyProvider.trim(),
+            mobileMoneyNumber: payout.mobileMoneyNumber.replace(/\D/g, "")
+          };
+      const response = await verifyPayoutDestination(token, destination);
+      setPayoutChallenge(response.data);
+      setPayoutMessage("Review the verified account holder, then confirm.");
+    } catch (e) {
+      setPayoutMessage(describeApiError(e, "Could not verify your payout destination."));
+    } finally {
+      setSavingPayout(false);
     }
+  }
+
+  async function confirmPayout() {
+    if (!token || !payoutChallenge) return;
     setSavingPayout(true);
     setPayoutMessage(null);
     try {
-      await updatePayoutDetails(token, {
-        bankAccountName: payout.bankAccountName || null,
-        bankAccountNumber: payout.bankAccountNumber || null,
-        bankBranch: payout.bankBranch || null,
-        mobileMoneyProvider: payout.mobileMoneyProvider || null,
-        mobileMoneyNumber: payout.mobileMoneyNumber || null,
-        ...(payout.payoutPreferred ? { payoutPreferred: payout.payoutPreferred } : {})
-      });
-      setPayoutMessage("Saved.");
+      await updatePayoutDetails(token, { challengeToken: payoutChallenge.challengeToken });
+      setPayoutChallenge(null);
+      setPayoutMessage("Payout destination saved and verified.");
+      await load();
+      setEditingPayout(false);
     } catch (e) {
-      setPayoutMessage(describeApiError(e, "Could not save your payout details."));
+      setPayoutMessage(describeApiError(e, "Could not save the verified payout destination."));
     } finally {
       setSavingPayout(false);
     }
@@ -421,6 +449,7 @@ export function ProfileScreen({ navigation }: Props) {
 
   async function handlePickAvatar() {
     if (!token) return;
+    setAvatarError(null);
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) return;
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -439,7 +468,7 @@ export function ProfileScreen({ navigation }: Props) {
       await updateDriverProfile(token, { avatarUrl: upload.secure_url });
       setProfile((prev) => (prev ? { ...prev, avatarUrl: upload.secure_url } : prev));
     } catch (e) {
-      setError(describeApiError(e, "Could not upload your photo."));
+      setAvatarError(describeApiError(e, "Could not upload your photo."));
     } finally {
       setAvatarUploading(false);
     }
@@ -447,6 +476,18 @@ export function ProfileScreen({ navigation }: Props) {
 
   async function handlePickDocument(type: DocumentType) {
     if (!token) return;
+    setDocumentError(null);
+    if (type === "DRIVER_LICENSE") {
+      const expiry = new Date(`${licenseExpiresOn}T23:59:59.999Z`);
+      if (!licenseExpiresOn || Number.isNaN(expiry.getTime())) {
+        setDocumentError("Enter the driving licence expiry date before uploading it.");
+        return;
+      }
+      if (expiry.getTime() < Date.now()) {
+        setDocumentError("Driving licence expiry date must be in the future.");
+        return;
+      }
+    }
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) return;
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -454,17 +495,6 @@ export function ProfileScreen({ navigation }: Props) {
       quality: 0.8
     });
     if (result.canceled || !result.assets?.length) return;
-    if (type === "DRIVER_LICENSE") {
-      const expiry = new Date(`${licenseExpiresOn}T23:59:59.999Z`);
-      if (!licenseExpiresOn || Number.isNaN(expiry.getTime())) {
-        setError("Enter your driving license expiry date before uploading the license.");
-        return;
-      }
-      if (expiry.getTime() < Date.now()) {
-        setError("Driving license expiry date must be in the future.");
-        return;
-      }
-    }
     const asset = result.assets[0];
     setDocumentUploading(type);
     try {
@@ -488,8 +518,9 @@ export function ProfileScreen({ navigation }: Props) {
         documents.push(response.data.doc);
         return { ...prev, documents };
       });
+      if (type === "DRIVER_LICENSE") setRenewingLicense(false);
     } catch (e) {
-      setError(describeApiError(e, "Could not upload your document."));
+      setDocumentError(describeApiError(e, "Could not upload your document."));
     } finally {
       setDocumentUploading(null);
     }
@@ -580,7 +611,7 @@ export function ProfileScreen({ navigation }: Props) {
   }
 
   const registeredName = (profile?.fullName || profile?.name || user?.fullName || user?.name || "").trim();
-  const accountNameMismatch = Boolean(payout.bankAccountName.trim()) && normalizeName(payout.bankAccountName) !== normalizeName(registeredName);
+  const accountNameMismatch = payout.method === "BANK" && Boolean(payout.bankAccountName.trim()) && normalizeName(payout.bankAccountName) !== normalizeName(registeredName);
   const profileApproved = profile?.kycStatus === "APPROVED_KYC";
   const licenseExpiry = profile ? getLicenseExpiry(profile) : null;
   const verificationUrl = profile ? getVerificationUrl(profile) : "";
@@ -612,6 +643,7 @@ export function ProfileScreen({ navigation }: Props) {
       const uri = await captureRef(idCardExportRef, {
         format: "jpg",
         quality: 0.96,
+        width: 1224,
         result: "tmpfile"
       });
       await Sharing.shareAsync(uri, {
@@ -627,61 +659,89 @@ export function ProfileScreen({ navigation }: Props) {
   }
 
   return (
-    <View style={styles.root}>
+    <SafeScreen scroll={false} padded={false} contentStyle={styles.root}>
       <View style={styles.headerRow}>
-        <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back to account" onPress={() => navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Account")} style={styles.backButton}>
           <ArrowLeft color={colors.ink} size={22} />
         </Pressable>
-        <AppText variant="title" weight="bold">
-          Profile
-        </AppText>
+        <View>
+          <AppText variant="caption" weight="bold" style={styles.headerEyebrow}>DRIVER ACCOUNT</AppText>
+          <AppText variant="title" weight="bold">My profile</AppText>
+        </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabsContent}>
+        {PROFILE_SECTIONS.map((section) => {
+          const selected = activeSection === section.key;
+          const Icon = section.icon;
+          return (
+            <Pressable
+              key={section.key}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
+              onPress={() => {
+                setActiveSection(section.key);
+                profileScrollRef.current?.scrollTo({ y: 0, animated: false });
+              }}
+              style={[styles.tab, selected && styles.tabActive]}
+            >
+              <Icon color={selected ? colors.white : colors.mutedText} size={16} />
+              <AppText variant="caption" weight="bold" style={selected ? styles.tabTextActive : styles.tabText}>
+                {section.label}
+              </AppText>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      <ScrollView ref={profileScrollRef} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {loading ? (
           <StateView title="Loading your profile" message="Fetching your profile details." />
         ) : error ? (
           <StateView title="Could not load profile" message={error} actionLabel="Try again" onAction={() => load()} />
         ) : profile ? (
           <AppStack gap={4}>
-            <AppCard>
-              <View style={styles.avatarRow}>
-                <Pressable accessibilityRole="button" onPress={handlePickAvatar} style={styles.avatar}>
+            <View style={styles.sectionLead}>
+              <AppText variant="titleSm" weight="bold">{SECTION_COPY[activeSection].title}</AppText>
+              <AppText variant="caption" tone="soft">{SECTION_COPY[activeSection].subtitle}</AppText>
+            </View>
+            {activeSection === "overview" ? <>
+            <View style={styles.profileSummary}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Change profile photo" onPress={handlePickAvatar} style={styles.avatar}>
                   {profile.avatarUrl ? (
                     <View style={styles.avatarImageWrap}>
                       <Image source={{ uri: profile.avatarUrl }} style={styles.avatarImage} />
                     </View>
                   ) : (
-                    <UserCircle color={colors.primary} size={36} />
+                    <UserCircle color={colors.primary} size={28} />
                   )}
-                </Pressable>
-                <View style={styles.identity}>
-                  <AppText variant="title" weight="bold">
+              </Pressable>
+              <View style={styles.profileSummaryText}>
+                  <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
                     {profile.fullName || profile.name || "Driver"}
                   </AppText>
-                  <AppText variant="bodySmall" tone="muted">
-                    {profile.email}
-                  </AppText>
-                </View>
+                  <AppText variant="caption" tone="muted" numberOfLines={1}>{profile.email}</AppText>
+                  <View style={styles.profileStatus}>
+                    <BadgeCheck color={profileApproved ? colors.success : colors.softText} size={13} />
+                    <AppText variant="caption" tone={profileApproved ? "success" : "muted"}>{profileApproved ? "Approved to drive" : "Driver profile"}</AppText>
+                  </View>
               </View>
-              <AppButton
-                title={avatarUploading ? "Uploading photo..." : "Change photo"}
-                variant="secondary"
-                loading={avatarUploading}
-                onPress={handlePickAvatar}
-              />
-            </AppCard>
+              <Pressable accessibilityRole="button" accessibilityLabel="Change photo" disabled={avatarUploading} onPress={handlePickAvatar} style={styles.photoAction}>
+                <Camera color={colors.primary} size={17} />
+                <AppText variant="caption" weight="bold" tone="primary">{avatarUploading ? "Saving" : "Photo"}</AppText>
+              </Pressable>
+            </View>
+            {avatarError ? <AppText variant="caption" tone="danger">{avatarError}</AppText> : null}
 
-            <AppCard>
-              <AppStack gap={4}>
+            <View style={styles.idPanel}>
                 <View style={styles.idCardHeader}>
                   <View style={styles.idCardIcon}>
-                    <IdCard color={colors.primary} size={22} />
+                    <IdCard color={colors.primary} size={19} />
                   </View>
                   <View style={styles.identity}>
                     <View style={styles.idCardTitleRow}>
                       <AppText variant="titleSm" weight="bold" style={styles.idCardTitle}>
-                        Driver ID card
+                        Driver ID
                       </AppText>
                       <View style={[styles.idCardStatusPill, idCardReady ? styles.idCardStatusReady : styles.idCardStatusBlocked]}>
                         <AppText variant="caption" weight="extraBold" style={idCardReady ? styles.idCardStatusReadyText : styles.idCardStatusBlockedText}>
@@ -689,19 +749,12 @@ export function ProfileScreen({ navigation }: Props) {
                         </AppText>
                       </View>
                     </View>
-                    <AppText variant="bodySmall" tone="muted" style={styles.idCardSubtitle}>
-                      Official NoLSAF ID with QR verification and license-based validity.
+                    <AppText variant="caption" tone="muted" style={styles.idCardSubtitle}>
+                      {idCardReady ? `Valid until ${formatDate(licenseExpiry)} · QR verified` : "Complete the required details to use your ID."}
                     </AppText>
                   </View>
                 </View>
-                {idCardReady ? (
-                  <View style={styles.idReadyBox}>
-                    <View style={styles.idReadyDot} />
-                    <AppText variant="caption" weight="semiBold" style={styles.idReadyText}>
-                      Valid until {formatDate(licenseExpiry)}
-                    </AppText>
-                  </View>
-                ) : (
+                {!idCardReady ? (
                   <View style={styles.missingBox}>
                     <View style={styles.missingHeader}>
                       <AlertCircle color="#b45309" size={16} />
@@ -726,7 +779,7 @@ export function ProfileScreen({ navigation }: Props) {
                       ) : null}
                     </View>
                   </View>
-                )}
+                ) : null}
                 <View style={styles.idCardActions}>
                   <View style={styles.idCardAction}>
                     <AppButton
@@ -753,68 +806,49 @@ export function ProfileScreen({ navigation }: Props) {
                     {idCardError}
                   </AppText>
                 ) : null}
-              </AppStack>
-            </AppCard>
+            </View>
+            </> : null}
 
-            <AppCard>
+            {activeSection === "details" ? <>
+            <View style={styles.detailSurface}>
               <AppStack gap={3}>
-                <AppText variant="titleSm" weight="bold">
-                  Personal details
-                </AppText>
-                <AppInput label="Full name" value={personal.fullName} editable={false} style={styles.lockedInput} hint={<LockedHint />} />
-                <AppText variant="caption" tone="muted" style={styles.lockedHelp}>
-                  Your legal name is verified and can't be changed here. Contact NoLSAF support if it needs correcting.
-                </AppText>
-                <AppInput
-                  label="Phone"
-                  value={personal.phone}
-                  editable={false}
-                  style={styles.lockedInput}
-                  hint={
-                    profile.phoneVerifiedAt ? (
-                      <StatusBadge status="verified" label="Verified" />
-                    ) : (
-                      <View style={styles.unverifiedPill}>
-                        <AlertCircle color="#b45309" size={12} />
-                        <AppText variant="caption" weight="bold" style={styles.unverifiedPillText}>
-                          Unverified
-                        </AppText>
-                      </View>
-                    )
-                  }
-                />
-                <Pressable accessibilityRole="button" onPress={() => openContactChange("phone")} style={styles.changeContactRow}>
-                  <AppText variant="caption" weight="bold" tone="primary">
-                    Change phone number
-                  </AppText>
-                </Pressable>
-
-                <AppInput
-                  label="Email"
-                  value={personal.email}
-                  editable={false}
-                  style={styles.lockedInput}
-                  hint={
-                    profile.emailVerifiedAt ? (
-                      <StatusBadge status="verified" label="Verified" />
-                    ) : (
-                      <View style={styles.unverifiedPill}>
-                        <AlertCircle color="#b45309" size={12} />
-                        <AppText variant="caption" weight="bold" style={styles.unverifiedPillText}>
-                          Unverified
-                        </AppText>
-                      </View>
-                    )
-                  }
-                />
-                <Pressable accessibilityRole="button" onPress={() => openContactChange("email")} style={styles.changeContactRow}>
-                  <AppText variant="caption" weight="bold" tone="primary">
-                    Change email address
-                  </AppText>
-                </Pressable>
+                <View style={styles.detailHeading}><View style={styles.detailHeadingIcon}><UserCircle color={colors.primary} size={21} /></View><View><AppText variant="titleSm" weight="bold">Personal details</AppText><AppText variant="caption" tone="muted">Identity and contact</AppText></View></View>
+                <View style={styles.contactFacts}>
+                  <View style={styles.contactFact}>
+                    <View style={styles.contactFactTop}>
+                      <AppText variant="caption" tone="soft">LEGAL NAME</AppText>
+                      <LockedHint />
+                    </View>
+                    <AppText variant="bodySmall" weight="bold">{personal.fullName || "Not provided"}</AppText>
+                  </View>
+                  <View style={styles.contactFact}>
+                    <View style={styles.contactFactTop}>
+                      <AppText variant="caption" tone="soft">PHONE NUMBER</AppText>
+                      <StatusBadge status={profile.phoneVerifiedAt ? "verified" : "pending"} label={profile.phoneVerifiedAt ? "Verified" : "Unverified"} />
+                    </View>
+                    <View style={styles.contactFactBottom}>
+                      <AppText variant="bodySmall" weight="bold" style={styles.contactValue}>{personal.phone || "Not provided"}</AppText>
+                      <Pressable accessibilityRole="button" onPress={() => openContactChange("phone")}><AppText variant="caption" weight="bold" tone="primary">Change</AppText></Pressable>
+                    </View>
+                  </View>
+                  <View style={styles.contactFact}>
+                    <View style={styles.contactFactTop}>
+                      <AppText variant="caption" tone="soft">EMAIL ADDRESS</AppText>
+                      <StatusBadge status={profile.emailVerifiedAt ? "verified" : "pending"} label={profile.emailVerifiedAt ? "Verified" : "Unverified"} />
+                    </View>
+                    <View style={styles.contactFactBottom}>
+                      <AppText variant="bodySmall" weight="bold" style={styles.contactValue} numberOfLines={1}>{personal.email || "Not provided"}</AppText>
+                      <Pressable accessibilityRole="button" onPress={() => openContactChange("email")}><AppText variant="caption" weight="bold" tone="primary">Change</AppText></Pressable>
+                    </View>
+                  </View>
+                </View>
+                <AppText variant="caption" tone="soft">Your legal name is verified. Contact NoLSAF support if it needs correction.</AppText>
+                <View style={styles.formDivider} />
+                <AppText variant="bodySmall" weight="bold">Additional information</AppText>
                 <AppInput label="Nationality" value={personal.nationality} onChangeText={(v) => setPersonal((s) => ({ ...s, nationality: v }))} />
                 <AppInput label="Gender" value={personal.gender} onChangeText={(v) => setPersonal((s) => ({ ...s, gender: v }))} />
                 <AppInput label="Date of birth" value={personal.dateOfBirth} onChangeText={(v) => setPersonal((s) => ({ ...s, dateOfBirth: v }))} placeholder="YYYY-MM-DD" />
+                <AppInput label="National ID number" value={driving.nin} onChangeText={(v) => setDriving((s) => ({ ...s, nin: v }))} />
                 <LockableField label="Region" value={personal.region} onChangeText={(v) => setPersonal((s) => ({ ...s, region: v }))} locked={profileApproved} />
                 <LockableField label="District" value={personal.district} onChangeText={(v) => setPersonal((s) => ({ ...s, district: v }))} locked={profileApproved} />
                 <AppButton title="Save personal details" loading={savingPersonal} onPress={savePersonal} />
@@ -824,21 +858,16 @@ export function ProfileScreen({ navigation }: Props) {
                   </AppText>
                 ) : null}
               </AppStack>
-            </AppCard>
+            </View>
 
-            <AppCard>
+            <View style={styles.detailSurface}>
               <AppStack gap={3}>
-                <AppText variant="titleSm" weight="bold">
-                  Driving details
-                </AppText>
+                <View style={styles.detailHeading}><View style={styles.detailHeadingIcon}><Car color={colors.primary} size={21} /></View><View><AppText variant="titleSm" weight="bold">Driving details</AppText><AppText variant="caption" tone="muted">Vehicle and service area</AppText></View></View>
                 <LockableField label="Vehicle type" value={driving.vehicleType} onChangeText={(v) => setDriving((s) => ({ ...s, vehicleType: v }))} locked={profileApproved} />
                 <LockableField label="Vehicle make" value={driving.vehicleMake} onChangeText={(v) => setDriving((s) => ({ ...s, vehicleMake: v }))} locked={profileApproved} />
-                <LockableField label="Vehicle plate" value={driving.vehiclePlate} onChangeText={(v) => setDriving((s) => ({ ...s, vehiclePlate: v }))} locked={profileApproved} />
-                <LockableField label="Plate number" value={driving.plateNumber} onChangeText={(v) => setDriving((s) => ({ ...s, plateNumber: v }))} locked={profileApproved} />
+                <LockableField label="Plate number" value={driving.plateNumber} onChangeText={(v) => setDriving((s) => ({ ...s, plateNumber: v, vehiclePlate: v }))} locked={profileApproved} />
                 <LockableField label="License number" value={driving.licenseNumber} onChangeText={(v) => setDriving((s) => ({ ...s, licenseNumber: v }))} locked={profileApproved} />
-                <AppInput label="NIN" value={driving.nin} onChangeText={(v) => setDriving((s) => ({ ...s, nin: v }))} />
                 <LockableField label="Operation area" value={driving.operationArea} onChangeText={(v) => setDriving((s) => ({ ...s, operationArea: v }))} locked={profileApproved} />
-                <AppInput label="Payment phone" value={driving.paymentPhone} onChangeText={(v) => setDriving((s) => ({ ...s, paymentPhone: v }))} keyboardType="phone-pad" />
                 <AppButton title="Save driving details" loading={savingDriving} onPress={saveDriving} />
                 {drivingMessage ? (
                   <AppText variant="caption" tone={drivingMessage === "Saved." ? "muted" : "danger"}>
@@ -846,14 +875,12 @@ export function ProfileScreen({ navigation }: Props) {
                   </AppText>
                 ) : null}
               </AppStack>
-            </AppCard>
+            </View>
 
-            <AppCard>
+            <View style={styles.detailSurface}>
               <AppStack gap={3}>
                 <AppStack gap={1}>
-                  <AppText variant="titleSm" weight="bold">
-                    Languages
-                  </AppText>
+                  <View style={styles.detailHeading}><View style={styles.detailHeadingIcon}><UserCircle color={colors.primary} size={21} /></View><View><AppText variant="titleSm" weight="bold">Languages</AppText><AppText variant="caption" tone="muted">How you speak with travellers</AppText></View></View>
                   <AppText variant="caption" tone="muted">
                     Only pick a language if you can confidently hold a conversation in it. Some
                     travellers choose their driver based on this, so accuracy matters.
@@ -893,184 +920,127 @@ export function ProfileScreen({ navigation }: Props) {
                   </AppText>
                 ) : null}
               </AppStack>
-            </AppCard>
+            </View>
+            </> : null}
 
-            <AppCard>
-              <AppStack gap={3}>
-                <AppText variant="titleSm" weight="bold">
-                  Payout details
-                </AppText>
-                <AppText variant="caption" tone="muted">
-                  Choose how you'd like to receive your earnings. Account details are hidden by default, tap "Show" to view or edit them.
-                </AppText>
-                <AppText variant="caption" tone="muted">
-                  Payouts are only made to accounts registered in your name as the approved driver.
-                </AppText>
-                <View style={styles.toggleRow}>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => setPayout((s) => ({ ...s, payoutPreferred: "MOBILE_MONEY" }))}
-                    style={[styles.toggle, payout.payoutPreferred === "MOBILE_MONEY" && styles.toggleActive]}
-                  >
-                    <Smartphone color={payout.payoutPreferred === "MOBILE_MONEY" ? colors.white : colors.mutedText} size={16} />
-                    <AppText variant="caption" weight="bold" tone={payout.payoutPreferred === "MOBILE_MONEY" ? "inverse" : "muted"}>
-                      Mobile money
-                    </AppText>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => setPayout((s) => ({ ...s, payoutPreferred: "BANK" }))}
-                    style={[styles.toggle, payout.payoutPreferred === "BANK" && styles.toggleActive]}
-                  >
-                    <Landmark color={payout.payoutPreferred === "BANK" ? colors.white : colors.mutedText} size={16} />
-                    <AppText variant="caption" weight="bold" tone={payout.payoutPreferred === "BANK" ? "inverse" : "muted"}>
-                      Bank
-                    </AppText>
+            {activeSection === "payout" ? (
+            <View style={styles.profileFeatureStack}>
+              <View style={styles.payoutHero}>
+                <View style={styles.featureIcon}><Wallet color="#d7f4ee" size={25} /></View>
+                <AppText variant="titleSm" weight="bold" style={styles.featureTitle}>Payout destination</AppText>
+                <AppText variant="bodySmall" style={styles.featureSubtitle}>Choose a verified mobile wallet or bank account for your approved trip payouts.</AppText>
+                <View style={styles.featureRule} />
+                <View style={styles.featureStatusRow}>
+                  <BadgeCheck color={savedPayout ? "#8de2c9" : "#f4ca7a"} size={17} />
+                  <AppText variant="caption" weight="bold" style={styles.featureStatusText}>{payoutLoadError ? "Destination unavailable" : savedPayout ? "Verified destination" : "Destination needed"}</AppText>
+                </View>
+              </View>
+              {payoutLoadError ? <View style={styles.documentAlert}><AlertCircle color="#b45309" size={17} /><AppText variant="caption" tone="danger" style={{ flex: 1 }}>Could not check your saved payout destination.</AppText><Pressable accessibilityRole="button" onPress={() => void load()}><AppText variant="caption" weight="bold" tone="primary">Retry</AppText></Pressable></View> : null}
+              {savedPayout && !editingPayout ? (
+                <View style={styles.savedBank}>
+                  <View style={styles.savedBankTop}>
+                    <View style={styles.bankEmblem}>{savedPayout.type === "BANK" ? <Landmark color={colors.primary} size={22} /> : <Smartphone color={colors.primary} size={22} />}</View>
+                    <View style={{ flex: 1 }}>
+                      <AppText variant="caption" tone="muted">VERIFIED PAYOUT DESTINATION</AppText>
+                      <AppText variant="titleSm" weight="bold">{savedPayout.type === "BANK" ? savedPayout.provider : payoutProviderName(savedPayout.provider)}</AppText>
+                    </View>
+                    <BadgeCheck color={colors.primary} size={21} />
+                  </View>
+                  <AppText variant="bodySmall" weight="bold">{savedPayout.accountName}</AppText>
+                  <AppText variant="caption" tone="muted">{savedPayout.accountNumber}</AppText>
+                  <AppText variant="caption" tone="muted">{savedPayout.type === "BANK" ? "NoLSAF finance processes approved bank payouts manually." : "Approved payouts are sent to this mobile wallet."}</AppText>
+                  <Pressable accessibilityRole="button" onPress={() => { setEditingPayout(true); setPayout((s) => ({ ...s, method: savedPayout.type, bankAccountNumber: "", mobileMoneyNumber: "" })); setPayoutMessage(null); }} style={styles.featureAction}>
+                    <AppText variant="bodySmall" weight="bold" tone="primary">Change destination</AppText><ChevronRight color={colors.primary} size={18} />
                   </Pressable>
                 </View>
-
-                <AppInput
-                  label="Account holder name"
-                  placeholder="Name on the account (must match your driver profile)"
-                  value={payout.bankAccountName}
-                  onChangeText={(v) => setPayout((s) => ({ ...s, bankAccountName: v }))}
-                  error={accountNameMismatch ? "Name mismatch. Please provide your real name." : undefined}
-                />
-
-                <View style={styles.payoutSection}>
-                  <View style={styles.payoutSectionHeader}>
-                    <Smartphone color={colors.primary} size={16} />
-                    <AppText variant="bodySmall" weight="bold">
-                      Mobile money
-                    </AppText>
+              ) : null}
+              {!payoutLoadError && (!savedPayout || editingPayout) ? (
+                <View style={styles.editorPanel}>
+                  <View style={styles.editorHeader}>
+                    <View style={{ flex: 1 }}><AppText variant="titleSm" weight="bold">{savedPayout ? "Change payout destination" : "Add payout destination"}</AppText><AppText variant="caption" tone="muted">We verify the account holder before saving.</AppText></View>
+                    {editingPayout ? <Pressable accessibilityRole="button" onPress={() => { setEditingPayout(false); setPayoutChallenge(null); setPayoutMessage(null); }}><X color={colors.mutedText} size={20} /></Pressable> : null}
                   </View>
-                  <AppInput
-                    label="Mobile money provider"
-                    placeholder="e.g. M-Pesa, Tigo Pesa, Airtel Money"
-                    value={payout.mobileMoneyProvider}
-                    onChangeText={(v) => setPayout((s) => ({ ...s, mobileMoneyProvider: v }))}
-                  />
-                  <AppInput
-                    label="Mobile money number"
-                    placeholder="e.g. 0712 345 678"
-                    value={showMobileMoneyNumber ? payout.mobileMoneyNumber : maskAccountNumber(payout.mobileMoneyNumber)}
-                    onChangeText={showMobileMoneyNumber ? (v) => setPayout((s) => ({ ...s, mobileMoneyNumber: v })) : undefined}
-                    editable={showMobileMoneyNumber}
-                    style={!showMobileMoneyNumber ? styles.lockedInput : undefined}
-                    keyboardType="phone-pad"
-                    hint={
-                      <Pressable accessibilityRole="button" onPress={() => setShowMobileMoneyNumber((v) => !v)} style={styles.revealButton}>
-                        {showMobileMoneyNumber ? <EyeOff color={colors.primary} size={14} /> : <Eye color={colors.primary} size={14} />}
-                        <AppText variant="caption" weight="bold" tone="primary">
-                          {showMobileMoneyNumber ? "Hide" : "Show"}
-                        </AppText>
-                      </Pressable>
-                    }
-                  />
-                </View>
-
-                <View style={styles.payoutSection}>
-                  <View style={styles.payoutSectionHeader}>
-                    <Landmark color={colors.primary} size={16} />
-                    <AppText variant="bodySmall" weight="bold">
-                      Bank transfer
-                    </AppText>
+                  <View style={styles.payoutMethods}>
+                    <Pressable accessibilityRole="button" accessibilityState={{ selected: payout.method === "MOBILE_MONEY" }} onPress={() => setPayout((s) => ({ ...s, method: "MOBILE_MONEY" }))} style={[styles.payoutMethod, payout.method === "MOBILE_MONEY" && styles.payoutMethodActive]}>
+                      <Smartphone color={payout.method === "MOBILE_MONEY" ? colors.white : colors.primary} size={20} />
+                      <AppText variant="bodySmall" weight="bold" tone={payout.method === "MOBILE_MONEY" ? "inverse" : "primary"}>Mobile money</AppText>
+                      <AppText variant="caption" style={payout.method === "MOBILE_MONEY" ? styles.payoutMethodSubtitleActive : styles.payoutMethodSubtitle}>Wallet transfer</AppText>
+                    </Pressable>
+                    <Pressable accessibilityRole="button" accessibilityState={{ selected: payout.method === "BANK" }} onPress={() => setPayout((s) => ({ ...s, method: "BANK" }))} style={[styles.payoutMethod, payout.method === "BANK" && styles.payoutMethodActive]}>
+                      <Landmark color={payout.method === "BANK" ? colors.white : colors.primary} size={20} />
+                      <AppText variant="bodySmall" weight="bold" tone={payout.method === "BANK" ? "inverse" : "primary"}>Bank account</AppText>
+                      <AppText variant="caption" style={payout.method === "BANK" ? styles.payoutMethodSubtitleActive : styles.payoutMethodSubtitle}>Finance transfer</AppText>
+                    </Pressable>
                   </View>
-                  <AppInput
-                    label="Bank account number"
-                    placeholder="Enter your account number"
-                    value={showBankAccount ? payout.bankAccountNumber : maskAccountNumber(payout.bankAccountNumber)}
-                    onChangeText={showBankAccount ? (v) => setPayout((s) => ({ ...s, bankAccountNumber: v })) : undefined}
-                    editable={showBankAccount}
-                    style={!showBankAccount ? styles.lockedInput : undefined}
-                    hint={
-                      <Pressable accessibilityRole="button" onPress={() => setShowBankAccount((v) => !v)} style={styles.revealButton}>
-                        {showBankAccount ? <EyeOff color={colors.primary} size={14} /> : <Eye color={colors.primary} size={14} />}
-                        <AppText variant="caption" weight="bold" tone="primary">
-                          {showBankAccount ? "Hide" : "Show"}
-                        </AppText>
-                      </Pressable>
-                    }
-                  />
-                  <AppInput label="Bank branch" placeholder="e.g. Dar es Salaam Main Branch" value={payout.bankBranch} onChangeText={(v) => setPayout((s) => ({ ...s, bankBranch: v }))} />
+                  {payout.method === "MOBILE_MONEY" ? <>
+                    <AppText variant="caption" weight="bold" tone="muted">SELECT MOBILE NETWORK</AppText>
+                    <View style={styles.providerChoices}>
+                      {MOBILE_PROVIDERS.map(({ code, label }) => <Pressable key={code} accessibilityRole="button" accessibilityState={{ selected: payout.mobileMoneyProvider === code }} onPress={() => setPayout((s) => ({ ...s, mobileMoneyProvider: code }))} style={[styles.providerChip, payout.mobileMoneyProvider === code && styles.providerChipActive]}><AppText variant="caption" weight="bold" tone={payout.mobileMoneyProvider === code ? "inverse" : "primary"}>{label}</AppText></Pressable>)}
+                    </View>
+                    <AppInput label="Mobile wallet number" placeholder="e.g. 0712 345 678" value={payout.mobileMoneyNumber} onChangeText={(v) => setPayout((s) => ({ ...s, mobileMoneyNumber: v }))} keyboardType="phone-pad" />
+                    <View style={styles.payoutProcessNote}><Shield color={colors.primary} size={17} /><AppText variant="caption" tone="muted" style={{ flex: 1 }}>The wallet provider checks the registered holder's name before you confirm.</AppText></View>
+                  </> : <>
+                    <AppText variant="caption" weight="bold" tone="muted">SELECT BANK</AppText>
+                    <View style={styles.providerChoices}>
+                      {(["CRDB", "NBC", "NMB"] as const).map((bank) => <Pressable key={bank} accessibilityRole="button" accessibilityState={{ selected: payout.bankName === bank }} onPress={() => setPayout((s) => ({ ...s, bankName: bank }))} style={[styles.bankChoice, payout.bankName === bank && styles.bankChoiceActive]}><AppText variant="bodySmall" weight="bold" tone={payout.bankName === bank ? "inverse" : "primary"}>{bank}</AppText></Pressable>)}
+                    </View>
+                    <AppInput label="Account holder" placeholder="Name registered with your bank" value={payout.bankAccountName || registeredName} onChangeText={(v) => setPayout((s) => ({ ...s, bankAccountName: v }))} error={accountNameMismatch ? "Use your registered name." : undefined} />
+                    <AppInput label="Account number" placeholder="Enter your bank account number" value={payout.bankAccountNumber} onChangeText={(v) => setPayout((s) => ({ ...s, bankAccountNumber: v }))} keyboardType="number-pad" />
+                    <AppInput label="Branch" placeholder="Your bank branch" value={payout.bankBranch} onChangeText={(v) => setPayout((s) => ({ ...s, bankBranch: v }))} />
+                    <View style={styles.payoutProcessNote}><Shield color={colors.primary} size={17} /><AppText variant="caption" tone="muted" style={{ flex: 1 }}>NoLSAF finance processes approved bank payouts manually.</AppText></View>
+                  </>}
+                  {payoutChallenge ? (
+                    <View style={styles.verifiedDestination}>
+                      <View style={styles.payoutSectionHeader}><BadgeCheck color={colors.primary} size={18} /><AppText variant="bodySmall" weight="bold">Account holder verified</AppText></View>
+                      <AppText variant="bodySmall" weight="bold">{payoutChallenge.destination.accountName}</AppText>
+                      <AppText variant="caption" tone="muted">{payoutProviderName(payoutChallenge.destination.provider)} · {payoutChallenge.destination.accountNumber}</AppText>
+                      <AppButton title="Confirm payout destination" loading={savingPayout} onPress={confirmPayout} />
+                    </View>
+                  ) : <AppButton title="Verify payout destination" loading={savingPayout} disabled={payout.method === "BANK" ? accountNameMismatch || !payout.bankName || !payout.bankAccountNumber : !payout.mobileMoneyProvider || payout.mobileMoneyNumber.replace(/\D/g, "").length < 9} onPress={savePayout} />}
+                  {payoutMessage ? <AppText variant="caption" tone={payoutChallenge ? "primary" : "danger"}>{payoutMessage}</AppText> : null}
                 </View>
+              ) : null}
+            </View>
+            ) : null}
 
-                <AppButton title="Save payout details" loading={savingPayout} disabled={accountNameMismatch} onPress={savePayout} />
-                {payoutMessage ? (
-                  <AppText variant="caption" tone={payoutMessage === "Saved." ? "muted" : "danger"}>
-                    {payoutMessage}
-                  </AppText>
-                ) : null}
-              </AppStack>
-            </AppCard>
-
-            <AppCard>
-              <AppStack gap={3}>
-                <AppStack gap={1}>
-                  <AppText variant="titleSm" weight="bold">
-                    Documents
-                  </AppText>
-                  <AppText variant="caption" tone="muted">
-                    Upload clear, unedited photos of each document for faster approval.
-                  </AppText>
-                </AppStack>
-                {DOCUMENT_TYPES.map(({ type, label, icon: Icon }) => {
+            {activeSection === "documents" ? (
+            <View style={styles.profileFeatureStack}>
+              <View style={styles.documentsHero}>
+                <View style={styles.documentsHeroTop}><View style={styles.documentsHeroIcon}><FileText color={colors.primary} size={23} /></View><AppText variant="caption" weight="bold" tone="primary">DRIVER RECORDS</AppText></View>
+                <AppText variant="titleSm" weight="bold">Documents</AppText>
+                <AppText variant="bodySmall" tone="muted">Keep your licence, identity and vehicle records current.</AppText>
+                <View style={styles.documentProgress}>
+                  <AppText variant="titleSm" weight="bold">{DOCUMENT_TYPES.filter(({ type }) => profile.documents?.find((d) => d.type === type && d.status === "APPROVED")).length} / {DOCUMENT_TYPES.length}</AppText>
+                  <AppText variant="caption" tone="muted">approved records</AppText>
+                </View>
+              </View>
+              {documentError ? <View style={styles.documentAlert}><AlertCircle color="#b45309" size={17} /><AppText variant="caption" tone="danger" style={{ flex: 1 }}>{documentError}</AppText></View> : null}
+              <View style={styles.documentList}>
+                {DOCUMENT_TYPES.map(({ type, label, icon: Icon }, index) => {
                   const doc = profile.documents?.find((d) => d.type === type);
                   const expiry = type === "DRIVER_LICENSE" ? getDocumentExpiryDate(doc) : null;
-                  return (
-                    <View key={type} style={styles.documentCard}>
-                      <View style={styles.documentIconWrap}>
-                        <Icon color={colors.primary} size={18} />
-                      </View>
-                      <View style={styles.documentInfo}>
-                        <AppText variant="bodySmall" weight="bold">
-                          {label}
-                        </AppText>
-                        {doc ? (
-                          <StatusBadge status={DOCUMENT_STATUS_TONE[doc.status]} label={doc.status} />
-                        ) : (
-                          <View style={styles.unverifiedPill}>
-                            <AlertCircle color="#b45309" size={12} />
-                            <AppText variant="caption" weight="bold" style={styles.unverifiedPillText}>
-                              Not uploaded
-                            </AppText>
-                          </View>
-                        )}
-                        {doc?.reason ? (
-                          <AppText variant="caption" tone="danger">
-                            {doc.reason}
-                          </AppText>
-                        ) : null}
-                        {expiry ? (
-                          <AppText variant="caption" tone={isExpired(expiry) ? "danger" : "muted"}>
-                            Expires {formatDate(expiry)}
-                          </AppText>
-                        ) : null}
-                      </View>
-                      <AppButton
-                        title={doc ? "Replace" : "Upload"}
-                        variant="secondary"
-                        loading={documentUploading === type}
-                        onPress={() => handlePickDocument(type)}
-                        style={styles.documentButton}
-                      />
+                  return <View key={type} style={[styles.documentListRow, index > 0 && styles.documentListDivider]}>
+                    <View style={styles.documentIconWrap}><Icon color={colors.primary} size={19} /></View>
+                    <View style={styles.documentInfo}>
+                      <AppText variant="bodySmall" weight="bold">{label}</AppText>
+                      <AppText variant="caption" tone={doc?.status === "APPROVED" ? "success" : "muted"}>{doc ? doc.status.replace(/_/g, " ").toLowerCase() : "Not uploaded"}{expiry ? ` · Expires ${formatDate(expiry)}` : ""}</AppText>
+                      {doc?.reason ? <AppText variant="caption" tone="danger">{doc.reason}</AppText> : null}
                     </View>
-                  );
+                    <Pressable accessibilityRole="button" accessibilityLabel={`${doc ? "Update" : "Upload"} ${label}`} onPress={() => { if (type === "DRIVER_LICENSE") { setRenewingLicense(true); setDocumentError(null); } else void handlePickDocument(type); }} style={styles.documentRowAction}>
+                      {documentUploading === type ? <AppText variant="caption" weight="bold" tone="primary">Uploading</AppText> : <ChevronRight color={colors.primary} size={20} />}
+                    </Pressable>
+                  </View>;
                 })}
-                <View style={styles.payoutSection}>
-                  <AppInput
-                    label="Driving license expiry date"
-                    value={licenseExpiresOn}
-                    onChangeText={setLicenseExpiresOn}
-                    placeholder="YYYY-MM-DD"
-                  />
-                  <AppText variant="caption" tone="muted">
-                    We'll remind you before it expires so you can renew on time.
-                  </AppText>
-                </View>
-              </AppStack>
-            </AppCard>
+              </View>
+              {renewingLicense ? <View style={styles.editorPanel}>
+                <View style={styles.editorHeader}><View><AppText variant="titleSm" weight="bold">Update driving licence</AppText><AppText variant="caption" tone="muted">Enter the new expiry before uploading.</AppText></View><Pressable accessibilityRole="button" onPress={() => setRenewingLicense(false)}><X color={colors.mutedText} size={20} /></Pressable></View>
+                <AppInput label="Licence expiry date" value={licenseExpiresOn} onChangeText={setLicenseExpiresOn} placeholder="YYYY-MM-DD" />
+                <AppButton title="Choose licence photo" loading={documentUploading === "DRIVER_LICENSE"} onPress={() => handlePickDocument("DRIVER_LICENSE")} />
+              </View> : null}
+            </View>
+            ) : null}
 
+            {activeSection === "account" ? (
             <AppCard tone="warning">
               <AppStack gap={3}>
                 <AppText variant="titleSm" weight="bold">
@@ -1087,6 +1057,7 @@ export function ProfileScreen({ navigation }: Props) {
                 ) : null}
               </AppStack>
             </AppCard>
+            ) : null}
           </AppStack>
         ) : null}
       </ScrollView>
@@ -1212,7 +1183,7 @@ export function ProfileScreen({ navigation }: Props) {
                 onPress={() => setIdCardSide((side) => (side === "front" ? "back" : "front"))}
                 style={idStyles.sideToggle}
               >
-                {idCardSide === "front" ? <ChevronRight color={colors.white} size={24} /> : <ChevronLeft color={colors.white} size={24} />}
+                <AppText variant="caption" weight="bold" tone="inverse">{idCardSide === "front" ? "View back" : "View front"}</AppText>
               </Pressable>
             </View>
             {profile ? <DriverIdCardPreview profile={profile} licenseExpiry={licenseExpiry} verificationUrl={verificationUrl} side={idCardSide} /> : null}
@@ -1291,7 +1262,7 @@ export function ProfileScreen({ navigation }: Props) {
           </View>
         </View>
       </Modal>
-    </View>
+    </SafeScreen>
   );
 }
 
@@ -1337,97 +1308,58 @@ function DriverIdCardPreview({
   side?: "front" | "back";
 }) {
   const name = profile.fullName || profile.name || "Driver";
-  const vehicle = [profile.vehicleMake, profile.vehicleType].filter(Boolean).join(" / ");
+  const plate = profile.plateNumber || profile.vehiclePlate || "—";
+  const vehicle = [profile.vehicleMake, profile.vehicleType].filter(Boolean).join(" · ") || "—";
   const area = profile.operationArea || profile.region || profile.district || "Tanzania";
-  const plate = profile.plateNumber || profile.vehiclePlate;
-  const idNo = driverIdNumber(profile, licenseExpiry);
+  const code = profile.driverVerificationCode || "Not issued";
 
   if (side === "back") {
-    return (
-      <View style={idStyles.card}>
-        <View style={idStyles.securitySeal} pointerEvents="none">
-          <AppText variant="title" weight="extraBold" tone="inverse" style={idStyles.securitySealText}>
-            NS
-          </AppText>
+    return <View style={idStyles.card}>
+      <View style={idStyles.backContent}>
+        <View style={idStyles.cardBrandRow}>
+          <AppText weight="extraBold" style={idStyles.cardBrand}>NoLSAF</AppText>
+          <AppText weight="bold" style={idStyles.cardBrandType}>DRIVER IDENTIFICATION</AppText>
         </View>
-        <View style={idStyles.cardBack}>
-          <View style={idStyles.backCopy}>
-            <AppText variant="caption" weight="extraBold" tone="inverse" style={idStyles.backCopyTitle}>
-              Present this card before every route.
-            </AppText>
-            <AppText variant="caption" tone="inverse" style={idStyles.backCopyText}>
-              Show this Driver ID to the Traveller before the trip starts for identification and verification.
-            </AppText>
-            <AppText variant="caption" tone="inverse" style={idStyles.backCopyText}>
-              Some Travellers may scan the front QR to confirm that your driver status, profile, vehicle, and license validity match NoLSAF records.
-            </AppText>
-            <View style={idStyles.backCopyDivider} />
-            <AppText variant="caption" tone="inverse" style={idStyles.backCopyText}>
-              If found, return to NoLSAF support or report through the official NoLSAF APP.
-            </AppText>
-          </View>
-          <View style={idStyles.backNotice}>
-            <AppText variant="caption" weight="bold" tone="inverse" style={idStyles.backNoticeText}>
-              This card is property of NoLSAF and must not be transferred, copied, or altered.
-            </AppText>
-          </View>
+        <View style={idStyles.backCenter}>
+          <View style={idStyles.backShield}><Shield color="#bceadd" size={27} /></View>
+          <AppText variant="titleSm" weight="bold" style={idStyles.backHeading}>Verify before every trip</AppText>
+          <AppText variant="caption" style={idStyles.backBody}>Match this driver's name, photo, vehicle plate and active status with the live NoLSAF record.</AppText>
+        </View>
+        <View style={idStyles.backBottom}>
+          <AppText variant="caption" style={idStyles.backCode}>{code}</AppText>
+          <AppText variant="caption" style={idStyles.backWebsite}>nolsaf.com</AppText>
         </View>
       </View>
-    );
+    </View>;
   }
 
-  return (
-    <View style={idStyles.card}>
-      <View style={idStyles.frontLogoSeal} pointerEvents="none">
-        <NolsafLogoMark color={colors.white} width={108} height={120} opacity={0.045} />
+  return <View style={idStyles.card}>
+    <View style={idStyles.frontContent}>
+      <View style={idStyles.cardBrandRow}>
+        <AppText weight="extraBold" style={idStyles.cardBrand}>NoLSAF</AppText>
+        <AppText weight="bold" style={idStyles.cardBrandType}>DRIVER IDENTIFICATION</AppText>
       </View>
-      <View style={idStyles.frontMicroBorder} pointerEvents="none" />
-      <View style={idStyles.cardTop}>
-        <View style={idStyles.photo}>
-          {profile.avatarUrl ? (
-            <Image source={{ uri: profile.avatarUrl }} style={idStyles.photoImage} />
-          ) : (
-            <AppText variant="title" weight="extraBold" tone="inverse">
-              {(name[0] || "D").toUpperCase()}
-            </AppText>
-          )}
+      <View style={idStyles.frontPrimary}>
+        <View style={idStyles.cardPhoto}>
+          {profile.avatarUrl ? <Image source={{ uri: profile.avatarUrl }} style={idStyles.cardPhotoImage} /> : <AppText weight="extraBold" style={idStyles.cardInitial}>{(name[0] || "D").toUpperCase()}</AppText>}
         </View>
         <View style={idStyles.cardIdentity}>
-          <AppText variant="caption" weight="extraBold" tone="inverse" style={idStyles.brandText}>
-            NoLSAF
-          </AppText>
-          <AppText variant="titleSm" weight="extraBold" tone="inverse" numberOfLines={2} style={idStyles.driverName}>
-            {name}
-          </AppText>
-          <AppText variant="caption" weight="bold" tone="inverse" style={idStyles.certText}>
-            {profile.isVipDriver ? "Premium Driver" : "Certified Driver"}
-          </AppText>
+          <AppText variant="bodySmall" weight="extraBold" numberOfLines={2} style={idStyles.driverName}>{name}</AppText>
+          <AppText variant="caption" weight="bold" style={idStyles.certText}>{profile.isVipDriver ? "PREMIUM DRIVER" : "APPROVED DRIVER"}</AppText>
+          <AppText variant="caption" numberOfLines={1} style={idStyles.cardCode}>{code}</AppText>
         </View>
         <View style={idStyles.qrWrap}>
-          <QrCodeGraphic value={verificationUrl || idNo} />
-          <AppText variant="caption" weight="bold" style={idStyles.qrLabel}>
-            SCAN
-          </AppText>
+          {verificationUrl ? <QrCodeGraphic value={verificationUrl} /> : <Shield color={colors.mutedText} size={38} />}
         </View>
       </View>
-      <View style={idStyles.cardGrid}>
-        <IdField label="ID No." value={idNo} />
-        <IdField label="Plate No." value={plate} />
-        <IdField label="Vehicle" value={vehicle} />
-        <IdField label="Area" value={area} />
-        <IdField label="Issued" value={formatDate(new Date())} />
-        <IdField label="Valid until" value={formatDate(licenseExpiry)} />
+      <View style={idStyles.frontDetails}>
+        <View style={idStyles.frontDetail}><AppText variant="caption" style={idStyles.detailLabel}>VEHICLE</AppText><AppText variant="caption" weight="bold" numberOfLines={1} style={idStyles.detailValue}>{vehicle}</AppText></View>
+        <View style={idStyles.frontDetail}><AppText variant="caption" style={idStyles.detailLabel}>PLATE</AppText><AppText variant="caption" weight="bold" numberOfLines={1} style={idStyles.detailValue}>{plate}</AppText></View>
+        <View style={idStyles.frontDetail}><AppText variant="caption" style={idStyles.detailLabel}>AREA</AppText><AppText variant="caption" weight="bold" numberOfLines={1} style={idStyles.detailValue}>{area}</AppText></View>
       </View>
-      <View style={idStyles.cardFooter}>
-        <AppText variant="caption" weight="bold" tone="inverse" style={idStyles.footerText}>
-          Official Driver ID
-        </AppText>
-        <AppText variant="caption" weight="bold" tone="inverse" style={idStyles.footerText}>
-          Verify live by QR
-        </AppText>
-      </View>
+      <View style={idStyles.frontFooter}><AppText variant="caption" style={idStyles.footerLabel}>VALID UNTIL  {formatDate(licenseExpiry)}</AppText><AppText variant="caption" style={idStyles.footerLabel}>SCAN TO VERIFY</AppText></View>
     </View>
-  );
+  </View>;
 }
 
 function QrCodeGraphic({ value }: { value: string }) {
@@ -1444,23 +1376,10 @@ function QrCodeGraphic({ value }: { value: string }) {
     }
   }
   return (
-    <Svg width={66} height={66} viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}>
+    <Svg width={56} height={56} viewBox={`0 0 ${viewBoxSize} ${viewBoxSize}`}>
       <Rect x={0} y={0} width={viewBoxSize} height={viewBoxSize} fill="#ffffff" />
       {cells}
     </Svg>
-  );
-}
-
-function IdField({ label, value }: { label: string; value: string | null | undefined }) {
-  return (
-    <View style={idStyles.idField}>
-      <AppText variant="caption" weight="bold" tone="inverse" style={idStyles.fieldLabel}>
-        {label}
-      </AppText>
-      <AppText variant="caption" weight="extraBold" tone="inverse" numberOfLines={1}>
-        {display(value)}
-      </AppText>
-    </View>
   );
 }
 
@@ -1476,6 +1395,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[4],
     paddingTop: spacing[4]
   },
+  headerEyebrow: { color: colors.primary, letterSpacing: 1.2 },
+  tabsScroll: { flexGrow: 0, height: 60, maxHeight: 60, marginTop: spacing[2], borderBottomWidth: 1, borderBottomColor: colors.border },
+  tabsContent: { gap: spacing[2], paddingHorizontal: spacing[4], alignItems: "center", paddingVertical: 7 },
+  tab: { height: 40, flexDirection: "row", alignItems: "center", gap: spacing[1], paddingHorizontal: spacing[3], borderRadius: radius.full, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white },
+  tabActive: { borderColor: colors.primary, backgroundColor: colors.primary },
+  tabText: { color: colors.mutedText },
+  tabTextActive: { color: colors.white },
   backButton: {
     width: 44,
     height: 44,
@@ -1491,44 +1417,53 @@ const styles = StyleSheet.create({
     padding: spacing[4],
     paddingBottom: spacing[8]
   },
-  avatarRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    marginBottom: spacing[3]
-  },
+  sectionLead: { gap: spacing[1], paddingHorizontal: spacing[1] },
+  profileSummary: { flexDirection: "row", alignItems: "center", gap: 11, padding: 13, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, borderRadius: 14 },
+  profileSummaryText: { flex: 1, minWidth: 0, gap: 3 },
+  profileStatus: { flexDirection: "row", alignItems: "center", gap: 4 },
+  photoAction: { alignItems: "center", justifyContent: "center", gap: 2, width: 52, height: 47, borderRadius: 10, backgroundColor: colors.brand[50] },
+  idPanel: { gap: 14, padding: 15, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, borderRadius: 14 },
+  contactFacts: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: "hidden", backgroundColor: colors.white },
+  contactFact: { gap: spacing[2], padding: spacing[3], borderBottomWidth: 1, borderBottomColor: colors.border },
+  contactFactTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[2] },
+  contactFactBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[3] },
+  contactValue: { flex: 1, minWidth: 0 },
+  formDivider: { height: 1, backgroundColor: colors.border, marginVertical: spacing[1] },
   avatar: {
-    width: 64,
-    height: 64,
-    borderRadius: radius.full,
+    width: 50,
+    height: 50,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: colors.brand[50]
+    backgroundColor: colors.brand[50],
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: colors.brand[100]
   },
   avatarImageWrap: {
     alignItems: "center",
     justifyContent: "center"
   },
   avatarImage: {
-    width: 64,
-    height: 64,
-    borderRadius: radius.full
+    width: 50,
+    height: 50,
+    borderRadius: 12
   },
   identity: {
-    flexShrink: 1,
+    flex: 1,
     minWidth: 0,
     gap: spacing[1]
   },
   idCardHeader: {
     flexDirection: "row",
-    alignItems: "flex-start",
-    gap: spacing[3],
+    alignItems: "center",
+    gap: 10,
     minWidth: 0
   },
   idCardIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: radius.lg,
+    width: 38,
+    height: 38,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#ecfdf5",
@@ -1547,7 +1482,7 @@ const styles = StyleSheet.create({
     minWidth: 0
   },
   idCardSubtitle: {
-    lineHeight: 20
+    lineHeight: 18
   },
   idCardStatusPill: {
     flexShrink: 0,
@@ -1701,6 +1636,10 @@ const styles = StyleSheet.create({
     gap: spacing[2],
     marginBottom: spacing[1]
   },
+  providerChoices: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
+  providerChip: { borderRadius: radius.full, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, paddingHorizontal: spacing[3], paddingVertical: spacing[2] },
+  providerChipActive: { borderColor: colors.primary, backgroundColor: colors.primary },
+  verifiedDestination: { gap: spacing[2], borderRadius: radius.lg, borderWidth: 1, borderColor: colors.brand[200], backgroundColor: colors.brand[50], padding: spacing[3] },
   revealButton: {
     flexDirection: "row",
     alignItems: "center",
@@ -1734,6 +1673,40 @@ const styles = StyleSheet.create({
   documentButton: {
     alignSelf: "center"
   },
+  profileFeatureStack: { gap: spacing[3] },
+  detailSurface: { backgroundColor: colors.white, borderRadius: 22, padding: spacing[4], borderWidth: 1, borderColor: "#d9e9e5", marginBottom: spacing[3] },
+  detailHeading: { flexDirection: "row", alignItems: "center", gap: spacing[3], paddingBottom: spacing[3], borderBottomWidth: 1, borderColor: "#e8efed", marginBottom: spacing[1] },
+  detailHeadingIcon: { width: 43, height: 43, borderRadius: 14, backgroundColor: "#e6f5f1", alignItems: "center", justifyContent: "center" },
+  payoutHero: { backgroundColor: "#063d39", borderRadius: 24, padding: spacing[5], gap: spacing[2] },
+  featureIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: "#17655d", alignItems: "center", justifyContent: "center", marginBottom: spacing[2] },
+  featureTitle: { color: colors.white },
+  featureSubtitle: { color: "#c5e2dc", lineHeight: 21 },
+  featureRule: { height: 1, backgroundColor: "#31746c", marginVertical: spacing[2] },
+  featureStatusRow: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  featureStatusText: { color: "#e9f9f5" },
+  savedBank: { backgroundColor: colors.white, borderRadius: 22, padding: spacing[4], gap: spacing[2], borderWidth: 1, borderColor: "#d9e9e5" },
+  payoutProcessNote: { flexDirection: "row", gap: spacing[2], alignItems: "flex-start", backgroundColor: "#edf6f4", borderRadius: 13, padding: spacing[3] },
+  payoutMethods: { flexDirection: "row", gap: spacing[2] },
+  payoutMethod: { flex: 1, minWidth: 0, minHeight: 96, alignItems: "flex-start", justifyContent: "center", gap: 4, borderRadius: 16, padding: spacing[3], backgroundColor: "#edf5f3", borderWidth: 1, borderColor: "#d8e7e3" },
+  payoutMethodActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  payoutMethodSubtitle: { color: colors.mutedText, fontSize: 11 },
+  payoutMethodSubtitleActive: { color: "#c9e9e4", fontSize: 11 },
+  savedBankTop: { flexDirection: "row", alignItems: "center", gap: spacing[3], marginBottom: spacing[3] },
+  bankEmblem: { width: 48, height: 48, borderRadius: 16, backgroundColor: "#e6f5f1", alignItems: "center", justifyContent: "center" },
+  featureAction: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderTopWidth: 1, borderColor: "#e4efec", paddingTop: spacing[3], marginTop: spacing[2] },
+  editorPanel: { backgroundColor: colors.white, borderRadius: 22, padding: spacing[4], gap: spacing[3], borderWidth: 1, borderColor: "#d9e9e5" },
+  editorHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: spacing[2], marginBottom: spacing[1] },
+  bankChoice: { flex: 1, alignItems: "center", borderRadius: 12, paddingVertical: spacing[3], backgroundColor: "#edf5f3" },
+  bankChoiceActive: { backgroundColor: colors.primary },
+  documentsHero: { backgroundColor: "#eaf5f2", borderRadius: 24, padding: spacing[4], gap: spacing[2] },
+  documentsHeroTop: { flexDirection: "row", alignItems: "center", gap: spacing[2], marginBottom: spacing[2] },
+  documentsHeroIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: colors.white, alignItems: "center", justifyContent: "center" },
+  documentProgress: { flexDirection: "row", alignItems: "baseline", gap: spacing[2], marginTop: spacing[3], paddingTop: spacing[3], borderTopWidth: 1, borderColor: "#cae5dd" },
+  documentAlert: { flexDirection: "row", gap: spacing[2], alignItems: "center", borderRadius: 14, backgroundColor: "#fff5e8", padding: spacing[3] },
+  documentList: { borderRadius: 22, backgroundColor: colors.white, paddingHorizontal: spacing[4], borderWidth: 1, borderColor: "#d9e9e5" },
+  documentListRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], paddingVertical: spacing[4] },
+  documentListDivider: { borderTopWidth: 1, borderTopColor: "#e8efed" },
+  documentRowAction: { width: 30, height: 36, alignItems: "center", justifyContent: "center" },
   lockedInput: {
     backgroundColor: colors.surface,
     color: colors.mutedText
@@ -1801,222 +1774,43 @@ const styles = StyleSheet.create({
 });
 
 const idStyles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: "center",
-    backgroundColor: "rgba(2,6,23,0.78)",
-    padding: spacing[4]
-  },
-  sheet: {
-    gap: spacing[4],
-    borderRadius: radius.xl,
-    backgroundColor: "#102f3f",
-    padding: spacing[4]
-  },
-  modalHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[3]
-  },
-  closeButton: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.12)"
-  },
-  sideTabs: {
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  sideToggle: {
-    width: 48,
-    height: 38,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(20,184,166,0.32)"
-  },
-  exportSheet: {
-    position: "absolute",
-    left: -10000,
-    top: 0,
-    width: ID_CARD_EXPORT_WIDTH,
-    padding: 32,
-    gap: 28,
-    backgroundColor: colors.white
-  },
-  exportCardWrap: {
-    width: ID_CARD_EXPORT_WIDTH - 64,
-    height: ID_CARD_EXPORT_HEIGHT - 40
-  },
-  card: {
-    overflow: "hidden",
-    borderRadius: 20,
-    backgroundColor: "#1f6670",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.16)",
-    aspectRatio: ID_CARD_ASPECT_RATIO
-  },
-  securitySeal: {
-    position: "absolute",
-    left: 18,
-    bottom: 18,
-    width: 116,
-    height: 116,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: "rgba(16,185,129,0.12)",
-    alignItems: "center",
-    justifyContent: "center",
-    opacity: 0.9
-  },
-  securitySealText: {
-    fontSize: 52,
-    letterSpacing: -4,
-    opacity: 0.05
-  },
-  frontLogoSeal: {
-    position: "absolute",
-    right: 92,
-    bottom: 36,
-    opacity: 1
-  },
-  frontMicroBorder: {
-    position: "absolute",
-    left: 10,
-    right: 10,
-    top: 10,
-    bottom: 10,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.09)",
-    borderRadius: 15
-  },
-  cardTop: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    paddingTop: spacing[3],
-    paddingHorizontal: spacing[4],
-    paddingBottom: spacing[1]
-  },
-  photo: {
-    width: 64,
-    height: 64,
-    borderRadius: radius.full,
-    overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.14)",
-    borderWidth: 3,
-    borderColor: "rgba(16,185,129,0.72)"
-  },
-  photoImage: {
-    width: 64,
-    height: 64
-  },
-  cardIdentity: {
-    flex: 1,
-    minWidth: 0,
-    gap: spacing[1]
-  },
-  brandText: {
-    letterSpacing: 0.7,
-    opacity: 0.62
-  },
-  driverName: {
-    fontSize: 23,
-    lineHeight: 25,
-    letterSpacing: 0,
-    marginTop: 2
-  },
-  certText: {
-    color: "#34d399",
-    marginTop: 1
-  },
-  qrWrap: {
-    alignItems: "center",
-    borderRadius: radius.md,
-    backgroundColor: colors.white,
-    padding: 4
-  },
-  qrLabel: {
-    color: "#081827",
-    letterSpacing: 1.2
-  },
-  cardGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    columnGap: spacing[3],
-    rowGap: spacing[1],
-    paddingHorizontal: spacing[4],
-    paddingBottom: spacing[1]
-  },
-  idField: {
-    width: "46%",
-    gap: spacing[1],
-    borderTopWidth: 1,
-    borderTopColor: "rgba(255,255,255,0.12)",
-    paddingTop: spacing[1]
-  },
-  fieldLabel: {
-    opacity: 0.5
-  },
-  cardFooter: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: "auto",
-    paddingHorizontal: spacing[4],
-    paddingBottom: spacing[2]
-  },
-  footerText: {
-    opacity: 0.54
-  },
-  cardBack: {
-    flex: 1,
-    paddingHorizontal: spacing[4],
-    paddingTop: spacing[4],
-    paddingBottom: spacing[2],
-    justifyContent: "space-between"
-  },
-  backCopy: {
-    gap: spacing[2],
-    alignItems: "center",
-    justifyContent: "center",
-    flex: 1,
-    paddingHorizontal: spacing[3]
-  },
-  backCopyTitle: {
-    opacity: 0.92,
-    letterSpacing: 0.6,
-    textTransform: "uppercase"
-  },
-  backCopyText: {
-    opacity: 0.76,
-    lineHeight: 18,
-    textAlign: "center"
-  },
-  backCopyDivider: {
-    width: 136,
-    height: 1,
-    backgroundColor: "rgba(255,255,255,0.24)",
-    marginVertical: 2
-  },
-  backNotice: {
-    gap: spacing[1],
-    borderTopWidth: 1,
-    borderTopColor: "rgba(255,255,255,0.14)",
-    paddingTop: spacing[2]
-  },
-  backNoticeText: {
-    opacity: 0.72
-  },
-  center: {
-    textAlign: "center"
-  }
+  overlay: { flex: 1, justifyContent: "center", backgroundColor: "rgba(4,16,26,0.82)", padding: spacing[3] },
+  sheet: { gap: spacing[3], borderRadius: 24, backgroundColor: "#112f3b", padding: spacing[3] },
+  modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: spacing[1] },
+  closeButton: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.12)" },
+  sideTabs: { flexDirection: "row", justifyContent: "center" },
+  sideToggle: { minWidth: 132, alignItems: "center", borderRadius: 12, paddingVertical: 7, backgroundColor: "rgba(255,255,255,0.10)" },
+  center: { textAlign: "center" },
+  exportSheet: { position: "absolute", left: -10000, top: 0, width: ID_CARD_EXPORT_WIDTH, padding: 24, gap: 16, backgroundColor: colors.white },
+  exportCardWrap: { width: ID_CARD_EXPORT_WIDTH - 48, height: (ID_CARD_EXPORT_WIDTH - 48) / ID_CARD_ASPECT_RATIO },
+  card: { width: "100%", aspectRatio: ID_CARD_ASPECT_RATIO, borderRadius: 18, overflow: "hidden", backgroundColor: "#102d3e", borderWidth: 1, borderColor: "#2c5c67" },
+  frontContent: { flex: 1, paddingLeft: 17, paddingRight: 12, paddingTop: 11, paddingBottom: 9, justifyContent: "space-between" },
+  cardBrandRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  cardBrand: { color: colors.white, fontSize: 15, letterSpacing: 0.1 },
+  cardBrandType: { color: "#b7d8d5", fontSize: 8, letterSpacing: 1.1 },
+  frontPrimary: { flexDirection: "row", alignItems: "center", gap: 9, minHeight: 75 },
+  cardPhoto: { width: 60, height: 70, borderRadius: 10, overflow: "hidden", backgroundColor: "#285361", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#5cae9d" },
+  cardPhotoImage: { width: "100%", height: "100%" },
+  cardInitial: { color: colors.white, fontSize: 27 },
+  cardIdentity: { flex: 1, minWidth: 0, justifyContent: "center", gap: 3 },
+  driverName: { color: colors.white, fontSize: 17, lineHeight: 19 },
+  certText: { color: "#75dfbf", fontSize: 8, letterSpacing: 0.7 },
+  cardCode: { color: "#d4e7e6", fontSize: 9, letterSpacing: 0.2 },
+  qrWrap: { width: 62, height: 62, borderRadius: 9, backgroundColor: colors.white, alignItems: "center", justifyContent: "center", padding: 3 },
+  frontDetails: { flexDirection: "row", gap: 7, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.18)", paddingTop: 7 },
+  frontDetail: { flex: 1, minWidth: 0, gap: 2 },
+  detailLabel: { color: "#9cc0c0", fontSize: 7, letterSpacing: 0.7 },
+  detailValue: { color: colors.white, fontSize: 9 },
+  frontFooter: { flexDirection: "row", justifyContent: "space-between", borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.12)", paddingTop: 5 },
+  footerLabel: { color: "#c1dfda", fontSize: 8, letterSpacing: 0.3 },
+  backContent: { flex: 1, paddingLeft: 18, paddingRight: 15, paddingTop: 12, paddingBottom: 12, justifyContent: "space-between" },
+  backCenter: { alignItems: "center", gap: 5, paddingHorizontal: 14 },
+  backShield: { width: 39, height: 39, borderRadius: 13, backgroundColor: "#285967", alignItems: "center", justifyContent: "center" },
+  backHeading: { color: colors.white, fontSize: 15 },
+  backBody: { color: "#c8e2df", textAlign: "center", fontSize: 10, lineHeight: 14 },
+  backBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderTopWidth: 1, borderColor: "rgba(255,255,255,0.18)", paddingTop: 7 },
+  backCode: { color: colors.white, fontSize: 9 },
+  backWebsite: { color: "#76dcc1", fontSize: 9 }
 });
 
 const deleteStyles = StyleSheet.create({

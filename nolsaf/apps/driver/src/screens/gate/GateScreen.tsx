@@ -1,5 +1,5 @@
 import { ReactNode } from "react";
-import { AppButton, AppCard, AppStack, AppText, colors, radius, SafeScreen, spacing } from "@nolsaf/native-ui";
+import { AppButton, AppText, colors, SafeScreen, spacing } from "@nolsaf/native-ui";
 import { StyleSheet, View } from "react-native";
 
 type GateAction = {
@@ -21,69 +21,77 @@ type GateScreenProps = {
 export function GateScreen({ icon, title, message, detail, primaryAction, secondaryAction }: GateScreenProps) {
   return (
     <SafeScreen contentStyle={styles.content}>
-      <AppCard style={styles.card}>
-        <AppStack gap={4}>
-          <View style={styles.iconMark}>{icon}</View>
-          <AppStack gap={2}>
-            <AppText variant="title" weight="bold" style={styles.center}>
-              {title}
-            </AppText>
-            <AppText variant="body" tone="muted" style={styles.center}>
-              {message}
-            </AppText>
-          </AppStack>
-          {detail ? (
-            <AppCard tone="warning">
-              <AppText variant="bodySmall" tone="default">
-                {detail}
-              </AppText>
-            </AppCard>
-          ) : null}
-          {primaryAction || secondaryAction ? (
-            <AppStack gap={2}>
-              {primaryAction ? (
-                <AppButton
-                  title={primaryAction.label}
-                  variant={primaryAction.variant ?? "primary"}
-                  loading={primaryAction.loading}
-                  onPress={primaryAction.onPress}
-                />
-              ) : null}
-              {secondaryAction ? (
-                <AppButton
-                  title={secondaryAction.label}
-                  variant={secondaryAction.variant ?? "ghost"}
-                  onPress={secondaryAction.onPress}
-                />
-              ) : null}
-            </AppStack>
-          ) : null}
-        </AppStack>
-      </AppCard>
+      <View style={styles.card}>
+        <View style={styles.iconMark}>{icon}</View>
+        <AppText variant="titleSm" weight="bold" style={styles.center}>{title}</AppText>
+        <AppText variant="bodySmall" tone="muted" style={styles.center}>{message}</AppText>
+        {detail ? (
+          <View style={styles.detail}>
+            <AppText variant="bodySmall" style={styles.center}>{detail}</AppText>
+          </View>
+        ) : null}
+        {primaryAction || secondaryAction ? (
+          <View style={styles.actions}>
+            {primaryAction ? (
+              <AppButton
+                title={primaryAction.label}
+                variant={primaryAction.variant ?? "primary"}
+                loading={primaryAction.loading}
+                onPress={primaryAction.onPress}
+              />
+            ) : null}
+            {secondaryAction ? (
+              <AppButton
+                title={secondaryAction.label}
+                variant={secondaryAction.variant ?? "ghost"}
+                onPress={secondaryAction.onPress}
+              />
+            ) : null}
+          </View>
+        ) : null}
+      </View>
     </SafeScreen>
   );
 }
 
 const styles = StyleSheet.create({
   content: {
-    flexGrow: 1,
-    alignItems: "center",
     justifyContent: "center"
   },
   card: {
     width: "100%",
-    maxWidth: 420
+    maxWidth: 440,
+    alignSelf: "center",
+    alignItems: "center",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+    padding: spacing[5],
+    gap: spacing[3]
   },
   iconMark: {
-    alignSelf: "center",
-    width: 64,
-    height: 64,
-    borderRadius: radius.full,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.brand[50]
   },
   center: {
     textAlign: "center"
+  },
+  detail: {
+    alignSelf: "stretch",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#EEE5D6",
+    backgroundColor: "#FFFCF7",
+    padding: spacing[3]
+  },
+  actions: {
+    alignSelf: "stretch",
+    gap: spacing[2],
+    marginTop: spacing[1]
   }
 });

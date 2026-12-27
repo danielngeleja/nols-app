@@ -1,14 +1,14 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { formatPasskeyError, nativePasskeysSupported } from "@nolsaf/native-ui";
-import { Fingerprint, Mail, Phone, ScanFace, ShieldCheck } from "lucide-react-native";
+import { Lock, Mail, Phone, ShieldCheck, UserRound } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, TextInput, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 
 import { useAuth } from "../auth";
 import { AccountMfaStep } from "../auth/AccountMfaStep";
 import { sendOtp, verifyOtp } from "../auth/authApi";
-import { AppButton, AppInput, AppText, AuthScreen, CodeBoxes } from "../components";
+import { AppText, AuthField, AuthScreen, CodeStep, PasskeyButton } from "../components";
 import { useSecureScreen } from "../lib/secureScreen";
 import { contactProblem, detectContact, EMAIL_PATTERN, shapeContactInput } from "../lib/contact";
 import { RootStackParamList } from "../navigation/types";
@@ -19,8 +19,6 @@ type Props = NativeStackScreenProps<RootStackParamList, "Login">;
 type Stage = "identify" | "password" | "code";
 
 const RESEND_COOLDOWN_SEC = 60;
-// The icon people already know for unlocking their own phone.
-const PasskeyIcon = Platform.OS === "ios" ? ScanFace : Fingerprint;
 // The last identifier that signed in on this device (never the password), so a
 // returning traveller starts one step further. Kept in the device keychain.
 const LAST_LOGIN_KEY = "nolsaf.lastLoginId";
@@ -234,9 +232,7 @@ export function LoginScreen({ navigation }: Props) {
       ? { title: "Enter your password", subtitle: undefined }
       : stage === "code"
         ? { title: "Enter the code", subtitle: contact ? `Sent to ${maskIdentifier(identifier)} if it has a NoLSAF account.` : undefined }
-        : returning && identifier
-          ? { title: "Welcome back", subtitle: undefined }
-          : { title: "Sign in", subtitle: "Stays, tours and rides in one account." };
+        : { title: returning && identifier ? "Karibu tena" : "Karibu", subtitle: undefined };
 
   const handleBack = () => {
     if (pendingMfa) cancelMfa();
@@ -244,23 +240,39 @@ export function LoginScreen({ navigation }: Props) {
     else navigation.goBack();
   };
 
-  const errorLine = error ? (
-    <AppText variant="bodySmall" tone="danger" accessibilityLiveRegion="polite">
-      {error}
-    </AppText>
-  ) : null;
-
   // The account this step is for. Going back edits it, so there is no separate switch here.
   const accountChip = identifier ? (
     <View style={styles.accountChip}>
-      <View style={styles.accountIcon}>
-        {isEmail ? <Mail color={colors.primary} size={16} /> : <Phone color={colors.primary} size={16} />}
-      </View>
-      <AppText variant="bodySmall" weight="semiBold" numberOfLines={1} style={styles.flex}>
-        {maskIdentifier(identifier)}
-      </AppText>
+      {isEmail ? <Mail color={colors.primary} size={17} /> : <Phone color={colors.primary} size={17} />}
+      <AppText variant="bodySmall" weight="semiBold" numberOfLines={1}>{maskIdentifier(identifier)}</AppText>
     </View>
   ) : null;
+
+  // A remembered account arrives pre-filled; editing the field is how to use another one.
+  const accountField = (
+    <AuthField
+      key="account"
+      label="Phone or email"
+      before={contact?.channel === "PHONE" ? <Phone color={colors.primary} size={19} /> : isEmail ? <Mail color={colors.primary} size={19} /> : <UserRound color={colors.primary} size={19} />}
+      value={identifier}
+      onChangeText={(value) => {
+        // A phone is shaped as it is typed; anything with letters or an @ stays as typed.
+        setIdentifier(shapeContactInput(value));
+        if (error) setError(null);
+      }}
+      placeholder="Phone or email"
+      autoCapitalize="none"
+      autoCorrect={false}
+      keyboardType="email-address"
+      textContentType="username"
+      autoComplete="username"
+      problem={error || (identifier.trim().length >= 6 ? contactProblem(identifier) : null)}
+      go="Continue"
+      busy={loading}
+      disabled={passkeyLoading}
+      onGo={() => void continueFromIdentify()}
+    />
+  );
 
   return (
     <AuthScreen
@@ -271,7 +283,7 @@ export function LoginScreen({ navigation }: Props) {
         !pendingMfa && stage === "identify" ? (
           <Pressable accessibilityRole="button" onPress={() => navigation.navigate("Register")} style={styles.centerRow}>
             <AppText variant="bodySmall" tone="muted">
-              New to NoLSAF?{" "}
+              New here?{" "}
             </AppText>
             <AppText variant="bodySmall" tone="primary" weight="bold">
               Create account
@@ -301,131 +313,60 @@ export function LoginScreen({ navigation }: Props) {
         />
       ) : stage === "identify" ? (
         <>
-          {passkeyAvailable ? (
-            <View style={styles.passkeyBlock}>
-              {/* Icon only: Face ID on iPhone, fingerprint on Android. Screen readers still hear the full action. */}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Continue with passkey"
-                accessibilityHint="Uses Face ID or your fingerprint. No password needed."
-                disabled={loading || passkeyLoading}
-                onPress={submitPasskey}
-                hitSlop={6}
-                style={({ pressed }) => [styles.passkeyButton, pressed && styles.passkeyPressed, loading && styles.passkeyDisabled]}
-              >
-                {passkeyLoading ? (
-                  <ActivityIndicator color={colors.primary} />
-                ) : (
-                  <PasskeyIcon color={colors.primary} size={30} strokeWidth={1.8} />
-                )}
-              </Pressable>
-              <View style={styles.dividerRow}>
-                <View style={styles.dividerLine} />
-                <AppText variant="caption" tone="muted">
-                  or
-                </AppText>
-                <View style={styles.dividerLine} />
-              </View>
-            </View>
-          ) : null}
-
-          {/* A remembered account arrives pre-filled; editing the field is how to use another one. */}
-          <AppInput
-              label="Phone or email"
-              value={identifier}
-              onChangeText={(value) => {
-                // A phone is shaped as it is typed; anything with letters or an @ stays as typed.
-                setIdentifier(shapeContactInput(value));
-                if (error) setError(null);
-              }}
-              placeholder="0712 345 678 or you@example.com"
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="email-address"
-              textContentType="username"
-              autoComplete="username"
-              returnKeyType="go"
-              onSubmitEditing={continueFromIdentify}
-              error={identifier.trim().length >= 6 ? contactProblem(identifier) || undefined : undefined}
-            />
-          {errorLine}
-          {/* Always active: an invalid entry gets a clear message instead of a faded button. */}
-          <AppButton title="Continue" loading={loading} disabled={passkeyLoading} onPress={continueFromIdentify} />
+          {passkeyAvailable ? <PasskeyButton busy={passkeyLoading} disabled={busy} onPress={() => void submitPasskey()}>{accountField}</PasskeyButton> : accountField}
         </>
       ) : stage === "password" ? (
         <>
           {accountChip}
-          <AppInput
+          {/* The keys keep these two apart, so the password never lands in the email field. */}
+          <AuthField
+            key="password"
             inputRef={passwordRef}
             label="Password"
+            before={<Lock color={colors.primary} size={19} />}
             secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
             textContentType="password"
             autoComplete="current-password"
-            returnKeyType="go"
-            onSubmitEditing={submitPassword}
             value={password}
             onChangeText={(value) => {
               setPassword(value);
               if (error) setError(null);
             }}
             placeholder="Your password"
-            error={error || undefined}
+            problem={error}
+            go="Sign in"
+            busy={loading}
+            onGo={() => void submitPassword()}
           />
-          <AppButton title="Sign in" loading={loading} onPress={submitPassword} />
           <View style={styles.linkRow}>
-            <Pressable accessibilityRole="button" hitSlop={8} onPress={() => navigation.navigate("ForgotPassword")}>
-              <AppText variant="bodySmall" tone="primary" weight="bold">
-                Forgot password
-              </AppText>
-            </Pressable>
-            <Pressable accessibilityRole="button" hitSlop={8} disabled={loading} onPress={() => sendLoginCode(false)}>
-              <AppText variant="bodySmall" tone="primary" weight="bold">
-                Send a code instead
-              </AppText>
-            </Pressable>
+            <Link words="Forgot password" onPress={() => navigation.navigate("ForgotPassword")} />
+            <Link words="Send a code instead" disabled={loading} onPress={() => void sendLoginCode(false)} />
           </View>
         </>
       ) : (
         <>
-          <CodeBoxes
-            value={code}
-            onChange={(next) => {
+          <CodeStep
+            code={code}
+            onCode={(next) => {
               setCode(next);
               if (error) setError(null);
             }}
-            onComplete={(next) => void submitOtp(next)}
-            error={Boolean(error)}
-            editable={!loading}
+            onCheck={(next) => void submitOtp(next)}
+            problem={error}
+            busy={loading}
+            waitFor={resendIn}
+            onResend={() => void sendLoginCode(true)}
+            other={isEmail
+              ? <Link words="Use password" disabled={loading} onPress={() => goTo("password")} />
+              : <Link words="Change number" disabled={loading} onPress={editAccount} />}
           />
-          {errorLine}
-          <AppButton title="Verify and sign in" loading={loading} onPress={() => submitOtp()} />
-          <View style={styles.linkRow}>
-            <Pressable accessibilityRole="button" hitSlop={8} disabled={resendIn > 0 || loading} onPress={() => sendLoginCode(true)}>
-              <AppText variant="bodySmall" tone={resendIn > 0 ? "muted" : "primary"} weight="bold">
-                {resendIn > 0 ? `Resend in 0:${String(resendIn).padStart(2, "0")}` : "Send a new code"}
-              </AppText>
-            </Pressable>
-            {isEmail ? (
-              <Pressable accessibilityRole="button" hitSlop={8} disabled={loading} onPress={() => goTo("password")}>
-                <AppText variant="bodySmall" tone="primary" weight="bold">
-                  Use password
-                </AppText>
-              </Pressable>
-            ) : (
-              <Pressable accessibilityRole="button" hitSlop={8} disabled={loading} onPress={editAccount}>
-                <AppText variant="bodySmall" tone="primary" weight="bold">
-                  Use another number
-                </AppText>
-              </Pressable>
-            )}
-          </View>
           {resendIn === 0 ? (
             <Pressable accessibilityRole="button" onPress={() => navigation.navigate("Register")} style={styles.centerRow}>
-              <AppText variant="caption" tone="muted" style={styles.centerText}>
+              <AppText variant="label" tone="muted" style={styles.centerText}>
                 No code? This may not have an account yet.{" "}
-                <AppText variant="caption" weight="bold" tone="primary">
-                  Create one
-                </AppText>
+                <AppText variant="label" weight="bold" tone="primary">Create one</AppText>
               </AppText>
             </Pressable>
           ) : null}
@@ -435,62 +376,21 @@ export function LoginScreen({ navigation }: Props) {
   );
 }
 
+function Link({ words, disabled, onPress }: { words: string; disabled?: boolean; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" hitSlop={8} disabled={disabled} onPress={onPress} style={styles.link}>
+      <AppText variant="bodySmall" tone="primary" weight="semiBold">{words}</AppText>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   flex: {
     flex: 1,
     minWidth: 0
   },
-  passkeyBlock: {
-    gap: spacing[3],
-    alignItems: "stretch"
-  },
-  passkeyButton: {
-    alignSelf: "center",
-    width: 64,
-    height: 64,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.brand[200],
-    backgroundColor: colors.brand[50]
-  },
-  passkeyPressed: {
-    backgroundColor: colors.brand[100]
-  },
-  passkeyDisabled: {
-    opacity: 0.5
-  },
-  dividerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    marginTop: spacing[2]
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: colors.border
-  },
-  accountChip: {
-    minHeight: 52,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.brand[50],
-    paddingHorizontal: spacing[3]
-  },
-  accountIcon: {
-    width: 32,
-    height: 32,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.sm,
-    backgroundColor: colors.white
-  },
+  accountChip: { alignSelf: "center", maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  link: { minHeight: 40, justifyContent: "center" },
   sessionNotice: {
     flexDirection: "row",
     alignItems: "center",

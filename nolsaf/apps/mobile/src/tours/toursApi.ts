@@ -23,6 +23,7 @@ import {
   TourVoucher,
   TourPhotoSection
 } from "./types";
+import { tourStops } from "./tourStops";
 
 export const DEFAULT_TOUR_CATEGORIES = [
   "Safari Tours",
@@ -282,6 +283,14 @@ function buildFeaturedOperator(agent: PublicTourAgent, systemCommission: number)
     lowestPricePerPerson: pricedPackages[0]?.price ?? null,
     image: photos[0] || null,
     images: photos,
+    // Photos marked as destinations, then the plain gallery. A yard or an office sells no safari.
+    cardPhotos: [attractionPhotos(profile), profilePhotoSections(profile).find((section) => section.key === "attractions")?.images ?? []].find((list) => list.length > 0) ?? photos,
+    stops: tourStops(approvedPackages.map((pkg) => ({
+      destination: String(pkg.destination || profile.operatingRegions?.[0] || ""),
+      days: daysOf(pkg),
+      price: packagePrice(pkg, profile, systemCommission),
+      currency: String(pkg.currency || "USD").toUpperCase()
+    }))),
     services,
     confidenceScore: confidenceScore && confidenceScore > 0 ? confidenceScore : null,
     averageRating: averageRating && averageRating > 0 ? averageRating : null,

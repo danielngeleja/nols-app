@@ -1,11 +1,11 @@
 import { useFocusEffect } from "@react-navigation/native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { Banknote, Calendar, ChevronRight, Clock3, MapPin, Plus, Sparkles, Users } from "lucide-react-native";
+import { UsersRound, Banknote, BedDouble, Calendar, ChevronRight, Clock3, MapPin, Plus, Send, Sparkles, Tag, Users } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
-import { AppButton, AppCard, AppStack, AppText, SafeScreen, ScreenHeader, StateView, StatusBadge } from "../components";
+import { LoadProblem, PageLoading, AppButton, AppCard, AppStack, AppText, AuthSteps, SafeScreen, ScreenHeader, StateView, StatusBadge } from "../components";
 import { ACCOMMODATION_TYPE_OPTIONS, fetchMyGroupBookings, GROUP_TYPE_OPTIONS, GroupBookingListItem } from "../groupStays";
 import { groupStayStatus } from "../groupStays/expiry";
 import { RootStackParamList } from "../navigation/types";
@@ -22,6 +22,9 @@ const FILTERS: { key: FilterKey; label: string }[] = [
   { key: "confirmed", label: "Confirmed" },
   { key: "past", label: "Past" }
 ];
+
+const ROAD = ["Ask", "Offers", "Deposit", "Stay"];
+const ROAD_ICONS = [Send, Tag, Banknote, BedDouble];
 
 const OPEN = ["PENDING", "AWAITING_DEPOSIT"];
 const CONFIRMED = ["CONFIRMED", "PROCESSING"];
@@ -76,6 +79,27 @@ function formatDueCountdown(ms: number): string {
   const minutes = totalMinutes % 60;
   if (hours > 0) return `Expires in ${hours}h ${minutes}m`;
   return `Expires in ${minutes}m`;
+}
+
+const placeOf = (booking: GroupBookingListItem) => [booking.toRegion, booking.toDistrict].filter(Boolean).join(", ") || "Your group stay";
+const offersOf = (booking: GroupBookingListItem) => booking.isOpenForClaims && !booking.confirmedPropertyId ? booking.recommendedPropertyIds?.length || 0 : 0;
+
+/** The group stay to read first: one that needs the traveller, then one still open, then one confirmed. */
+function leadingStay(rows: Array<{ booking: GroupBookingListItem; status: string }>, now: number) {
+  const due = rows.find(({ booking, status }) => status === "AWAITING_DEPOSIT" && !booking.depositPaid);
+  if (due) {
+    const until = due.booking.depositDueAt ? new Date(due.booking.depositDueAt).getTime() - now : null;
+    return { booking: due.booking, at: 2, words: "Pay the deposit to keep your offer", note: until == null ? null : formatDueCountdown(until), act: true };
+  }
+  const choose = rows.find(({ booking, status }) => status === "PENDING" && offersOf(booking) > 0);
+  if (choose) {
+    const offers = offersOf(choose.booking);
+    return { booking: choose.booking, at: 1, words: `${offers} ${offers === 1 ? "offer is" : "offers are"} ready. Choose one`, note: null, act: true };
+  }
+  const waiting = rows.find(({ status }) => OPEN.includes(status));
+  if (waiting) return { booking: waiting.booking, at: 1, words: "We are gathering your offers", note: null, act: false };
+  const confirmed = rows.find(({ status }) => CONFIRMED.includes(status));
+  return confirmed ? { booking: confirmed.booking, at: ROAD.length, words: "Confirmed", note: formatDates(confirmed.booking.checkIn, confirmed.booking.checkOut, confirmed.booking.useDates), act: false } : null;
 }
 
 export function MyGroupStaysScreen({ navigation }: Props) {
@@ -135,21 +159,11 @@ export function MyGroupStaysScreen({ navigation }: Props) {
       current: of([...OPEN, ...CONFIRMED]),
       open: of(OPEN),
       confirmed: of(CONFIRMED),
-      past: of(PAST),
-      depositDue: of(["AWAITING_DEPOSIT"]),
-      waiting: of(["PENDING"])
+      past: of(PAST)
     };
   }, [classified]);
 
-  // The one line worth reading first: what needs the traveller, else where things stand.
-  const headline =
-    counts.depositDue > 0
-      ? { text: `${counts.depositDue === 1 ? "1 offer is" : `${counts.depositDue} offers are`} waiting for your deposit`, alert: true }
-      : counts.waiting > 0
-        ? { text: `${counts.waiting === 1 ? "1 request is" : `${counts.waiting} requests are`} with our team for offers`, alert: false }
-        : counts.confirmed > 0
-          ? { text: `${counts.confirmed === 1 ? "1 group stay is" : `${counts.confirmed} group stays are`} confirmed`, alert: false }
-          : null;
+  const lead = useMemo(() => leadingStay(classified, now), [classified, now]);
 
   const visibleItems = classified.filter(({ status }) => matchesFilter(status, filter));
 
@@ -157,41 +171,33 @@ export function MyGroupStaysScreen({ navigation }: Props) {
     <View style={styles.root}>
       <SafeScreen contentStyle={styles.screen}>
         <AppStack gap={5}>
-          <ScreenHeader title="My group stays" onBack={() => navigation.goBack()} />
+          <ScreenHeader
+            title="My group stays"
+            onBack={() => navigation.goBack()}
+            action={items.length ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="New group stay" onPress={() => navigation.navigate("GroupStayRequest")} style={({ pressed }) => [styles.newRequest, pressed && styles.cardPressed]}>
+                <Plus color={colors.white} size={18} strokeWidth={2.4} />
+                <AppText variant="bodySmall" weight="semiBold" tone="inverse">New</AppText>
+              </Pressable>
+            ) : undefined}
+          />
 
-          <View style={styles.hero}>
-            <View style={styles.heroTop}>
-              <View style={styles.heroIcon}>
-                <Users color={colors.white} size={20} />
-              </View>
-              <View style={styles.flex}>
-                <AppText variant="titleSm" weight="extraBold" tone="inverse">
-                  Group stay requests
-                </AppText>
-                <AppText variant="caption" style={styles.heroSub}>
-                  Tell us about your group, we gather offers, you confirm with a deposit.
-                </AppText>
-              </View>
+          {loading || error ? null : (
+            <View style={styles.road}>
+              {lead ? (
+                <Pressable accessibilityRole="button" onPress={() => navigation.navigate("GroupStayDetail", { id: lead.booking.id, ref: lead.booking.groupStayReference })} style={({ pressed }) => [styles.lead, pressed && styles.cardPressed]}>
+                  <View style={styles.flex}>
+                    <AppText variant="body" weight="bold" numberOfLines={1}>{placeOf(lead.booking)}</AppText>
+                    <AppText variant="label" weight="semiBold" tone={lead.act ? "warning" : "primary"}>{lead.note ? `${lead.words} · ${lead.note}` : lead.words}</AppText>
+                  </View>
+                  <ChevronRight color={lead.act ? colors.warning : colors.primary} size={20} />
+                </Pressable>
+              ) : (
+                <AppText variant="bodySmall" weight="semiBold" style={styles.leadNone}>How a group stay goes</AppText>
+              )}
+              <AuthSteps icons={ROAD_ICONS} names={ROAD} at={lead?.at ?? 0} label={lead ? `${placeOf(lead.booking)}. ${lead.words}` : "Ask, offers, deposit, stay"} />
             </View>
-            {headline ? (
-              <View style={[styles.heroNote, headline.alert && styles.heroNoteAlert]}>
-                <View style={[styles.heroDot, headline.alert && styles.heroDotAlert]} />
-                <AppText variant="caption" weight="bold" style={headline.alert ? styles.heroNoteAlertText : styles.heroSub}>
-                  {headline.text}
-                </AppText>
-              </View>
-            ) : null}
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => navigation.navigate("GroupStayRequest")}
-              style={({ pressed }) => [styles.newRequest, pressed && styles.cardPressed]}
-            >
-              <Plus color={colors.primaryDeep} size={17} strokeWidth={2.5} />
-              <AppText variant="bodySmall" weight="extraBold" style={styles.newRequestText}>
-                New group request
-              </AppText>
-            </Pressable>
-          </View>
+          )}
 
           {!loading && !error && items.length > 0 ? (
             <View style={styles.section}>
@@ -230,23 +236,20 @@ export function MyGroupStaysScreen({ navigation }: Props) {
 
           {loading ? (
             <View style={styles.loading}>
-              <ActivityIndicator color={colors.primary} />
-              <AppText variant="bodySmall" tone="muted">
-                Loading your group stay requests...
-              </AppText>
+              <PageLoading label="Loading your group stay requests" />
             </View>
           ) : error ? (
-            <StateView title="Could not load your group stay requests" message={error} actionLabel="Try again" onAction={load} />
+            <LoadProblem what="Your group stays" message={error} onRetry={load} />
           ) : items.length === 0 ? (
             <StateView
-              title="You don't have any group stay bookings"
-              message="Plan a trip for your family, team or group and we will line up accommodation offers for you. Please book now."
+              Icon={UsersRound} title="No group stays yet"
+              message="Tell us about your group and we bring you offers."
               actionLabel="Request a group stay"
               onAction={() => navigation.navigate("GroupStayRequest")}
             />
           ) : visibleItems.length === 0 ? (
             <StateView
-              title={filter === "current" ? "No current group stays" : "No group stays in this view"}
+              Icon={UsersRound} title={filter === "current" ? "No current group stays" : "No group stays in this view"}
               message={filter === "current" ? "Expired and closed requests are in Past." : undefined}
               actionLabel={filter === "current" && counts.past ? "View past requests" : undefined}
               onAction={filter === "current" && counts.past ? () => setFilter("past") : undefined}
@@ -457,67 +460,10 @@ const styles = StyleSheet.create({
   segmentCount: {
     opacity: 0.8
   },
-  hero: {
-    gap: spacing[4],
-    borderRadius: radius.xl,
-    backgroundColor: colors.primaryDeep,
-    padding: spacing[5]
-  },
-  heroTop: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: spacing[3]
-  },
-  heroIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.1)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.14)"
-  },
-  heroSub: {
-    color: colors.brand[200],
-    marginTop: 2
-  },
-  heroNote: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    borderRadius: radius.md,
-    backgroundColor: "rgba(255,255,255,0.07)",
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  heroNoteAlert: {
-    backgroundColor: "rgba(252,211,77,0.14)"
-  },
-  heroNoteAlertText: {
-    color: "#fcd34d"
-  },
-  heroDot: {
-    width: 7,
-    height: 7,
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[200]
-  },
-  heroDotAlert: {
-    backgroundColor: "#fcd34d"
-  },
-  newRequest: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing[2],
-    borderRadius: radius.lg,
-    backgroundColor: colors.white,
-    paddingVertical: spacing[3]
-  },
-  newRequestText: {
-    color: colors.primaryDeep
-  },
+  newRequest: { minHeight: 42, flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: spacing[3], borderRadius: radius.sm, backgroundColor: colors.primary },
+  road: { gap: spacing[4], paddingVertical: spacing[4], borderRadius: radius.md, borderWidth: 1, borderColor: colors.brand[200], backgroundColor: colors.white },
+  lead: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[4] },
+  leadNone: { paddingHorizontal: spacing[4] },
   offerBanner: {
     flexDirection: "row",
     alignItems: "center",

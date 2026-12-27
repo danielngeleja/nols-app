@@ -1,10 +1,11 @@
 import { PartnerConnectionStatus, PartnerErrorBoundary } from "./src/PartnerRuntime";
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold, useFonts } from "@expo-google-fonts/inter";
-import { NolsafLogoMark, colors, configureApiClient } from "@nolsaf/native-ui";
+import { NolsafLogoMark, colors, configureApiClient, connectCrashReports, recordScreen, startCrashReports } from "@nolsaf/native-ui";
+import Constants from "expo-constants";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { AuthProvider, useAuth } from "./src/auth";
@@ -17,6 +18,9 @@ import { RoleGateScreen } from "./src/screens/RoleGateScreen";
 // decoupled configureApiClient keeps @nolsaf/native-ui free of any single app's
 // env module, per the Shared code contract.
 configureApiClient({ apiUrl: env.apiUrl, client: "PARTNERS_APP" });
+
+const buildNumber = Platform.OS === "ios" ? Constants.expoConfig?.ios?.buildNumber : Constants.expoConfig?.android?.versionCode;
+startCrashReports("partners", `${Constants.expoConfig?.version ?? "unknown"}${buildNumber ? ` (${buildNumber})` : ""}`);
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
@@ -33,7 +37,11 @@ function BootScreen() {
 }
 
 function AppContent() {
-  const { status } = useAuth();
+  const { status, user } = useAuth();
+
+  useEffect(() => {
+    recordScreen(status === "guest" ? "Login" : status === "loading" ? null : user?.role === "AGENT" ? "Operator workspace" : "Owner workspace");
+  }, [status, user?.role]);
 
   if (status === "loading") return <BootScreen />;
   if (status === "guest") return <LoginScreen />;
@@ -48,6 +56,8 @@ export default function App() {
     Inter_700Bold,
     Inter_800ExtraBold
   });
+
+  useEffect(() => void connectCrashReports(), []);
 
   const onLayout = useCallback(() => {
     if (fontsLoaded || fontError) void SplashScreen.hideAsync().catch(() => undefined);

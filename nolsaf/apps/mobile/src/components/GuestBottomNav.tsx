@@ -44,11 +44,11 @@ export function GuestBottomNav({ active, compact = false }: GuestBottomNavProps)
     if (route === active) return;
 
     if (route === "Search") {
-      navigation.navigate("Search");
+      navigation.navigate("Search", undefined, { pop: true });
       return;
     }
 
-    navigation.navigate(route);
+    navigation.navigate(route, undefined, { pop: true });
   }
 
   const items: Array<AppBottomNavItem<GuestNavRoute>> = guestNavItems.map((item) => ({

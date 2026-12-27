@@ -14,6 +14,9 @@ import {
   type MnoProvider
 } from "../bookings";
 import {
+  LoadProblem,
+  PageLoading,
+  RideAfterPaying,
   AmountText,
   AppButton,
   AppCard,
@@ -25,7 +28,6 @@ import {
   MnoPhoneStatus,
   SafeScreen,
   ScreenHeader,
-  StateView,
   StayReceiptSheet
 } from "../components";
 import { useSecureScreen } from "../lib/secureScreen";
@@ -357,7 +359,7 @@ export function BookingPaymentScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Payment" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
-          <ActivityIndicator color={colors.primary} />
+          <PageLoading label="Loading your payment" />
         </View>
       </SafeScreen>
     );
@@ -368,7 +370,7 @@ export function BookingPaymentScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Payment" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
-          <StateView title="Could not load payment" message={loadError || "Invoice not found."} actionLabel="Try again" onAction={load} />
+          <LoadProblem what="Your payment" message={loadError || "Invoice not found."} onRetry={load} />
         </View>
       </SafeScreen>
     );
@@ -412,6 +414,14 @@ export function BookingPaymentScreen({ navigation, route }: Props) {
           </AppStack>
         </AppCard>
 
+        {invoice.booking.includeTransport !== false && token ? (
+          <RideAfterPaying
+            token={token}
+            stay={{ propertyId: invoice.property.id, checkIn: invoice.booking.checkIn, checkOut: invoice.booking.checkOut }}
+            onOpen={(ride) => navigation.navigate("RideDetail", ride)}
+          />
+        ) : null}
+
         {bookingCode && token ? (
           <AppButton
             title="Download receipt"
@@ -423,9 +433,9 @@ export function BookingPaymentScreen({ navigation, route }: Props) {
         <AppButton
           title="Go to My Bookings"
           icon={<ReceiptText color={colors.white} size={18} />}
-          onPress={() => navigation.navigate("MyBookings")}
+          onPress={() => navigation.navigate("MyBookings", undefined, { pop: true })}
         />
-        <AppButton title="Back to home" variant="secondary" onPress={() => navigation.navigate("Onboarding")} />
+        <AppButton title="Back to home" variant="secondary" onPress={() => navigation.navigate("Onboarding", undefined, { pop: true })} />
 
         {receiptOpen && bookingCode && token ? (
           <StayReceiptSheet
@@ -434,7 +444,8 @@ export function BookingPaymentScreen({ navigation, route }: Props) {
             bookingKey={invoice.booking.id}
             bookingCode={bookingCode}
             propertyTitle={invoice.property.title}
-            datesLabel={`${new Date(invoice.booking.checkIn).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} to ${new Date(invoice.booking.checkOut).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`}
+            checkIn={invoice.booking.checkIn}
+            checkOut={invoice.booking.checkOut}
             amountLabel={`${Number(invoice.totalAmount).toLocaleString()} ${invoice.currency || "TZS"}`}
             onClose={() => setReceiptOpen(false)}
           />

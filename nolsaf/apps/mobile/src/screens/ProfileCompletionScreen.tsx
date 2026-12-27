@@ -2,7 +2,6 @@ import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
   AlertTriangle,
   CalendarDays,
-  Camera,
   Check,
   CheckCircle2,
   Eye,
@@ -14,13 +13,14 @@ import {
   UserRound
 } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
-import { useRef, useState } from "react";
-import { ActivityIndicator, Alert, Image, Platform, Pressable, StyleSheet, View } from "react-native";
+import { type RefObject, useRef, useState } from "react";
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 
 import { authorizeContactChange, confirmContactChange, requestContactChange } from "../auth/authApi";
 import { ContactField } from "../auth/types";
 import { useAuth } from "../auth";
 import { AppButton, AppInput, AppStack, AppText, PhoneNumberField, SafeScreen, ScreenHeader } from "../components";
+import { ProfileTop } from "../components/ProfileTop";
 import { useSecureScreen } from "../lib/secureScreen";
 import { apiUploadFile, getErrorMessage, type ApiError } from "../lib/apiClient";
 import { DEFAULT_PHONE_COUNTRY_CODE } from "../lib/phone";
@@ -67,20 +67,30 @@ export function ProfileCompletionScreen({ navigation, route }: Props) {
   const [showTin, setShowTin] = useState(false);
 
   const displayName = user?.fullName || user?.name || user?.email || "NoLSAF customer";
-  const initial = String(displayName).trim().charAt(0).toUpperCase() || "N";
   const since = memberSince(user?.createdAt);
+
+  // The next step on the top card goes to the place where it is done.
+  const page = useRef<ScrollView>(null);
+  const contactAt = useRef(0);
+  const detailsAt = useRef(0);
+  const nameField = useRef<TextInput>(null);
+  const addressField = useRef<TextInput>(null);
+  const nationalityField = useRef<TextInput>(null);
+  const toContact = () => page.current?.scrollTo({ y: contactAt.current, animated: true });
+  const toDetails = (field: RefObject<TextInput | null>) => () => {
+    page.current?.scrollTo({ y: detailsAt.current, animated: true });
+    field.current?.focus();
+  };
 
   // Same checklist as the web account page, read from what is saved, so both agree on "complete".
   const checks = [
-    { done: Boolean(user?.fullName || user?.name), label: "Add your name" },
-    { done: Boolean(user?.emailVerifiedAt), label: user?.email ? "Verify your email" : "Add an email" },
-    { done: Boolean(user?.phone), label: "Link a phone number" },
-    { done: Boolean(user?.avatarUrl), label: "Add a profile photo" },
-    { done: Boolean(String(user?.address || "").trim()), label: "Add your address" },
-    { done: Boolean(String(user?.nationality || "").trim()), label: "Add your nationality" }
+    { done: Boolean(user?.fullName || user?.name), label: "Add your name", go: toDetails(nameField) },
+    { done: Boolean(user?.emailVerifiedAt), label: user?.email ? "Verify your email" : "Add an email", go: toContact },
+    { done: Boolean(user?.phone), label: "Link a phone number", go: toContact },
+    { done: Boolean(user?.avatarUrl), label: "Add a profile photo", go: () => void uploadTravellerPhoto() },
+    { done: Boolean(String(user?.address || "").trim()), label: "Add your address", go: toDetails(addressField) },
+    { done: Boolean(String(user?.nationality || "").trim()), label: "Add your nationality", go: toDetails(nationalityField) }
   ];
-  const done = checks.filter((c) => c.done).length;
-  const percent = Math.round((done / checks.length) * 100);
   const nextStep = checks.find((c) => !c.done);
 
   const dirty =
@@ -171,62 +181,22 @@ export function ProfileCompletionScreen({ navigation, route }: Props) {
   }
 
   return (
-    <SafeScreen contentStyle={styles.screen}>
+    <SafeScreen scrollRef={page} contentStyle={styles.screen}>
       <View style={styles.content}>
         <ScreenHeader title="My Profile" onBack={() => navigation.goBack()} />
 
-        <View style={styles.hero}>
-          <View style={styles.heroRow}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Change profile photo" onPress={uploadTravellerPhoto} style={styles.avatarWrap}>
-              <View style={styles.avatar}>
-                {user?.avatarUrl ? (
-                  <Image source={{ uri: user.avatarUrl }} style={styles.avatarImage} />
-                ) : (
-                  <AppText variant="headline" weight="extraBold" tone="inverse">
-                    {initial}
-                  </AppText>
-                )}
-                {uploadingPhoto ? (
-                  <View style={styles.avatarOverlay}>
-                    <ActivityIndicator color={colors.white} />
-                  </View>
-                ) : null}
-              </View>
-              <View style={styles.cameraBadge}>
-                <Camera color={colors.primary} size={13} strokeWidth={2.5} />
-              </View>
-            </Pressable>
-            <View style={styles.flex}>
-              <AppText variant="title" weight="extraBold" tone="inverse" numberOfLines={2}>
-                {displayName}
-              </AppText>
-              <AppText variant="caption" style={styles.heroMeta} numberOfLines={1}>
-                {roleLabel(user?.role)}
-                {since ? ` · Member since ${since}` : ""}
-              </AppText>
-            </View>
-          </View>
+        <ProfileTop
+          name={displayName}
+          about={`${roleLabel(user?.role)}${since ? ` · Member since ${since}` : ""}`}
+          photo={user?.avatarUrl}
+          uploading={uploadingPhoto}
+          onPhoto={() => void uploadTravellerPhoto()}
+          done={checks.map((check) => check.done)}
+          next={nextStep?.label}
+          onNext={() => nextStep?.go()}
+        />
 
-          <View style={styles.heroMeter}>
-            <View style={styles.meterTop}>
-              <AppText variant="caption" weight="semiBold" style={styles.heroMeta}>
-                {nextStep ? `Profile ${percent}% complete` : "Profile complete"}
-              </AppText>
-              <AppText variant="caption" weight="extraBold" tone="inverse">
-                {done}/{checks.length}
-              </AppText>
-            </View>
-            <View style={styles.meterTrack}>
-              <View style={[styles.meterFill, { width: `${percent}%` }]} />
-            </View>
-            {nextStep ? (
-              <AppText variant="caption" style={styles.heroMeta}>
-                Next: {nextStep.label}
-              </AppText>
-            ) : null}
-          </View>
-        </View>
-
+        <View onLayout={(event) => { contactAt.current = event.nativeEvent.layout.y; }}>
         <Section title="Contact" hint="Used for bookings, receipts and sign-in codes. Changes are confirmed with a code.">
           <View style={styles.group}>
             <ContactChangeRow
@@ -254,12 +224,15 @@ export function ProfileCompletionScreen({ navigation, route }: Props) {
             />
           </View>
         </Section>
+        </View>
 
+        <View onLayout={(event) => { detailsAt.current = event.nativeEvent.layout.y; }}>
         <Section title="Personal details" hint="Shown on tour documents and invoices. Only you and NoLSAF see them.">
           <View style={[styles.group, styles.form]}>
-            <AppInput label="Full name" value={fullName} onChangeText={setFullName} placeholder="Full name" textContentType="name" />
-            <AppInput label="Address" value={address} onChangeText={setAddress} placeholder="City, country or billing address" />
+            <AppInput inputRef={nameField} label="Full name" value={fullName} onChangeText={setFullName} placeholder="Full name" textContentType="name" />
+            <AppInput inputRef={addressField} label="Address" value={address} onChangeText={setAddress} placeholder="City, country or billing address" />
             <AppInput
+              inputRef={nationalityField}
               label="Nationality"
               value={nationality}
               onChangeText={(text) => setNationality(text.replace(/\d+/g, ""))}
@@ -315,6 +288,7 @@ export function ProfileCompletionScreen({ navigation, route }: Props) {
             <AppButton title="Save changes" loading={loading} disabled={!dirty} onPress={submit} icon={<Check color={colors.white} size={16} />} />
           </View>
         </Section>
+        </View>
 
         <Section title="Account record">
           <View style={styles.group}>
@@ -644,80 +618,6 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
     minWidth: 0
-  },
-  hero: {
-    gap: spacing[4],
-    borderRadius: radius.xl,
-    backgroundColor: colors.primaryDeep,
-    padding: spacing[5]
-  },
-  heroRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[4]
-  },
-  avatarWrap: {
-    position: "relative"
-  },
-  avatar: {
-    width: 76,
-    height: 76,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-    backgroundColor: colors.primary,
-    borderWidth: 2,
-    borderColor: "rgba(255,255,255,0.18)"
-  },
-  avatarImage: {
-    width: "100%",
-    height: "100%"
-  },
-  avatarOverlay: {
-    ...StyleSheet.absoluteFill,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(2,6,23,0.42)"
-  },
-  cameraBadge: {
-    position: "absolute",
-    right: -2,
-    bottom: -2,
-    width: 28,
-    height: 28,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.full,
-    backgroundColor: colors.white,
-    borderWidth: 2,
-    borderColor: colors.primaryDeep
-  },
-  heroMeta: {
-    color: colors.brand[200],
-    marginTop: 2
-  },
-  heroMeter: {
-    gap: spacing[2],
-    borderRadius: radius.lg,
-    backgroundColor: "rgba(255,255,255,0.07)",
-    padding: spacing[3]
-  },
-  meterTop: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between"
-  },
-  meterTrack: {
-    height: 6,
-    borderRadius: radius.full,
-    backgroundColor: "rgba(255,255,255,0.14)",
-    overflow: "hidden"
-  },
-  meterFill: {
-    height: "100%",
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[200]
   },
   section: {
     gap: spacing[3]

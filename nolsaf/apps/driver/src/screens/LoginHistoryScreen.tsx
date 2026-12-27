@@ -1,4 +1,5 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { AppCard, AppStack, AppText, colors, radius, spacing, StateView } from "@nolsaf/native-ui";
 import { ArrowLeft, CheckCircle2, XCircle } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
@@ -47,7 +48,7 @@ export function LoginHistoryScreen({ navigation }: Props) {
   }, [load]);
 
   return (
-    <View style={styles.root}>
+    <SafeAreaView style={styles.root}>
       <View style={styles.headerRow}>
         <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
           <ArrowLeft color={colors.ink} size={22} />
@@ -58,6 +59,7 @@ export function LoginHistoryScreen({ navigation }: Props) {
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <AppText variant="bodySmall" tone="muted">Recent sign ins and security activity for your account.</AppText>
         {loading ? (
           <StateView title="Loading your login history" message="Fetching recent sign ins." />
         ) : error ? (
@@ -71,25 +73,19 @@ export function LoginHistoryScreen({ navigation }: Props) {
                 <View style={styles.row}>
                   {record.success ? <CheckCircle2 color={colors.success} size={18} /> : <XCircle color={colors.danger} size={18} />}
                   <AppText variant="bodySmall" weight="bold">
-                    {formatDate(record.at)}
+                    {record.success ? "Signed in" : "Sign in failed"}
                   </AppText>
                 </View>
-                {record.platform ? (
-                  <AppText variant="caption" tone="muted">
-                    {record.platform}
-                  </AppText>
-                ) : null}
-                {record.ip ? (
-                  <AppText variant="caption" tone="muted">
-                    {record.ip}
-                  </AppText>
+                <AppText variant="caption" tone="muted">{formatDate(record.at)}{record.platform ? ` · ${record.platform}` : ""}</AppText>
+                {record.ip && !/^(::ffff:)?(127\.0\.0\.1|::1)$/.test(record.ip) ? (
+                  <AppText variant="caption" tone="muted">IP {record.ip}</AppText>
                 ) : null}
               </AppCard>
             ))}
           </AppStack>
         )}
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -103,12 +99,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[3],
     paddingHorizontal: spacing[4],
-    paddingTop: spacing[4]
+    paddingTop: spacing[2],
+    paddingBottom: spacing[2]
   },
   backButton: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,

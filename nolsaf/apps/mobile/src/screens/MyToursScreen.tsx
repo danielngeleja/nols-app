@@ -1,10 +1,10 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { ChevronRight, CreditCard, Route, Share2, Star } from "lucide-react-native";
+import { MapPinned, ChevronRight, CreditCard, Route, Share2, Star } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
-import { AmountText, AppText, CustomerBottomNav, SafeScreen, StateView } from "../components";
+import { LoadProblem, PageLoading, AmountText, AppText, CustomerBottomNav, SafeScreen, StateView } from "../components";
 import { RootStackParamList } from "../navigation/types";
 import { CustomerTourBookingSummary, fetchCustomerTourBooking, fetchCustomerTourBookings, routeStops, tidyTourTitle } from "../tours";
 import { shareTourRecommendation } from "../tours/recommendation";
@@ -182,16 +182,13 @@ export function MyToursScreen({ navigation }: Props) {
 
           {loading ? (
             <View style={styles.center}>
-              <ActivityIndicator color={colors.primary} />
-              <AppText variant="caption" tone="muted">
-                Loading your trips...
-              </AppText>
+              <PageLoading label="Loading your trips" />
             </View>
           ) : error ? (
-            <StateView title="Could not load trips" message={error} actionLabel="Try again" onAction={() => load()} />
+            <LoadProblem what="Your trips" message={error} onRetry={() => load()} />
           ) : visible.length === 0 ? (
             <StateView
-              title="No trips here"
+              Icon={MapPinned} title="No trips here"
               message={filter === "ALL" ? "Book a tour package first, then follow it here." : "Nothing in this status yet."}
               actionLabel="Browse packages"
               onAction={() => navigation.navigate("TourPackages")}

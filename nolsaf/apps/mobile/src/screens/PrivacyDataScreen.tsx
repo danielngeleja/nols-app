@@ -25,7 +25,7 @@ import { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from "react-native";
 
 import { useAuth } from "../auth";
-import { AppButton, AppText, OptionPickerSheet, SafeScreen, ScreenHeader, SheetModal, StateView, useSheetBottomInset } from "../components";
+import { LoadProblem, PageLoading, AppButton, AppText, OptionPickerSheet, SafeScreen, ScreenHeader, SheetModal, useSheetBottomInset } from "../components";
 import { KARIBU_DIETARY, KARIBU_DRINKS, setKaribuSharing } from "../karibu";
 import { ApiError, getErrorMessage } from "../lib/apiClient";
 import { RootStackParamList } from "../navigation/types";
@@ -120,11 +120,10 @@ export function PrivacyDataScreen({ navigation }: Props) {
       <SafeScreen contentStyle={styles.screen}>
         <ScreenHeader title="Privacy and your data" onBack={() => navigation.goBack()} />
         {loadError ? (
-          <StateView title="Could not load your data" message={loadError} actionLabel="Try again" onAction={load} />
+          <LoadProblem what="Your data" message={loadError} onRetry={load} />
         ) : (
           <View style={styles.loading}>
-            <ActivityIndicator color={colors.primary} />
-            <AppText variant="bodySmall" tone="muted">Loading your data</AppText>
+            <PageLoading label="Loading your data" />
           </View>
         )}
       </SafeScreen>

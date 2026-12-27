@@ -1,22 +1,24 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { Check, CheckCircle2, Mail, Phone } from "lucide-react-native";
+import { Check, CheckCircle2, MessageSquare, Phone, UserRound } from "lucide-react-native";
+import * as WebBrowser from "expo-web-browser";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
 import { completeOtpProfile, sendOtp, verifyOtp } from "../auth/authApi";
 import { OtpChannel } from "../auth/types";
-import { AppButton, AppInput, AppText, AuthScreen, CodeBoxes, PhoneNumberField } from "../components";
+import { AppButton, AppInput, AppText, AuthScreen, CodeStep, ContactField, PasswordNeeds, passwordNeeds, PhoneNumberField } from "../components";
 import { useSecureScreen } from "../lib/secureScreen";
 import { DEFAULT_PHONE_COUNTRY_CODE, isPhoneLengthValid } from "../lib/phone";
+import { webOrigin } from "../lib/webOrigin";
 import { RootStackParamList } from "../navigation/types";
 import { colors, radius, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Register">;
 type Step = "contact" | "otp" | "profile";
-type IconType = typeof Phone;
 
 const RESEND_COOLDOWN_SEC = 60;
+const STEPS = [Phone, MessageSquare, UserRound];
 const EMAIL_RE = /^\S+@\S+\.\S{2,}$/;
 
 function maskDestination(channel: OtpChannel, value: string) {
@@ -121,18 +123,10 @@ export function RegisterScreen({ navigation, route }: Props) {
     }
   }
 
-  // The server's password rules, unchanged. The show/hide eye replaces a second "confirm" field.
-  const passwordChecks = [
-    { label: "8 to 12 characters", ok: password.length >= 8 && password.length <= 12 },
-    { label: "upper and lower case", ok: /[A-Z]/.test(password) && /[a-z]/.test(password) },
-    { label: "a number", ok: /\d/.test(password) },
-    { label: "a symbol", ok: /[^A-Za-z0-9]/.test(password) }
-  ];
-  const passedChecks = passwordChecks.filter((item) => item.ok).length;
-  const passwordOk = passedChecks === passwordChecks.length;
+  const needs = passwordNeeds(password);
   const emailValid = EMAIL_RE.test(email.trim());
   const phoneValid = isPhoneLengthValid(phone, countryCode);
-  const profileValid = name.trim().length >= 2 && emailValid && phoneValid && passwordOk;
+  const profileValid = name.trim().length >= 2 && emailValid && phoneValid && needs.length === 0;
 
   async function finishProfile() {
     if (loading || !sessionToken) return;
@@ -144,7 +138,7 @@ export function RegisterScreen({ navigation, route }: Props) {
             ? "Enter a valid email address."
             : !phoneValid
               ? "Enter a valid phone number."
-              : "Your password still needs: " + passwordChecks.filter((item) => !item.ok).map((item) => item.label).join(", ") + "."
+              : "Your password still needs: " + needs.join(", ") + "."
       );
       return;
     }
@@ -168,10 +162,10 @@ export function RegisterScreen({ navigation, route }: Props) {
     }
   }
 
-  const stepNumber = step === "contact" ? 1 : step === "otp" ? 2 : 3;
+  const at = step === "contact" ? 0 : step === "otp" ? 1 : 2;
   const heading =
     step === "contact"
-      ? { title: "Create your account", subtitle: "We'll send a code to confirm it's you." }
+      ? { title: "Join NoLSAF", subtitle: undefined }
       : step === "otp"
         ? { title: "Enter the code", subtitle: `Sent to ${maskDestination(channel, destinationValue)}` }
         : { title: "Almost done", subtitle: undefined };
@@ -194,7 +188,7 @@ export function RegisterScreen({ navigation, route }: Props) {
       title={heading.title}
       subtitle={heading.subtitle}
       onBack={handleBack}
-      progress={{ current: stepNumber, total: 3, label: "Account setup" }}
+      steps={{ icons: STEPS, at, label: `Step ${at + 1} of 3` }}
       footer={
         step === "contact" ? (
           <Pressable accessibilityRole="button" onPress={() => navigation.navigate("Login")} style={styles.centerRow}>
@@ -219,91 +213,60 @@ export function RegisterScreen({ navigation, route }: Props) {
 
       {step === "contact" ? (
         <>
-          <View style={styles.segment} accessibilityRole="tablist">
-            <SegmentOption Icon={Phone} label="Phone" active={channel === "PHONE"} onPress={() => setChannel("PHONE")} />
-            <SegmentOption Icon={Mail} label="Email" active={channel === "EMAIL"} onPress={() => setChannel("EMAIL")} />
-          </View>
-          {channel === "PHONE" ? (
-            <PhoneNumberField
-              label="Phone number"
-              countryCode={countryCode}
-              onCountryCodeChange={setCountryCode}
-              value={phone}
-              onChangeText={setPhone}
-            />
-          ) : (
-            <AppInput
-              label="Email"
-              value={email}
-              onChangeText={setEmail}
-              placeholder="you@example.com"
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="email-address"
-              textContentType="emailAddress"
-            />
-          )}
-          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: agreed }} onPress={() => setAgreed(!agreed)} style={styles.agreeRow}>
+          <ContactField
+            channel={channel}
+            onChannel={(next) => { setChannel(next); setError(null); }}
+            countryCode={countryCode}
+            onCountryCode={setCountryCode}
+            phone={phone}
+            onPhone={(value) => { setPhone(value); setError(null); }}
+            email={email}
+            onEmail={(value) => { setEmail(value); setError(null); }}
+            problem={error}
+            busy={loading}
+            onGo={() => void sendCode(false)}
+          />
+          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: agreed }} onPress={() => { setAgreed(!agreed); setError(null); }} style={styles.agreeRow}>
             <View style={[styles.checkbox, agreed && styles.checkboxChecked]}>
               {agreed ? <Check color={colors.white} size={14} /> : null}
             </View>
-            <AppText variant="caption" tone="muted" style={styles.flex}>
-              I agree to the <AppText variant="caption" weight="bold" tone="primary">Terms</AppText> and{" "}
-              <AppText variant="caption" weight="bold" tone="primary">Privacy Policy</AppText>
+            <AppText variant="label" tone="muted">
+              I agree to the{" "}
+              <AppText variant="label" weight="semiBold" tone="primary" accessibilityRole="link" onPress={() => openPage("/terms")}>Terms</AppText> and{" "}
+              <AppText variant="label" weight="semiBold" tone="primary" accessibilityRole="link" onPress={() => openPage("/privacy")}>Privacy</AppText>
             </AppText>
           </Pressable>
-          {errorLine}
-          <AppButton title="Send code" loading={loading} onPress={() => sendCode(false)} />
         </>
       ) : null}
 
       {step === "otp" ? (
         <>
-          <CodeBoxes
-            value={code}
-            onChange={(next) => {
+          <CodeStep
+            code={code}
+            onCode={(next) => {
               setCode(next);
               if (error) setError(null);
             }}
-            onComplete={(next) => void verifyCode(next)}
-            error={Boolean(error)}
-            editable={!loading}
+            onCheck={(next) => void verifyCode(next)}
+            problem={error}
+            busy={loading}
+            waitFor={resendIn}
+            onResend={() => void sendCode(true)}
+            other={
+              <Pressable accessibilityRole="button" hitSlop={8} disabled={loading} onPress={() => { setError(null); setStep("contact"); }} style={styles.link}>
+                <AppText variant="bodySmall" tone="primary" weight="semiBold">{channel === "PHONE" ? "Change number" : "Change email"}</AppText>
+              </Pressable>
+            }
           />
-          {errorLine}
-          <AppButton title="Verify" loading={loading} onPress={() => verifyCode()} />
-          <View style={styles.linkRow}>
-            <Pressable accessibilityRole="button" hitSlop={8} disabled={resendIn > 0 || loading} onPress={() => sendCode(true)}>
-              <AppText variant="bodySmall" tone={resendIn > 0 ? "muted" : "primary"} weight="bold">
-                {resendIn > 0 ? `Resend in 0:${String(resendIn).padStart(2, "0")}` : "Send a new code"}
-              </AppText>
-            </Pressable>
-            <Pressable accessibilityRole="button" hitSlop={8} disabled={loading} onPress={() => { setError(null); setStep("contact"); }}>
-              <AppText variant="bodySmall" tone="primary" weight="bold">
-                {channel === "PHONE" ? "Change number" : "Change email"}
-              </AppText>
-            </Pressable>
-          </View>
         </>
       ) : null}
 
       {step === "profile" ? (
         <>
           {/* The contact just verified: shown, never asked again. */}
-          <View style={styles.lockedField}>
-            <AppText variant="label" weight="semiBold" tone="muted">
-              {channel === "PHONE" ? "Phone" : "Email"}
-            </AppText>
-            <View style={styles.lockedRow}>
-              <AppText variant="body" numberOfLines={1} style={styles.flex}>
-                {destinationValue}
-              </AppText>
-              <View style={styles.verifiedTag}>
-                <Check color={colors.success} size={12} />
-                <AppText variant="caption" weight="bold" tone="success">
-                  Verified
-                </AppText>
-              </View>
-            </View>
+          <View style={styles.proved}>
+            <Check color={colors.primary} size={17} strokeWidth={2.6} />
+            <AppText variant="bodySmall" weight="semiBold" numberOfLines={1}>{destinationValue}</AppText>
           </View>
 
           <AppInput label="Full name" value={name} onChangeText={setName} placeholder="Your full name" textContentType="name" autoComplete="name" />
@@ -341,20 +304,7 @@ export function RegisterScreen({ navigation, route }: Props) {
               textContentType="newPassword"
               autoComplete="new-password"
             />
-            {password ? (
-              <>
-                <View style={styles.meter}>
-                  {passwordChecks.map((item, index) => (
-                    <View key={item.label} style={[styles.meterBar, index < passedChecks && (passwordOk ? styles.meterStrong : styles.meterPartial)]} />
-                  ))}
-                </View>
-                <AppText variant="caption" tone={passwordOk ? "success" : "muted"} weight={passwordOk ? "bold" : "regular"}>
-                  {passwordOk
-                    ? "Strong password"
-                    : `Still needed: ${passwordChecks.filter((item) => !item.ok).map((item) => item.label).join(", ")}`}
-                </AppText>
-              </>
-            ) : null}
+            <PasswordNeeds password={password} />
           </View>
 
           {errorLine}
@@ -365,27 +315,11 @@ export function RegisterScreen({ navigation, route }: Props) {
   );
 }
 
-function SegmentOption({ Icon, label, active, onPress }: { Icon: IconType; label: string; active: boolean; onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="tab"
-      accessibilityState={{ selected: active }}
-      onPress={onPress}
-      style={({ pressed }) => [styles.segmentOption, active && styles.segmentOptionActive, pressed && !active && styles.pressed]}
-    >
-      <Icon color={active ? colors.primary : colors.mutedText} size={16} />
-      <AppText variant="bodySmall" weight={active ? "bold" : "semiBold"} tone={active ? "primary" : "muted"}>
-        {label}
-      </AppText>
-    </Pressable>
-  );
+function openPage(path: string) {
+  void WebBrowser.openBrowserAsync(`${webOrigin()}${path}`).catch(() => undefined);
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-    minWidth: 0
-  },
   centerRow: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -396,39 +330,17 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: spacing[2],
-    alignSelf: "flex-start",
+    alignSelf: "center",
     borderRadius: radius.sm,
     backgroundColor: colors.brand[50],
     paddingHorizontal: spacing[3],
     paddingVertical: 6
   },
-  segment: {
-    flexDirection: "row",
-    gap: 4,
-    padding: 4,
-    borderRadius: radius.md,
-    backgroundColor: "#f1f5f9"
-  },
-  segmentOption: {
-    flex: 1,
-    minHeight: 40,
+  agreeRow: {
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: spacing[2],
-    borderRadius: radius.sm
-  },
-  segmentOptionActive: {
-    backgroundColor: colors.white,
-    shadowColor: "#0f172a",
-    shadowOpacity: 0.08,
-    shadowRadius: 3,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: 1
-  },
-  agreeRow: {
-    flexDirection: "row",
-    alignItems: "center",
     gap: spacing[2]
   },
   checkbox: {
@@ -445,55 +357,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     borderColor: colors.primary
   },
-  linkRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[3]
-  },
-  lockedField: {
-    gap: spacing[2]
-  },
-  lockedRow: {
-    minHeight: 52,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: "#f8fafc",
-    paddingHorizontal: spacing[4]
-  },
-  verifiedTag: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    borderRadius: 5,
-    backgroundColor: "#ecfdf5",
-    paddingHorizontal: 6,
-    paddingVertical: 2
-  },
-  passwordBlock: {
-    gap: spacing[2]
-  },
-  meter: {
-    flexDirection: "row",
-    gap: 4
-  },
-  meterBar: {
-    flex: 1,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.border
-  },
-  meterPartial: {
-    backgroundColor: colors.warning
-  },
-  meterStrong: {
-    backgroundColor: colors.primary
-  },
-  pressed: {
-    opacity: 0.78
-  }
+  link: { minHeight: 40, justifyContent: "center" },
+  proved: { alignSelf: "center", maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  passwordBlock: { gap: spacing[2] }
 });

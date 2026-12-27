@@ -1,4 +1,5 @@
 import { LinkingOptions, NavigationContainer, DefaultTheme, getStateFromPath, useNavigationContainerRef } from "@react-navigation/native";
+import { recordScreen } from "@nolsaf/native-ui";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import * as Notifications from "expo-notifications";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -15,6 +16,7 @@ import { AccountResourcesScreen } from "../screens/AccountResourcesScreen";
 import { AccountSecurityScreen } from "../screens/AccountSecurityScreen";
 import { BusinessAccessScreen } from "../screens/BusinessAccessScreen";
 import { AddTransportScreen } from "../screens/AddTransportScreen";
+import { RidePaymentScreen } from "../screens/RidePaymentScreen";
 import { BookingPaymentScreen } from "../screens/BookingPaymentScreen";
 import { BookingReviewScreen } from "../screens/BookingReviewScreen";
 import { CancelBookingScreen } from "../screens/CancelBookingScreen";
@@ -109,6 +111,7 @@ export function AppNavigator() {
   const [hidePendingCart, setHidePendingCart] = useState(false);
   const updateCartVisibility = () => {
     const route = navigationRef.getCurrentRoute()?.name;
+    recordScreen(route);
     setHidePendingCart(route === "TravellerGroups" || route === "LongStays" || route === "VerifiedStays");
   };
   const pendingPushId = useRef<number | null>(null);
@@ -189,6 +192,7 @@ export function AppNavigator() {
             <Stack.Screen name="MyTours" component={MyToursScreen} />
             <Stack.Screen name="TourDetail" component={TourDetailScreen} />
             <Stack.Screen name="AddTransport" component={AddTransportScreen} />
+            <Stack.Screen name="RidePayment" component={RidePaymentScreen} />
             <Stack.Screen name="Account" component={AccountScreen} />
             <Stack.Screen name="AccountPreferences" component={AccountPreferencesScreen} />
             <Stack.Screen name="KaribuStory" component={KaribuStoryScreen} />

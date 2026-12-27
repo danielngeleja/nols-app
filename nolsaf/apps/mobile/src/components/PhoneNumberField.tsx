@@ -23,7 +23,7 @@ type Props = {
   onChangeText: (value: string) => void;
 };
 
-const COUNTRY_OPTIONS = PHONE_COUNTRY_CODES.map((c) => ({
+export const COUNTRY_OPTIONS = PHONE_COUNTRY_CODES.map((c) => ({
   value: c.code,
   label: `${c.flag}  ${c.code}`,
   description: c.label

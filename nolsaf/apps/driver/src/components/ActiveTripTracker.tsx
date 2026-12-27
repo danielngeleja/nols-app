@@ -26,6 +26,7 @@ export function ActiveTripTracker({ enabled }: { enabled: boolean }) {
     let syncing = false;
     let resyncRequested = false;
     let pinging = false;
+    let lastForegroundPingAttemptAt = 0;
     let trackingKey: string | null = null;
     let trackedTripId: number | null = null;
     let trackingMode: "started" | "foreground-only" | "denied" | null = null;
@@ -90,7 +91,11 @@ export function ActiveTripTracker({ enabled }: { enabled: boolean }) {
     }
 
     async function pingForeground() {
-      if (!mounted || pinging || trackingMode !== "foreground-only" || trackingKey === null || AppState.currentState !== "active") return;
+      // Keep the live-location record fresh while the app is open, even when a
+      // stationary driver does not trigger the background distance threshold.
+      if (!mounted || pinging || !trackingMode || trackingMode === "denied" || trackingKey === null || AppState.currentState !== "active") return;
+      if (trackingMode === "started" && Date.now() - lastForegroundPingAttemptAt < 60_000) return;
+      lastForegroundPingAttemptAt = Date.now();
       pinging = true;
       try {
         const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });

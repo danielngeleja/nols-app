@@ -1,43 +1,3 @@
-import { ArrivalType } from "./tanzaniaLocations";
-import { TransportVehicleType } from "./fare";
-
-/** Mode A = scheduled arrival transfer, Mode B = instant pickup. Both end at
- *  the customer's booked property. */
-export type TransportMode = "scheduled" | "instant";
-
-export type CreateTransportInput = {
-  userId?: number;
-  propertyId?: number;
-  vehicleType: TransportVehicleType;
-  scheduledDate: string; // ISO
-  fromLatitude: number;
-  fromLongitude: number;
-  fromAddress: string;
-  toLatitude: number;
-  toLongitude: number;
-  toAddress: string;
-  arrivalType?: ArrivalType;
-  arrivalNumber?: string;
-  transportCompany?: string;
-  arrivalTime?: string; // ISO
-  pickupLocation?: string;
-  numberOfPassengers?: number;
-  notes?: string;
-};
-
-/** Server response after creating a transport booking. The server computes the
- *  authoritative `amount`; the client preview is only an estimate. */
-export type CreateTransportResult = {
-  id: number;
-  status: string;
-  vehicleType: TransportVehicleType;
-  scheduledDate: string;
-  amount: number;
-  currency: string;
-  estimatedDistance?: number;
-  estimatedDuration?: number;
-};
-
 export type RideListItem = {
   id: number;
   /** Opaque rd_ reference; used in API paths instead of the row id when present. */
@@ -74,6 +34,8 @@ export type RideDriverDetail = {
   vehicleMake?: string | null;
   rating?: number | null;
   isVipDriver?: boolean;
+  /** The code printed on the driver's own NoLSAF card. */
+  verificationCode?: string | null;
   operationArea?: string | null;
   district?: string | null;
   region?: string | null;

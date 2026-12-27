@@ -1,28 +1,23 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { AppButton, AppCard, AppInput, AppStack, AppText, colors, formatPasskeyError, nativePasskeysSupported, NolsafLogoMark, SafeScreen } from "@nolsaf/native-ui";
-import { Fingerprint } from "lucide-react-native";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Linking, Pressable, StyleSheet, View } from "react-native";
+import { ApiError, AppButton, AppInput, AppText, colors, formatPasskeyError, nativePasskeysSupported, NolsafLogoMark, SafeScreen, spacing } from "@nolsaf/native-ui";
+import { Ban, Fingerprint } from "lucide-react-native";
+import { useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, AppState, Linking, Pressable, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth/AuthProvider";
+import { loginPauseFromError, loginPauseRemaining, type LoginPause } from "../auth/loginPause";
 import { env } from "../lib/env";
 import { RootStackParamList } from "../navigation/types";
+import { LoginPauseCard } from "./LoginPauseCard";
 
-const LOCKOUT_PATTERN = /try again in\s*(\d+)\s*(second|seconds|minute|minutes)/i;
 type Props = NativeStackScreenProps<RootStackParamList, "Login">;
 
-function formatCountdown(totalSeconds: number) {
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
-}
+type BlockedAccount = { status?: "SUSPENDED" | "TERMINATED"; reason?: string; nextSteps?: string; payoutMessage?: string; caseRef?: string };
 
-function getLockoutSeconds(message: string | null | undefined) {
-  const match = message?.match(LOCKOUT_PATTERN);
-  if (!match) return 0;
-  const value = Number(match[1]);
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  return match[2].toLowerCase().startsWith("second") ? value : value * 60;
+function blockedAccountFromError(error: unknown): BlockedAccount | null {
+  const failure = error as ApiError | undefined;
+  const payload = failure?.payload as { code?: string; blockedAccount?: BlockedAccount } | undefined;
+  return failure?.status === 403 && payload?.code === "ACCOUNT_SUSPENDED" ? payload.blockedAccount ?? {} : null;
 }
 
 export function LoginScreen({ navigation }: Props) {
@@ -35,60 +30,68 @@ export function LoginScreen({ navigation }: Props) {
   // Hidden entirely when the build/platform cannot do passkeys, so nobody
   // ever sees a button that cannot work (web, Expo Go, old builds).
   const passkeyAvailable = useMemo(() => nativePasskeysSupported(), []);
-  const [lockoutSeconds, setLockoutSeconds] = useState(0);
-  const baseLockoutMessage = useRef<string | null>(null);
-
-  const isLockedOut = lockoutSeconds > 0;
-  const canSubmit = email.trim().length > 0 && password.length > 0 && !isLockedOut;
+  const [pause, setPause] = useState<LoginPause | null>(null);
+  const [clock, setClock] = useState(Date.now());
+  const [blockedAccount, setBlockedAccount] = useState<BlockedAccount | null>(null);
+  const remaining = loginPauseRemaining(pause, clock);
+  const paused = pause != null && (remaining == null || remaining > 0);
 
   useEffect(() => {
-    if (lockoutSeconds <= 0) return;
-    const timer = setInterval(() => {
-      setLockoutSeconds((value) => Math.max(0, value - 1));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [lockoutSeconds > 0]);
+    if (!pause?.until) return;
+    const tick = () => {
+      const now = Date.now();
+      setClock(now);
+      if (now >= pause.until!) setPause(null);
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    const subscription = AppState.addEventListener("change", (state) => { if (state === "active") tick(); });
+    return () => { clearInterval(timer); subscription.remove(); };
+  }, [pause]);
 
   const combinedError = error || authError;
 
-  useEffect(() => {
-    const seconds = getLockoutSeconds(combinedError);
-    if (seconds > 0) {
-      baseLockoutMessage.current = combinedError ?? null;
-      setLockoutSeconds(seconds);
-    }
-  }, [combinedError]);
-
-  const countdown = formatCountdown(lockoutSeconds);
-  const displayError = isLockedOut ? `Too many failed attempts. Please try again in ${countdown}.` : combinedError;
-
   async function submit() {
-    if (!canSubmit || loading) return;
+    if (loading || passkeyLoading || paused || blockedAccount) return;
+    if (!email.trim() || !password) {
+      setError("Enter your email and password.");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       await signIn(email.trim(), password);
     } catch (e) {
-      const message = e instanceof Error ? e.message : "Login failed. Please try again.";
-      const seconds = getLockoutSeconds(message);
-      if (seconds > 0) {
-        baseLockoutMessage.current = message;
-        setLockoutSeconds(seconds);
+      const serverPause = loginPauseFromError(e);
+      const serverBlock = blockedAccountFromError(e);
+      if (serverPause && (serverPause.until == null || serverPause.until > Date.now())) {
+        setClock(Date.now()); setPause(serverPause); setPassword(""); setError(null);
+      } else if (serverBlock) {
+        setBlockedAccount(serverBlock); setPassword(""); setError(null);
+      } else {
+        setError(e instanceof Error ? e.message : "Login failed. Please try again.");
       }
-      setError(message);
     } finally {
       setLoading(false);
     }
   }
 
   async function submitPasskey() {
-    if (passkeyLoading || loading) return;
+    if (passkeyLoading || loading || paused || blockedAccount) return;
     setPasskeyLoading(true);
     setError(null);
     try {
       await signInWithPasskey();
     } catch (e) {
-      setError(formatPasskeyError(e, "Passkey sign-in failed. Use your password, then add a passkey from Security."));
+      const serverPause = loginPauseFromError(e);
+      const serverBlock = blockedAccountFromError(e);
+      if (serverPause && (serverPause.until == null || serverPause.until > Date.now())) {
+        setClock(Date.now()); setPause(serverPause); setPassword(""); setError(null);
+      } else if (serverBlock) {
+        setBlockedAccount(serverBlock); setPassword(""); setError(null);
+      } else {
+        setError(formatPasskeyError(e, "Passkey sign-in failed. Use your password, then add a passkey from Security."));
+      }
     } finally {
       setPasskeyLoading(false);
     }
@@ -105,39 +108,57 @@ export function LoginScreen({ navigation }: Props) {
 
   return (
     <SafeScreen contentStyle={styles.content}>
-      <View style={styles.brand}>
+      <View style={styles.brandRow}>
         <View style={styles.logoMark}>
-          <NolsafLogoMark color={colors.white} width={40} height={40} />
+          <NolsafLogoMark color={colors.white} width={36} height={36} />
         </View>
-        <AppStack gap={2} style={styles.brandCopy}>
-          <AppText variant="headline" weight="extraBold" style={styles.title}>
-            Welcome to NoLSAF Driver Dashboard
-          </AppText>
-          <AppText variant="bodySmall" tone="muted" style={styles.subtitle}>
-            Sign in to manage trips, earnings, and your driver profile.
-          </AppText>
-        </AppStack>
+        <AppText variant="bodySmall" tone="muted" style={styles.brandSubtitle}>Driver Workspace</AppText>
       </View>
 
-      <AppCard style={styles.card}>
-        <AppStack gap={5}>
+      <View style={styles.card}>
+        {blockedAccount ? (
+          <View style={styles.blockedSection}>
+            <View style={styles.blockedIcon}><Ban color={colors.danger} size={22} /></View>
+            <AppText variant="titleSm" weight="bold" style={styles.heading}>
+              {blockedAccount.status === "TERMINATED" ? "Driver access ended" : blockedAccount.status === "SUSPENDED" ? "Account temporarily suspended" : "Account access unavailable"}
+            </AppText>
+            <AppText variant="bodySmall" tone="muted" style={styles.heading}>
+              {blockedAccount.status === "TERMINATED"
+                ? "This driver account can no longer access NoLSAF. Contact support if you believe this is an error."
+                : blockedAccount.status === "SUSPENDED"
+                  ? "Your driver account is under review. Contact NoLSAF support if you believe this is an error."
+                  : "Your driver account is suspended or inactive. Contact NoLSAF support for a review."}
+            </AppText>
+            {blockedAccount.reason ? <AppText variant="bodySmall" style={styles.blockedDetail}>{blockedAccount.reason}</AppText> : null}
+            {blockedAccount.nextSteps ? <AppText variant="bodySmall" tone="muted" style={styles.heading}>{blockedAccount.nextSteps}</AppText> : null}
+            {blockedAccount.caseRef ? <AppText variant="caption" tone="muted">Case reference: {blockedAccount.caseRef}</AppText> : null}
+            {blockedAccount.status === "TERMINATED" && blockedAccount.payoutMessage ? <AppText variant="caption" tone="muted" style={styles.heading}>{blockedAccount.payoutMessage}</AppText> : null}
+            <AppButton title="Contact support" onPress={() => void Linking.openURL("mailto:support@nolsaf.com")} />
+            <AppButton title="Back to sign-in" variant="ghost" onPress={() => setBlockedAccount(null)} />
+          </View>
+        ) : <>
+          <AppText variant="title" weight="bold" style={styles.heading}>Sign in</AppText>
+          <AppText variant="bodySmall" tone="muted" style={styles.intro}>
+            Manage trips, earnings and your driver profile.
+          </AppText>
+          {paused ? <LoginPauseCard remaining={remaining} total={pause?.totalSeconds ?? 0}
+            onReset={() => { setPassword(""); setError(null); openForgotPassword(); }}
+            onRetry={() => { setPause(null); setError(null); }} /> : <View style={styles.form}>
           {passkeyAvailable ? (
-            <View style={styles.passkeyBlock}>
-              <AppButton
-                title="Continue with passkey"
-                loading={passkeyLoading}
-                disabled={loading || isLockedOut}
+            <View style={styles.passkeySection}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Sign in with passkey"
+                accessibilityState={{ disabled: loading || passkeyLoading, busy: passkeyLoading }}
+                disabled={loading || passkeyLoading}
                 onPress={submitPasskey}
-                icon={<Fingerprint color={colors.white} size={18} />}
-              />
-              <AppText variant="caption" tone="muted" style={styles.passkeyHint}>
-                Face ID or fingerprint, no password needed
-              </AppText>
+                style={({ pressed }) => [styles.passkeyButton, { opacity: loading ? 0.5 : pressed ? 0.8 : 1 }]}
+              >
+                {passkeyLoading ? <ActivityIndicator color={colors.white} size="small" /> : <Fingerprint color={colors.white} size={24} />}
+              </Pressable>
               <View style={styles.dividerRow}>
                 <View style={styles.dividerLine} />
-                <AppText variant="caption" tone="muted">
-                  or
-                </AppText>
+                <AppText variant="caption" tone="muted" style={styles.dividerLabel}>or</AppText>
                 <View style={styles.dividerLine} />
               </View>
             </View>
@@ -147,6 +168,8 @@ export function LoginScreen({ navigation }: Props) {
             placeholder="you@example.com"
             autoCapitalize="none"
             keyboardType="email-address"
+            autoComplete="email"
+            textContentType="emailAddress"
             value={email}
             onChangeText={setEmail}
           />
@@ -154,41 +177,36 @@ export function LoginScreen({ navigation }: Props) {
             label="Password"
             placeholder="Your password"
             secureTextEntry
+            autoCapitalize="none"
+            autoComplete="password"
+            textContentType="password"
             value={password}
             onChangeText={setPassword}
+            error={error ?? undefined}
           />
-          <Pressable accessibilityRole="button" onPress={openForgotPassword} style={styles.forgotLink}>
-            <AppText variant="bodySmall" weight="bold" style={styles.forgotText}>
-              Forgot password?
-            </AppText>
+          <Pressable accessibilityRole="button" disabled={loading || passkeyLoading} hitSlop={8} onPress={openForgotPassword} style={styles.forgotLink}>
+            <AppText variant="bodySmall" weight="semiBold" tone="primary">Forgot password?</AppText>
           </Pressable>
-          {displayError ? (
-            <AppText variant="bodySmall" tone="danger">
-              {displayError}
+          {combinedError && combinedError !== error ? (
+            <AppText variant="bodySmall" tone="danger" accessibilityRole="alert">
+              {combinedError}
             </AppText>
           ) : null}
           <AppButton
-            title={isLockedOut ? `Try again in ${countdown}` : "Log in"}
+            title="Sign in"
             loading={loading}
-            disabled={!canSubmit || passkeyLoading}
+            disabled={passkeyLoading}
             onPress={submit}
             style={passkeyAvailable ? styles.submitNeutral : undefined}
           />
-        </AppStack>
-      </AppCard>
-
-      <View style={styles.footer}>
-        <AppText variant="caption" tone="soft" style={styles.footerText}>
-          New driver?
-        </AppText>
-        <Pressable accessibilityRole="link" onPress={openDriverRegistration}>
-          <AppText variant="caption" weight="bold" style={styles.footerLink}>
-            Register on the NoLSAF website
-          </AppText>
-        </Pressable>
-        <AppText variant="caption" tone="soft" style={styles.footerText}>
-          After approval, sign in here with the same email and password.
-        </AppText>
+          <View style={styles.registerRow}>
+            <AppText variant="bodySmall" tone="muted">New driver?</AppText>
+            <Pressable accessibilityRole="link" onPress={openDriverRegistration} hitSlop={8}>
+              <AppText variant="bodySmall" weight="bold" tone="primary">Register on NoLSAF</AppText>
+            </Pressable>
+          </View>
+          </View>}
+        </>}
       </View>
     </SafeScreen>
   );
@@ -196,95 +214,111 @@ export function LoginScreen({ navigation }: Props) {
 
 const styles = StyleSheet.create({
   content: {
-    flexGrow: 1,
     justifyContent: "center",
-    alignItems: "center",
-    paddingVertical: 36,
-    gap: 28
+    gap: spacing[5]
   },
-  brand: {
+  brandRow: {
     alignItems: "center",
-    width: "100%",
-    maxWidth: 520,
-    gap: 20
-  },
-  brandCopy: {
-    alignItems: "center",
-    gap: 8
+    justifyContent: "center",
+    gap: spacing[3]
   },
   logoMark: {
     width: 76,
     height: 76,
-    borderRadius: 26,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.primaryDeep,
     shadowColor: colors.primaryDeep,
-    shadowOpacity: 0.18,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 8
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 5
   },
-  title: {
-    maxWidth: 500,
-    textAlign: "center",
-    lineHeight: 44
-  },
-  subtitle: {
-    maxWidth: 440,
-    textAlign: "center",
-    lineHeight: 24
+  brandSubtitle: {
+    fontSize: 13,
+    lineHeight: 20,
+    textAlign: "center"
   },
   card: {
-    width: "100%",
-    maxWidth: 440,
-    padding: 24,
-    borderRadius: 24,
-    borderColor: "#dbe6ec"
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.white,
+    padding: spacing[5],
+    gap: spacing[2]
   },
-  passkeyBlock: {
-    gap: 8
-  },
-  passkeyHint: {
+  heading: {
     textAlign: "center"
+  },
+  intro: {
+    marginTop: spacing[1],
+    textAlign: "center",
+    lineHeight: 21
+  },
+  form: {
+    marginTop: spacing[2],
+    gap: spacing[3]
+  },
+  blockedSection: {
+    marginTop: spacing[2],
+    alignItems: "center",
+    gap: spacing[3]
+  },
+  blockedIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FDECEC"
+  },
+  blockedDetail: {
+    alignSelf: "stretch",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#EEE5D6",
+    backgroundColor: "#FFFCF7",
+    padding: spacing[3],
+    textAlign: "center"
+  },
+  passkeySection: {
+    gap: spacing[2],
+    paddingTop: spacing[1]
   },
   dividerRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    marginTop: 8
+    gap: spacing[3]
   },
   dividerLine: {
     flex: 1,
-    height: 1,
+    height: StyleSheet.hairlineWidth,
     backgroundColor: colors.border
   },
-  // When the passkey button holds the brand color, the form submit steps back
-  // to neutral ink so the screen keeps a single accent action.
+  dividerLabel: {
+    lineHeight: 16
+  },
+  passkeyButton: {
+    alignSelf: "center",
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.primary
+  },
   submitNeutral: {
     backgroundColor: colors.ink,
     borderColor: colors.ink
   },
   forgotLink: {
-    alignSelf: "flex-end",
-    marginTop: -10,
-    paddingVertical: 2
+    alignSelf: "flex-end"
   },
-  forgotText: {
-    color: colors.primary
-  },
-  footer: {
-    width: "100%",
-    maxWidth: 440,
+  registerRow: {
+    flexDirection: "row",
     alignItems: "center",
-    gap: 3,
-    marginTop: -4
-  },
-  footerText: {
-    textAlign: "center"
-  },
-  footerLink: {
-    color: colors.primary,
-    textAlign: "center"
+    justifyContent: "center",
+    gap: spacing[1]
   }
 });

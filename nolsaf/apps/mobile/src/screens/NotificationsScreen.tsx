@@ -1,11 +1,15 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import * as Notifications from "expo-notifications";
-import { ArrowLeft, Bell, CheckCheck, Trash2 } from "lucide-react-native";
-import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
+import * as WebBrowser from "expo-web-browser";
+import { BedDouble, Bell, BellRing, CalendarHeart, Car, Gift, KeyRound, type LucideIcon, Mountain, RefreshCcw, ShieldCheck, Trash2, UsersRound } from "lucide-react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Animated, Easing, Pressable, RefreshControl, SectionList, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
-import { AppText, CustomerBottomNav, SafeScreen, StateView } from "../components";
+import { AppButton, LoadProblem, PageLoading, AppText, CustomerBottomNav, SafeScreen, ScreenHeader, StateView } from "../components";
+import { ActionSheet } from "../components/ActionSheet";
+import { useReducedMotion } from "../lib/useReducedMotion";
+import { webOrigin } from "../lib/webOrigin";
 import { RootStackParamList } from "../navigation/types";
 import {
   deleteCustomerNotification,
@@ -15,22 +19,24 @@ import {
   markCustomerNotificationRead,
   NotificationItem
 } from "../notifications";
-import { colors, radius, shadows, spacing } from "../theme";
+import { noticeDays, noticeKind, type NoticeKind, noticeTime, noticeWay } from "../notifications/notice";
+import { colors, spacing } from "../theme";
 import { connectCustomerRealtime } from "../lib/realtime";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Notifications">;
 
 type Tab = "unread" | "viewed";
 
-function formatWhen(iso: string) {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
+const ICONS: Record<NoticeKind, LucideIcon> = {
+  signIn: ShieldCheck, stay: BedDouble, longStay: KeyRound, group: UsersRound, tour: Mountain, ride: Car, event: CalendarHeart, cancel: RefreshCcw, welcome: Gift, other: Bell
+};
 
 export function NotificationsScreen({ navigation, route }: Props) {
   const { token } = useAuth();
+  /** The message being read in full. */
+  const [reading, setReading] = useState<NotificationItem | null>(null);
+  const [clearing, setClearing] = useState(false);
+  const turn = useRef(0);
   const [focusedItem, setFocusedItem] = useState<NotificationItem | null>(null);
   const [tab, setTab] = useState<Tab>("unread");
   const [items, setItems] = useState<NotificationItem[]>([]);
@@ -47,21 +53,25 @@ export function NotificationsScreen({ navigation, route }: Props) {
         setLoading(false);
         return;
       }
+      const mine = ++turn.current;
       if (mode === "refresh") setRefreshing(true);
       else if (mode === "initial") setLoading(true);
       setError(null);
       try {
         const response = await fetchCustomerNotifications(token, { tab, page: 1, pageSize: 50 });
+        if (mine !== turn.current) return;
         const list = response.items || [];
         setItems(focusedItem && focusedItem.unread === (tab === "unread") && !list.some((item) => item.id === focusedItem.id)
           ? [focusedItem, ...list] : list);
         if (tab === "unread") setUnreadCount(response.total ?? response.items?.length ?? 0);
         else setViewedCount(response.total ?? response.items?.length ?? 0);
       } catch (e) {
-        setError(e instanceof Error ? e.message : "Failed to load notifications.");
+        if (mine === turn.current) setError(e instanceof Error ? e.message : "Failed to load notifications.");
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (mine === turn.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [token, tab, focusedItem]
@@ -164,118 +174,66 @@ export function NotificationsScreen({ navigation, route }: Props) {
     }
   }, [token]);
 
-  const openNotification = useCallback(async (item: NotificationItem) => {
-    if (tab === "unread") await markRead(item.id);
-    const action = item.meta?.action;
-    const screen = String(action?.screen || "");
-    const params = action?.params && typeof action.params === "object" ? action.params : undefined;
-    const allowed = new Set(["MyBookings", "TravellerGroups", "TourDetail", "GroupStayDetail", "RideDetail", "CancelBooking", "SafetyCenter"]);
-    if (allowed.has(screen)) (navigation.navigate as any)(screen, params);
-  }, [markRead, navigation, tab]);
+  const read = useCallback((item: NotificationItem) => {
+    setReading(item);
+    if (tab === "unread") void markRead(item.id);
+  }, [markRead, tab]);
+
+  const go = (item: NotificationItem) => {
+    const way = noticeWay(item);
+    setReading(null);
+    if (!way) return;
+    if ("link" in way) void WebBrowser.openBrowserAsync(`${webOrigin()}${way.link}`).catch(() => undefined);
+    else (navigation.navigate as any)(way.screen, way.params);
+  };
+
+  const days = useMemo(() => noticeDays(items), [items]);
+  const way = reading ? noticeWay(reading) : null;
 
   return (
     <View style={styles.root}>
       <SafeScreen scroll={false} padded={false} contentStyle={styles.flex}>
-        <View style={styles.headerWrap}>
-          <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
-            <ArrowLeft color={colors.ink} size={22} />
-          </Pressable>
-          <View style={styles.headerTextWrap}>
-            <AppText variant="title" weight="bold" style={styles.centerText}>
-              Notifications
-            </AppText>
-            <AppText variant="bodySmall" tone="muted" style={styles.centerText}>
-              Updates on your bookings, rides, payments and account.
-            </AppText>
-          </View>
-        </View>
-
-        <View style={styles.tabsRow}>
-          <Pressable accessibilityRole="button" onPress={() => setTab("unread")} style={[styles.tab, tab === "unread" && styles.tabOn]}>
-            <AppText variant="bodySmall" weight="bold" tone={tab === "unread" ? "inverse" : "muted"}>
-              Unread
-            </AppText>
-            <View style={[styles.tabCount, tab === "unread" && styles.tabCountOn]}>
-              <AppText variant="caption" weight="bold" tone={tab === "unread" ? "inverse" : "muted"}>
-                {unreadCount}
-              </AppText>
-            </View>
-          </Pressable>
-          <Pressable accessibilityRole="button" onPress={() => setTab("viewed")} style={[styles.tab, tab === "viewed" && styles.tabOn]}>
-            <AppText variant="bodySmall" weight="bold" tone={tab === "viewed" ? "inverse" : "muted"}>
-              Viewed
-            </AppText>
-            <View style={[styles.tabCount, tab === "viewed" && styles.tabCountOn]}>
-              <AppText variant="caption" weight="bold" tone={tab === "viewed" ? "inverse" : "muted"}>
-                {viewedCount}
-              </AppText>
-            </View>
-          </Pressable>
-          {tab === "viewed" && items.length > 0 ? (
-            <Pressable accessibilityRole="button" onPress={clearRead} style={styles.clearButton}>
-              <Trash2 color={colors.danger} size={14} />
-              <AppText variant="caption" weight="bold" style={{ color: colors.danger }}>
-                Clear all
-              </AppText>
-            </Pressable>
-          ) : null}
+        <View style={styles.header}>
+          <ScreenHeader
+            title="Notifications"
+            onBack={() => navigation.goBack()}
+            action={tab === "viewed" && items.length > 0 ? (
+              <Pressable accessibilityRole="button" accessibilityLabel="Clear all read messages" onPress={() => setClearing(true)} style={({ pressed }) => [styles.clear, pressed && styles.pressed]}>
+                <Trash2 color={colors.mutedText} size={20} />
+              </Pressable>
+            ) : undefined}
+          />
+          <Tabs tab={tab} onTab={setTab} fresh={unreadCount} seen={viewedCount} />
         </View>
 
         {loading ? (
           <View style={styles.loading}>
-            <ActivityIndicator color={colors.primary} />
-            <AppText variant="bodySmall" tone="muted">
-              Loading notifications...
-            </AppText>
+            <PageLoading label="Loading notifications" />
           </View>
         ) : error ? (
           <View style={styles.stateWrap}>
-            <StateView title="Could not load notifications" message={error} actionLabel="Try again" onAction={() => load()} />
+            <LoadProblem what="Your notifications" message={error} onRetry={() => load()} />
           </View>
         ) : (
-          <FlatList
-            data={items}
+          <SectionList
+            sections={days}
             keyExtractor={(n) => String(n.id)}
             style={styles.list}
             contentContainerStyle={styles.listContent}
-            ItemSeparatorComponent={() => <View style={styles.sep} />}
+            stickySectionHeadersEnabled={false}
             showsVerticalScrollIndicator={false}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={() => load("refresh")} tintColor={colors.primary} colors={[colors.primary]} />
             }
-            renderItem={({ item }) => (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => void openNotification(item)}
-                onLongPress={() => (tab === "viewed" ? removeOne(item.id) : undefined)}
-                style={({ pressed }) => [styles.card, focusedItem?.id === item.id && { borderColor: colors.primary }, pressed && styles.cardPressed]}
-              >
-                <View style={[styles.cardIcon, item.unread && styles.cardIconUnread]}>
-                  <Bell color={item.unread ? colors.primary : colors.softText} size={16} />
-                </View>
-                <View style={styles.cardBody}>
-                  <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
-                    {item.title}
-                  </AppText>
-                  <AppText variant="caption" tone="muted" numberOfLines={3}>
-                    {item.body}
-                  </AppText>
-                  <AppText variant="caption" tone="soft">
-                    {formatWhen(item.createdAt)}
-                  </AppText>
-                </View>
-                {tab === "unread" ? <CheckCheck color={colors.brand[300]} size={16} /> : null}
-              </Pressable>
+            renderSectionHeader={({ section }) => <AppText variant="label" weight="semiBold" tone="muted" style={styles.day}>{section.title}</AppText>}
+            renderItem={({ item, index, section }) => (
+              <Notice item={item} first={index === 0} last={index === section.data.length - 1} marked={focusedItem?.id === item.id} onPress={() => read(item)} />
             )}
             ListEmptyComponent={
               <View style={styles.stateWrap}>
                 <StateView
-                  title={tab === "unread" ? "You're all caught up" : "Nothing here yet"}
-                  message={
-                    tab === "unread"
-                      ? "New updates about your bookings, rides and payments will show up here."
-                      : "Notifications you have read will appear in this tab."
-                  }
+                  Icon={BellRing} title={tab === "unread" ? "You're all caught up" : "Nothing here yet"}
+                  message={tab === "unread" ? "New updates will show up here." : "Messages you have read will be here."}
                 />
               </View>
             }
@@ -284,85 +242,97 @@ export function NotificationsScreen({ navigation, route }: Props) {
       </SafeScreen>
 
       <CustomerBottomNav active="Account" />
+
+      {reading ? (
+        <ActionSheet title={reading.title} onClose={() => setReading(null)}>
+          <View style={styles.sheet}>
+            <AppText variant="body" selectable>{reading.body}</AppText>
+            <AppText variant="label" tone="muted">{[noticeDays([reading])[0].title, noticeTime(reading.createdAt)].filter(Boolean).join(", ")} EAT</AppText>
+            {way ? <AppButton title={way.label} onPress={() => go(reading)} /> : null}
+            {tab === "viewed" ? <AppButton title="Delete" variant="ghost" onPress={() => { void removeOne(reading.id); setReading(null); }} /> : null}
+          </View>
+        </ActionSheet>
+      ) : null}
+      {clearing ? (
+        <ActionSheet title="Clear all read messages?" onClose={() => setClearing(false)}>
+          <View style={styles.sheet}>
+            <AppText variant="bodySmall" tone="muted">They are deleted and cannot come back. New messages stay.</AppText>
+            <AppButton title="Clear all" onPress={() => { setClearing(false); void clearRead(); }} />
+            <AppButton title="Keep them" variant="secondary" onPress={() => setClearing(false)} />
+          </View>
+        </ActionSheet>
+      ) : null}
     </View>
+  );
+}
+
+/** New and read, with a green line that slides under the open one. */
+function Tabs({ tab, onTab, fresh, seen }: { tab: Tab; onTab: (tab: Tab) => void; fresh: number; seen: number }) {
+  const still = useReducedMotion();
+  const slide = useRef(new Animated.Value(tab === "unread" ? 0 : 1)).current;
+  const [wide, setWide] = useState(0);
+
+  useEffect(() => {
+    const move = Animated.timing(slide, { toValue: tab === "unread" ? 0 : 1, duration: still ? 0 : 240, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    move.start();
+    return () => move.stop();
+  }, [slide, still, tab]);
+
+  return (
+    <View accessibilityRole="tablist" onLayout={(event) => setWide(event.nativeEvent.layout.width / 2)} style={styles.tabs}>
+      {([["unread", "New", fresh], ["viewed", "Read", seen]] as const).map(([key, name, count]) => (
+        <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: tab === key }} onPress={() => onTab(key)} style={styles.tab}>
+          <AppText variant="bodySmall" weight={tab === key ? "bold" : "semiBold"} tone={tab === key ? "primary" : "muted"}>{count ? `${name} ${count}` : name}</AppText>
+        </Pressable>
+      ))}
+      <Animated.View style={[styles.under, { width: wide, transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [0, wide] }) }] }]} />
+    </View>
+  );
+}
+
+function Notice({ item, first, last, marked, onPress }: { item: NotificationItem; first: boolean; last: boolean; marked: boolean; onPress: () => void }) {
+  const Icon = ICONS[noticeKind(item)];
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`${item.title}. ${item.body}`} onPress={onPress} style={({ pressed }) => [styles.row, marked && styles.marked, pressed && styles.pressed]}>
+      <View style={styles.rail}>
+        {first ? null : <View style={[styles.line, styles.lineUp]} />}
+        {last ? null : <View style={[styles.line, styles.lineDown]} />}
+        <View style={[styles.mark, item.unread && styles.markNew]}><Icon color={item.unread ? colors.white : colors.primary} size={18} /></View>
+      </View>
+      <View style={styles.words}>
+        <View style={styles.top}>
+          <AppText variant="bodySmall" weight={item.unread ? "bold" : "semiBold"} numberOfLines={1} style={styles.flex}>{item.title}</AppText>
+          <AppText variant="caption" tone="muted">{noticeTime(item.createdAt)}</AppText>
+        </View>
+        <AppText variant="label" tone="muted" numberOfLines={2}>{item.body}</AppText>
+      </View>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   flex: { flex: 1, minWidth: 0 },
-  headerWrap: { paddingHorizontal: spacing[4], paddingTop: spacing[4], alignItems: "center", gap: spacing[3] },
-  backButton: {
-    alignSelf: "flex-start",
-    width: 44,
-    height: 44,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.border
-  },
-  headerTextWrap: { alignItems: "center", gap: spacing[1] },
-  centerText: { textAlign: "center" },
-  tabsRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing[2], paddingHorizontal: spacing[4], paddingVertical: spacing[3] },
-  tab: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  tabOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  tabCount: {
-    minWidth: 22,
-    alignItems: "center",
-    borderRadius: radius.full,
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing[1]
-  },
-  tabCountOn: { backgroundColor: "rgba(255,255,255,0.22)" },
-  clearButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
+  header: { gap: spacing[2], paddingHorizontal: spacing[4], paddingTop: spacing[4] },
+  clear: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  pressed: { opacity: 0.6 },
+  tabs: { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: colors.border },
+  tab: { flex: 1, minHeight: 46, alignItems: "center", justifyContent: "center" },
+  under: { position: "absolute", left: 0, bottom: -1, height: 2, backgroundColor: colors.primary },
   loading: { alignItems: "center", justifyContent: "center", gap: spacing[3], padding: spacing[6] },
   stateWrap: { paddingHorizontal: spacing[4], paddingTop: spacing[5] },
   list: { flex: 1 },
   listContent: { paddingHorizontal: spacing[4], paddingBottom: spacing[10] },
-  sep: { height: spacing[3] },
-  card: {
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: spacing[3],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[3],
-    ...shadows.card
-  },
-  cardPressed: { opacity: 0.85 },
-  cardIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.surface
-  },
-  cardIconUnread: { backgroundColor: colors.brand[50] },
-  cardBody: { flex: 1, minWidth: 0, gap: spacing[1] }
+  day: { paddingTop: spacing[4], paddingBottom: spacing[1] },
+  row: { minHeight: 80, flexDirection: "row", gap: spacing[3] },
+  marked: { backgroundColor: colors.brand[50] },
+  rail: { width: 40, alignItems: "center", paddingTop: spacing[3] },
+  line: { position: "absolute", left: 19, width: 2, backgroundColor: colors.brand[200] },
+  lineUp: { top: 0, height: spacing[3] },
+  lineDown: { top: spacing[3] + 40, bottom: 0 },
+  mark: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: colors.brand[200], backgroundColor: colors.white },
+  markNew: { borderColor: colors.primary, backgroundColor: colors.primary },
+  words: { flex: 1, minWidth: 0, gap: 2, paddingVertical: spacing[3] },
+  top: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  sheet: { gap: spacing[3] }
 });

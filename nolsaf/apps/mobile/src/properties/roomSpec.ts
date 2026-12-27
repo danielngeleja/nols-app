@@ -71,12 +71,9 @@ export type NormalizedRoom = {
   floors: number[];
 };
 
-/**
- * Reads the per floor count map (floorDistribution) on a room spec and returns
- * the sorted list of floors this room type sits on. 0 means ground floor.
- */
-function roomFloors(raw: Record<string, unknown>): number[] {
-  let dist = raw.floorDistribution as unknown;
+/** How many of this room sit on each floor, as the owner gave it (floorDistribution). 0 is the ground floor. */
+export function roomsPerFloor(room: RoomSpec): Map<number, number> {
+  let dist = (room as Record<string, unknown>).floorDistribution;
   if (typeof dist === "string") {
     try {
       dist = JSON.parse(dist);
@@ -84,14 +81,14 @@ function roomFloors(raw: Record<string, unknown>): number[] {
       dist = null;
     }
   }
-  if (!dist || typeof dist !== "object" || Array.isArray(dist)) return [];
-  const floors: number[] = [];
-  for (const [k, v] of Object.entries(dist as Record<string, unknown>)) {
+  const floors = new Map<number, number>();
+  if (!dist || typeof dist !== "object" || Array.isArray(dist)) return floors;
+  for (const [k, v] of Object.entries(dist)) {
     const floor = Number(k);
-    const count = Number(v) || 0;
-    if (Number.isFinite(floor) && count > 0) floors.push(floor);
+    const count = Math.floor(Number(v)) || 0;
+    if (Number.isInteger(floor) && count > 0) floors.set(floor, count);
   }
-  return Array.from(new Set(floors)).sort((a, b) => a - b);
+  return floors;
 }
 
 export function normalizeRoom(
@@ -181,7 +178,7 @@ export function normalizeRoom(
     smoking: String(raw.smoking || "").toLowerCase(),
     pricePerNight,
     discountLabel,
-    floors: roomFloors(raw)
+    floors: [...roomsPerFloor(r).keys()].sort((a, b) => a - b)
   };
 }
 

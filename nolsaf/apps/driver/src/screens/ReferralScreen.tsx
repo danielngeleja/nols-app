@@ -10,6 +10,7 @@ import {
   ConfirmSheet,
   radius,
   ResponsiveRow,
+  SafeScreen,
   spacing,
   StateView,
   StatusBadge
@@ -52,6 +53,12 @@ function formatDate(value: string | null | undefined) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+function shareableReferralLink(referral: DriverReferral) {
+  const link = referral.referralLink?.trim();
+  if (link && /^https:\/\//i.test(link)) return link;
+  return `https://nolsaf.com/register?ref=${encodeURIComponent(referral.referralCode)}`;
 }
 
 export function ReferralScreen({ navigation }: Props) {
@@ -127,34 +134,25 @@ export function ReferralScreen({ navigation }: Props) {
 
   async function handleCopyLink() {
     if (!referral) return;
-    const ok = await copyToClipboard(referral.referralLink);
+    const inviteLink = shareableReferralLink(referral);
+    const ok = await copyToClipboard(inviteLink);
     if (ok) {
       showCopiedFeedback();
     } else {
-      Alert.alert("Referral link", referral.referralLink);
+      Alert.alert("Referral link", inviteLink);
     }
   }
 
   async function handleShare() {
     if (!referral) return;
-    const shareText = `Join NoLSAF as a driver using my referral code ${referral.referralCode}: ${referral.referralLink}`;
-    const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
-
-    try {
-      const canOpenWhatsapp = await Linking.canOpenURL(whatsappUrl);
-      if (canOpenWhatsapp) {
-        await Linking.openURL(whatsappUrl);
-        return;
-      }
-    } catch {
-      // fall through to generic share
-    }
+    const inviteLink = shareableReferralLink(referral);
+    const shareText = `Join NoLSAF as a driver using my referral code ${referral.referralCode}: ${inviteLink}`;
 
     if (Platform.OS === "web") {
       const nav = (globalThis as { navigator?: { share?: (data: { title?: string; text?: string; url?: string }) => Promise<void> } }).navigator;
       if (nav?.share) {
         try {
-          await nav.share({ title: "Join NoLSAF", text: shareText, url: referral.referralLink });
+          await nav.share({ title: "Join NoLSAF", text: shareText, url: inviteLink });
         } catch {
           // user dismissed the share sheet
         }
@@ -190,7 +188,7 @@ export function ReferralScreen({ navigation }: Props) {
   }
 
   return (
-    <View style={styles.root}>
+    <SafeScreen scroll={false} padded={false} contentStyle={styles.root}>
       <View style={styles.headerRow}>
         <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
           <ArrowLeft color={colors.ink} size={22} />
@@ -234,7 +232,7 @@ export function ReferralScreen({ navigation }: Props) {
 
               <View style={styles.linkRow}>
                 <AppText variant="caption" tone="inverse" style={styles.linkText} selectable numberOfLines={1}>
-                  {referral.referralLink}
+                  {shareableReferralLink(referral)}
                 </AppText>
                 <Pressable accessibilityRole="button" onPress={handleCopyLink} style={styles.linkCopyButton}>
                   <Copy color={colors.white} size={16} />
@@ -254,36 +252,26 @@ export function ReferralScreen({ navigation }: Props) {
               />
             </AppCard>
 
-            <ResponsiveRow gap={3} style={styles.statsRow}>
-              <AppCard style={styles.statCard}>
-                <AppText variant="title" weight="bold">
-                  {referral.totalReferrals}
-                </AppText>
-                <AppText variant="caption" tone="muted">
-                  Total referrals
-                </AppText>
-              </AppCard>
-              <AppCard style={styles.statCard}>
-                <AppText variant="title" weight="bold">
-                  {referral.activeReferrals}
-                </AppText>
-                <AppText variant="caption" tone="muted">
-                  Active referrals
-                </AppText>
-              </AppCard>
-              <AppCard style={styles.statCard}>
-                <AmountText amount={referral.totalCredits} variant="title" />
-                <AppText variant="caption" tone="muted">
-                  Total credits
-                </AppText>
-              </AppCard>
-              <AppCard style={styles.statCard}>
-                <AmountText amount={referral.pendingCredits} variant="title" />
-                <AppText variant="caption" tone="muted">
-                  Pending credits
-                </AppText>
-              </AppCard>
-            </ResponsiveRow>
+            <View style={styles.overviewPanel}>
+              <View style={styles.overviewCounts}>
+                <View style={styles.overviewCount}>
+                  <AppText variant="title" weight="bold">{referral.totalReferrals}</AppText>
+                  <AppText variant="caption" tone="muted">Invited</AppText>
+                </View>
+                <View style={styles.overviewCount}>
+                  <AppText variant="title" weight="bold">{referral.activeReferrals}</AppText>
+                  <AppText variant="caption" tone="muted">Active</AppText>
+                </View>
+              </View>
+              <View style={styles.creditRow}>
+                <AppText variant="caption" tone="muted">Credits earned</AppText>
+                <AmountText amount={referral.totalCredits} variant="bodySmall" />
+              </View>
+              <View style={styles.creditRow}>
+                <AppText variant="caption" tone="muted">Pending credits</AppText>
+                <AmountText amount={referral.pendingCredits} variant="bodySmall" />
+              </View>
+            </View>
 
             <AppStack gap={3}>
               <AppText variant="titleSm" weight="bold">
@@ -460,7 +448,7 @@ export function ReferralScreen({ navigation }: Props) {
         onConfirm={confirmWithdraw}
         onCancel={() => setShowWithdrawConfirm(false)}
       />
-    </View>
+    </SafeScreen>
   );
 }
 
@@ -474,12 +462,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[3],
     paddingHorizontal: spacing[4],
-    paddingTop: spacing[4]
+    paddingTop: spacing[2],
+    paddingBottom: spacing[2]
   },
   backButton: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,
@@ -545,6 +534,10 @@ const styles = StyleSheet.create({
   statsRow: {
     flexWrap: "wrap"
   },
+  overviewPanel: { backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 16, gap: 11 },
+  overviewCounts: { flexDirection: "row", borderBottomWidth: 1, borderBottomColor: colors.border, paddingBottom: 13 },
+  overviewCount: { flex: 1, gap: 2 },
+  creditRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   statCard: {
     flexGrow: 1,
     flexBasis: "47%",

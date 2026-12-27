@@ -1,11 +1,14 @@
+import { useFocusEffect, useIsFocused } from "@react-navigation/native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Bell, Building2, ChevronRight, GalleryHorizontal, Home, Landmark, MapPin, Route, Search, TicketsPlane, UsersRound } from "lucide-react-native";
-import { ActivityIndicator, Animated, Easing, FlatList, ImageSourcePropType, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { Animated, Easing, ImageSourcePropType, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 
 import { useAuth } from "../auth";
-import { AppButton, AppCard, AppStack, AppText, CustomerBottomNav, GetThereSection, GuestBottomNav, NolsafLogoMark, PlaceTile, PlaceTileSkeleton, PropertyCard, SafeScreen, TourOperatorTile } from "../components";
+import { AppCard, AppStack, AppText, CityPhotos, CustomerBottomNav, GetThereSection, GuestBottomNav, LoadProblem, MonthlyHomes, NolsafLogoMark, SafeScreen, TourTrips } from "../components";
+import { isMonthlyCard } from "../properties/monthlyHome";
+import { offerBootLogo } from "../lib/bootGlide";
+import { useReducedMotion } from "../lib/useReducedMotion";
 import { RootStackParamList } from "../navigation/types";
 import { fetchCustomerNotifications } from "../notifications";
 import { fetchCitySummary } from "../properties/propertiesApi";
@@ -125,11 +128,12 @@ const daysUntil = (iso: string) => Math.ceil((new Date(iso).getTime() - Date.now
 
 function RotatingSearchInput({ value, onChangeText, onSubmit, style }: { value: string; onChangeText: (v: string) => void; onSubmit: () => void; style: any }) {
   const [index, setIndex] = useState(0);
+  const focused = useIsFocused();
   useEffect(() => {
-    if (value.trim()) return;
+    if (!focused || value.trim()) return;
     const timer = setInterval(() => setIndex((current) => (current + 1) % searchPrompts.length), 3500);
     return () => clearInterval(timer);
-  }, [value]);
+  }, [focused, value]);
   return (
     <TextInput
       value={value}
@@ -163,9 +167,6 @@ export function OnboardingScreen({ navigation }: Props) {
   const twoUpCardWidth = (gap: number) =>
     windowWidth >= 600 ? 200 : Math.max(110, Math.floor((railWidth - gap * 2 - RAIL_PEEK) / 2));
   const propertyCardWidth = twoUpCardWidth(spacing[3]);
-  const placeTileWidth = twoUpCardWidth(spacing[2]);
-  // One operator card and a slice of the next, so the row reads as a slider.
-  const featuredOperatorWidth = Math.max(220, Math.round((windowWidth - spacing[4] * 2) * 0.68));
   // Busiest first once counts arrive; cities with no stays are left out (they come back as soon as they have one).
   const rankedCities = [...majorCities]
     .sort((x, y) => (cityCounts[y.key] ?? -1) - (cityCounts[x.key] ?? -1))
@@ -180,7 +181,7 @@ export function OnboardingScreen({ navigation }: Props) {
   // The traveller's next confirmed stay leads the discovery rail. Payment drafts
   // are handled by the navigation-level cart, outside this scrolling screen.
   const [nextStay, setNextStay] = useState<BookingListItem | null>(null);
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!isAuthed || !token) {
       setNextStay(null);
       return;
@@ -202,9 +203,9 @@ export function OnboardingScreen({ navigation }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [isAuthed, token]);
+  }, [isAuthed, token]));
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!isAuthed || !token) {
       setUnreadCount(0);
       return;
@@ -220,7 +221,7 @@ export function OnboardingScreen({ navigation }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [isAuthed, token]);
+  }, [isAuthed, token]));
 
   useEffect(() => {
     let mounted = true;
@@ -371,7 +372,7 @@ export function OnboardingScreen({ navigation }: Props) {
     <View style={styles.root}>
       <SafeScreen contentStyle={styles.screen}>
         <AppStack gap={5}>
-        <FadeInUp>
+        <View>
           <View style={styles.hero}>
           <View pointerEvents="none" style={styles.heroPattern}>
             <View style={[styles.bgPanel, styles.bgPanelOne]} />
@@ -384,7 +385,9 @@ export function OnboardingScreen({ navigation }: Props) {
           <AppStack gap={4} style={styles.heroContent}>
             <View style={styles.heroTopBar}>
               <View style={styles.logoMark}>
-                <NolsafLogoMark color={colors.white} width={30} height={33} />
+                <View ref={offerBootLogo} collapsable={false}>
+                  <NolsafLogoMark color={colors.white} width={30} height={33} />
+                </View>
               </View>
               <View style={styles.authLinks}>
                 {isAuthed ? (
@@ -413,18 +416,18 @@ export function OnboardingScreen({ navigation }: Props) {
             </View>
 
             <AppStack gap={3} style={styles.heroCenter}>
-              <AppText variant="headline" weight="extraBold" tone="inverse" style={styles.heroTitle}>
-                Quality stays for every wallet
+              <AppText variant="headline" weight="extraBold" tone="inverse" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={styles.heroTitle}>
+                Quality Stay for Every Wallet
               </AppText>
             </AppStack>
 
             <ServiceRail />
           </AppStack>
           </View>
-        </FadeInUp>
+        </View>
 
         {/* Search first: one field and a short list of ways in (Hick's law: few, clear choices). */}
-        <FadeInUp delay={60}>
+        <View>
           <AppCard style={styles.searchCard}>
             <View style={styles.searchBar}>
               <Search color={colors.primary} size={18} />
@@ -437,10 +440,10 @@ export function OnboardingScreen({ navigation }: Props) {
               onSelect={() => undefined}
             />
           </AppCard>
-        </FadeInUp>
+        </View>
 
         {/* Stay types: the most stocked first, capped, with a way to see everything. */}
-        <FadeInUp delay={100}>
+        <View>
           <AppStack gap={3}>
             <SectionHeader title="Stays by type" actionLabel="All stays" onAction={() => navigation.navigate("VerifiedStays")} />
             <ScrollView
@@ -468,90 +471,47 @@ export function OnboardingScreen({ navigation }: Props) {
               </View>
             </ScrollView>
           </AppStack>
-        </FadeInUp>
+        </View>
 
         {/* Cities: busiest first, only those with stays; skeletons until counts arrive. */}
         {!citiesLoaded || rankedCities.length > 0 ? (
-        <FadeInUp delay={140}>
+        <View>
           <AppStack gap={3}>
-            <SectionHeader title="Popular cities" actionLabel="Search" onAction={() => runSearch("places")} />
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} decelerationRate="fast" snapToInterval={placeTileWidth + spacing[2]} snapToAlignment="start" contentContainerStyle={styles.parkRail}>
-              {!citiesLoaded
-                ? [0, 1, 2].map((n) => <PlaceTileSkeleton key={n} width={placeTileWidth} />)
-                : rankedCities.map((city) => (
-                    <PlaceTile
-                      key={city.key}
-                      width={placeTileWidth}
-                      name={city.name}
-                      stays={cityCounts[city.key] ?? 0}
-                      image={citySamples[city.key]?.primaryImage || null}
-                      onPress={() => navigation.navigate("VerifiedStays", { region: city.name })}
-                    />
-                  ))}
-              {citiesLoaded ? (
-                <Pressable accessibilityRole="button" accessibilityLabel="Search all places" onPress={() => runSearch("places")} style={({ pressed }) => [styles.seeAllEnd, pressed && styles.pressed]}>
-                  <View style={styles.seeAllCircle}>
-                    <ChevronRight color={colors.primary} size={22} />
-                  </View>
-                  <AppText variant="caption" weight="bold" tone="primary">See all</AppText>
-                </Pressable>
-              ) : null}
-            </ScrollView>
+            <SectionHeader title="Where to stay" actionLabel="All places" onAction={() => runSearch("places")} />
+            <CityPhotos
+              loading={!citiesLoaded}
+              width={railWidth}
+              cities={rankedCities.slice(0, windowWidth >= 600 ? 6 : 4).map((city) => ({ key: city.key, name: city.name, stays: cityCounts[city.key] ?? 0, image: citySamples[city.key]?.primaryImage || null }))}
+              onOpen={(city) => navigation.navigate("VerifiedStays", { region: city.name })}
+            />
           </AppStack>
-        </FadeInUp>
+        </View>
         ) : null}
 
         {/* Tours: approved operators as bookable cards; the rest are one tap away. */}
         {operatorsLoading || featuredOperators.length > 0 ? (
-          <FadeInUp delay={170}>
+          <View>
             <AppStack gap={3}>
-              <SectionHeader title="Tour operators" subtitle="Approved companies, book and pay in the app" actionLabel="See all" onAction={() => navigation.navigate("TourPackages")} />
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                decelerationRate="fast"
-                snapToInterval={featuredOperatorWidth + spacing[3]}
-                snapToAlignment="start"
-                contentContainerStyle={styles.operatorRail}
-              >
-                {operatorsLoading
-                  ? [0, 1].map((n) => (
-                      <View key={n} style={[styles.operatorSkeleton, { width: featuredOperatorWidth }]}>
-                        <View style={styles.skeletonLineWide} />
-                        <View style={styles.operatorSkeletonImage} />
-                        <View style={styles.skeletonLine} />
-                      </View>
-                    ))
-                  : featuredOperators.map((operator) => (
-                      <TourOperatorTile
-                        key={operator.key}
-                        item={operator}
-                        width={featuredOperatorWidth}
-                        onPress={() => navigation.navigate("TourOperator", { agentId: operator.agentId, operatorKey: operator.operatorKey, operatorName: operator.operatorName })}
-                      />
-                    ))}
-                {!operatorsLoading ? (
-                  <Pressable accessibilityRole="button" accessibilityLabel="See all tour operators" onPress={() => navigation.navigate("TourPackages")} style={({ pressed }) => [styles.seeAllEnd, pressed && styles.pressed]}>
-                    <View style={styles.seeAllCircle}>
-                      <ChevronRight color={colors.primary} size={22} />
-                    </View>
-                    <AppText variant="caption" weight="bold" tone="primary">See all</AppText>
-                  </Pressable>
-                ) : null}
-              </ScrollView>
+              <SectionHeader title="Go on a tour" actionLabel="All tours" onAction={() => navigation.navigate("TourPackages")} />
+              <TourTrips
+                operators={featuredOperators}
+                loading={operatorsLoading}
+                width={railWidth}
+                onOpen={(operator) => navigation.navigate("TourOperator", { agentId: operator.agentId, operatorKey: operator.operatorKey, operatorName: operator.operatorName })}
+              />
             </AppStack>
-          </FadeInUp>
+          </View>
         ) : null}
 
-        <FadeInUp delay={200}>
-          <LongStayHomeRail width={Math.max(174, propertyCardWidth)}
+        <View>
+          <LongStayHomeRail
             onSeeAll={() => navigation.navigate("LongStays")}
-            onSelect={(home) => navigation.navigate("PropertyDetail", { id: home.id, slug: home.slug, title: home.title })} />
-        </FadeInUp>
+            onSelect={(home) => navigation.navigate("PropertyDetail", { id: home.id, slug: home.slug, title: home.title, monthly: true })} />
+        </View>
 
-        <FadeInUp delay={220}>
-          <GetThereSection />
-        </FadeInUp>
+        <View>
+          <GetThereSection stay={nextStay} />
+        </View>
         </AppStack>
       </SafeScreen>
 
@@ -560,7 +520,7 @@ export function OnboardingScreen({ navigation }: Props) {
   );
 }
 
-function LongStayHomeRail({ width, onSeeAll, onSelect }: { width: number; onSeeAll: () => void; onSelect: (home: PublicPropertyCard) => void }) {
+function LongStayHomeRail({ onSeeAll, onSelect }: { onSeeAll: () => void; onSelect: (home: PublicPropertyCard) => void }) {
   const [homes, setHomes] = useState<PublicPropertyCard[]>([]);
   const [page, setPage] = useState(1);
   const [attempt, setAttempt] = useState(0);
@@ -574,8 +534,8 @@ function LongStayHomeRail({ width, onSeeAll, onSelect }: { width: number; onSeeA
     fetchPublicProperties({ rental: "long-stay", sort: "newest", page, pageSize: LONG_STAY_RAIL_PAGE_SIZE })
       .then((response) => {
         if (!current) return;
-        const listings = response.items.filter((home) => home.rentalMode === "LONG_STAY");
-        if (listings.length !== response.items.length || (response.warning && listings.length === 0)) {
+        const listings = response.items.filter(isMonthlyCard);
+        if (response.warning && listings.length === 0) {
           setFailed(true);
           return;
         }
@@ -597,12 +557,12 @@ function LongStayHomeRail({ width, onSeeAll, onSelect }: { width: number; onSeeA
     return () => { current = false; };
   }, [page, attempt]);
 
-  function loadMore() {
+  const loadMore = useCallback(() => {
     if (!hasMore || failed || requesting.current) return;
     requesting.current = true;
     setPending(true);
     setPage((previous) => previous + 1);
-  }
+  }, [failed, hasMore]);
 
   function retry() {
     if (requesting.current) return;
@@ -614,37 +574,18 @@ function LongStayHomeRail({ width, onSeeAll, onSelect }: { width: number; onSeeA
 
   return (
     <AppStack gap={3}>
-      <SectionHeader title="Long stays" subtitle="Homes with monthly rent" actionLabel="See all" onAction={onSeeAll} compact />
-      {homes.length ? (
-        <FlatList
-          horizontal
-          data={homes}
-          keyExtractor={(home) => String(home.id)}
-          renderItem={({ item }) => <View style={{ width }}><PropertyCard compact property={item} onPress={() => onSelect(item)} /></View>}
-          showsHorizontalScrollIndicator={false}
-          decelerationRate="fast"
-          snapToInterval={width + spacing[2]}
-          snapToAlignment="start"
-          onEndReached={loadMore}
-          onEndReachedThreshold={0.5}
-          contentContainerStyle={styles.parkRail}
-          ListFooterComponent={pending ? (
-            <View style={styles.longStayRailFooter}><ActivityIndicator color={colors.primary} accessibilityLabel="Loading more long stays" /></View>
-          ) : failed ? (
-            <View style={styles.longStayRailFooter}><AppButton title="Retry" variant="secondary" compact onPress={retry} /></View>
-          ) : null}
-        />
-      ) : pending ? (
-        <View style={styles.longStaySkeletons} accessibilityLabel="Loading long stays">
-          {[0, 1, 2].map((n) => <PlaceTileSkeleton key={n} width={width} />)}
-        </View>
+      <SectionHeader title="Live here by the month" actionLabel="All homes" onAction={onSeeAll} />
+      {homes.length || pending ? (
+        <>
+          <MonthlyHomes homes={homes} loading={pending} onMore={loadMore} onOpen={onSelect} />
+          {failed ? <LoadProblem slim what="More homes" onRetry={retry} /> : null}
+        </>
+      ) : failed ? (
+        <LoadProblem slim what="Homes by the month" onRetry={retry} />
       ) : (
         <View style={styles.longStayEmpty}>
           <Home color={colors.primary} size={20} />
-          <AppText variant="bodySmall" tone="muted" style={styles.sectionHeaderText}>
-            {failed ? "Could not load long stays." : "New monthly rentals will appear here."}
-          </AppText>
-          {failed ? <AppButton title="Retry" variant="secondary" compact onPress={retry} /> : null}
+          <AppText variant="bodySmall" tone="muted" style={styles.sectionHeaderText}>New monthly homes will show here.</AppText>
         </View>
       )}
     </AppStack>
@@ -669,43 +610,13 @@ function SectionHeader({ title, subtitle, actionLabel, onAction, compact }: { ti
   );
 }
 
-function FadeInUp({ children, delay = 0 }: { children: ReactNode; delay?: number }) {
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(18)).current;
-
-  useEffect(() => {
-    Animated.parallel([
-      Animated.timing(opacity, {
-        toValue: 1,
-        duration: 320,
-        delay,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true
-      }),
-      Animated.timing(translateY, {
-        toValue: 0,
-        duration: 420,
-        delay,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true
-      })
-    ]).start();
-  }, [delay, opacity, translateY]);
-
-  return (
-    <Animated.View style={{ opacity, transform: [{ translateY }] }}>
-      {children}
-    </Animated.View>
-  );
-}
-
 function ServiceWord({ label }: { label: string }) {
   const iconColor = colors.brand[100];
   const icon = {
-    Stays: <Home color={iconColor} size={15} />,
-    Tours: <TicketsPlane color={iconColor} size={15} />,
-    Rides: <Route color={iconColor} size={15} />,
-    Pay: <Landmark color={iconColor} size={15} />
+    Stays: <Home color={iconColor} size={17} />,
+    Tours: <TicketsPlane color={iconColor} size={17} />,
+    Rides: <Route color={iconColor} size={17} />,
+    Pay: <Landmark color={iconColor} size={17} />
   }[label];
 
   return (
@@ -718,10 +629,30 @@ function ServiceWord({ label }: { label: string }) {
   );
 }
 
+const SERVICE_LIGHT = 44;
+
+/** Stays, tours, rides and pay on one line, with a soft light passing along it. */
 function ServiceRail() {
+  const still = useReducedMotion();
+  const focused = useIsFocused();
+  const [length, setLength] = useState(0);
+  const pass = useRef(new Animated.Value(0)).current;
+  const moves = focused && !still && length > 0;
+  useEffect(() => {
+    pass.setValue(0);
+    if (!moves) return;
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(pass, { toValue: 1, duration: 2600, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+      Animated.delay(1400)
+    ]));
+    loop.start();
+    return () => loop.stop();
+  }, [moves, pass]);
   return (
     <View style={styles.servicePath} accessible accessibilityLabel="Stays, tours, rides and payments in one app">
-      <View pointerEvents="none" style={[styles.serviceConnector, { opacity: 0.3 }]} />
+      <View pointerEvents="none" style={styles.serviceConnector} onLayout={(event) => setLength(event.nativeEvent.layout.width)}>
+        {moves ? <Animated.View style={[styles.serviceLight, { transform: [{ translateX: pass.interpolate({ inputRange: [0, 1], outputRange: [-SERVICE_LIGHT, length] }) }] }]} /> : null}
+      </View>
       <View style={styles.serviceRow}>
         <ServiceWord label="Stays" />
         <ServiceWord label="Tours" />
@@ -839,7 +770,6 @@ function PropertyTypeCard({
   // bundled stock image rather than leaving an empty card.
   const [imageFailed, setImageFailed] = useState(false);
   const source = !image || imageFailed ? fallbackImage : image;
-  const gradientId = title.replace(/[^a-zA-Z0-9]+/g, "-");
 
   useEffect(() => {
     setImageFailed(false);
@@ -903,31 +833,10 @@ function PropertyTypeCard({
             <FadeImageBackground
               source={source}
               style={styles.propertyImage}
-              imageStyle={styles.propertyImageRadius}
               onError={() => setImageFailed(true)}
-            >
-              {/* Same scrim as the web card: dark at the bottom for label legibility, close
-                  to clear at the top so the photo itself stays visible. */}
-              <View pointerEvents="none" style={styles.propertyOverlay}>
-                <Svg width="100%" height="100%">
-                  <Defs>
-                    <LinearGradient id={`propertyScrim-${gradientId}`} x1="0" y1="0" x2="0" y2="1">
-                      <Stop offset="0" stopColor="#000000" stopOpacity="0.1" />
-                      <Stop offset="0.5" stopColor="#000000" stopOpacity="0.2" />
-                      <Stop offset="1" stopColor="#000000" stopOpacity="0.75" />
-                    </LinearGradient>
-                    <LinearGradient id={`propertyTint-${gradientId}`} x1="0" y1="1" x2="0" y2="0">
-                      <Stop offset="0" stopColor={accent} stopOpacity="0.16" />
-                      <Stop offset="0.55" stopColor={accent} stopOpacity="0" />
-                    </LinearGradient>
-                  </Defs>
-                  <Rect width="100%" height="100%" fill={`url(#propertyScrim-${gradientId})`} />
-                  <Rect width="100%" height="100%" fill={`url(#propertyTint-${gradientId})`} />
-                </Svg>
-              </View>
-            </FadeImageBackground>
+            />
           </Animated.View>
-          <View style={[styles.propertyStatus, { borderColor: accent }]}>
+          <View style={styles.propertyStatus}>
             <View style={[styles.propertyStatusDot, { backgroundColor: accent }]} />
             <AppText variant="caption" weight="bold" tone="inverse" numberOfLines={1}>
               {typeof count === "number" ? count.toLocaleString() : "..."}
@@ -981,11 +890,11 @@ const styles = StyleSheet.create({
   },
   hero: {
     overflow: "hidden",
-    borderRadius: radius.xl,
+    borderRadius: radius.sm,
     backgroundColor: colors.primaryDeep,
-    paddingHorizontal: spacing[5],
-    paddingVertical: spacing[6],
-    gap: spacing[5]
+    paddingHorizontal: spacing[4],
+    paddingTop: spacing[4],
+    paddingBottom: spacing[5]
   },
   heroPattern: {
     ...StyleSheet.absoluteFill,
@@ -1032,7 +941,7 @@ const styles = StyleSheet.create({
   },
   bgLineTwo: {
     width: 140,
-    left: -32,
+    left: -70,
     bottom: 82,
     transform: [{ rotate: "18deg" }]
   },
@@ -1045,8 +954,8 @@ const styles = StyleSheet.create({
     opacity: 0.5
   },
   bgDotOne: {
-    right: 46,
-    bottom: 84
+    right: 22,
+    top: 112
   },
   bgDotTwo: {
     left: 42,
@@ -1061,8 +970,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: spacing[3],
-    marginBottom: spacing[2]
+    gap: spacing[3]
   },
   logoMark: {
     width: 42,
@@ -1088,7 +996,7 @@ const styles = StyleSheet.create({
     height: 36,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: radius.full,
+    borderRadius: radius.sm,
     backgroundColor: "rgba(255,255,255,0.08)",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.14)"
@@ -1131,42 +1039,36 @@ const styles = StyleSheet.create({
   // it reads heavier and wraps than the system font it used to show in.
   heroTitle: {
     textAlign: "center",
-    maxWidth: 310,
-    fontSize: 23,
-    lineHeight: 29,
+    fontSize: 18,
+    lineHeight: 25,
     letterSpacing: -0.2
   },
   servicePath: {
     alignSelf: "stretch",
     minWidth: 0,
-    marginTop: spacing[4],
-    position: "relative",
-    paddingHorizontal: spacing[2],
-    paddingVertical: spacing[3]
+    marginTop: spacing[2],
+    position: "relative"
   },
+  // From the middle of the first step to the middle of the last.
   serviceConnector: {
     position: "absolute",
-    left: 34,
-    right: 34,
-    top: 30,
+    left: "12.5%",
+    right: "12.5%",
+    top: 17,
     height: 2,
-    borderRadius: radius.full,
     overflow: "hidden",
     backgroundColor: "rgba(164,215,208,0.28)"
   },
-  serviceFlowGlow: {
-    width: "54%",
+  serviceLight: {
+    width: SERVICE_LIGHT,
     height: 2,
-    borderRadius: radius.full,
-    backgroundColor: colors.white,
-    opacity: 0.75
+    backgroundColor: colors.brand[200]
   },
   serviceRow: {
     minWidth: 0,
     flexDirection: "row",
     alignItems: "flex-start",
-    justifyContent: "space-between",
-    gap: spacing[1]
+    justifyContent: "space-between"
   },
   serviceStep: {
     minWidth: 0,
@@ -1175,13 +1077,13 @@ const styles = StyleSheet.create({
     gap: spacing[2]
   },
   serviceNode: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.full,
+    width: 36,
+    height: 36,
+    borderRadius: radius.sm,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.2)",
+    borderColor: "rgba(164,215,208,0.45)",
     backgroundColor: colors.primaryDeep
   },
   serviceWord: {
@@ -1874,26 +1776,7 @@ const styles = StyleSheet.create({
     height: 220,
     backgroundColor: colors.border
   },
-  parkRail: {
-    gap: spacing[2],
-    paddingRight: spacing[4],
-    paddingVertical: spacing[1]
-  },
-  longStaySkeletons: { flexDirection: "row", gap: spacing[2], overflow: "hidden" },
-  longStayRailFooter: { paddingHorizontal: spacing[2], justifyContent: "center", flex: 1 },
   longStayEmpty: { flexDirection: "row", alignItems: "center", gap: spacing[2], borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, padding: spacing[3] },
-  skeletonLineWide: {
-    height: 14,
-    width: "82%",
-    borderRadius: radius.full,
-    backgroundColor: colors.border
-  },
-  skeletonLine: {
-    height: 12,
-    width: "55%",
-    borderRadius: radius.full,
-    backgroundColor: colors.border
-  },
   propertyTypeHeader: {
     minWidth: 0,
     gap: spacing[1],
@@ -1929,25 +1812,6 @@ const styles = StyleSheet.create({
     position: "relative",
     gap: spacing[2]
   },
-  operatorRail: {
-    gap: spacing[3],
-    paddingRight: spacing[4],
-    paddingVertical: spacing[1]
-  },
-  operatorSkeleton: {
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[3],
-    gap: spacing[2]
-  },
-  operatorSkeletonImage: {
-    width: "100%",
-    aspectRatio: 1,
-    borderRadius: radius.md,
-    backgroundColor: "#eef2f1"
-  },
   seeAllEnd: {
     width: 76,
     alignItems: "center",
@@ -1977,7 +1841,7 @@ const styles = StyleSheet.create({
   },
   propertyTypePressable: {
     minWidth: 0,
-    borderRadius: radius.xl
+    borderRadius: radius.sm
   },
   propertySlideHint: {
     alignSelf: "flex-end",
@@ -2002,15 +1866,15 @@ const styles = StyleSheet.create({
     minWidth: 0,
     width: "100%",
     overflow: "hidden",
-    borderRadius: radius.xl,
+    borderRadius: radius.sm,
     backgroundColor: colors.white,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.7)",
+    borderColor: colors.brand[100],
     shadowColor: colors.black,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.13,
-    shadowRadius: 18,
-    elevation: 4
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 1
   },
   propertyImageClip: {
     height: 190,
@@ -2027,24 +1891,15 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
     backgroundColor: colors.surface
   },
-  propertyImageRadius: {
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22
-  },
-  propertyOverlay: {
-    ...StyleSheet.absoluteFill
-  },
   propertyStatus: {
     position: "absolute",
     top: spacing[2],
     right: spacing[2],
-    margin: spacing[2],
     alignSelf: "flex-end",
-    minWidth: 44,
-    height: 28,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    backgroundColor: "rgba(0,0,0,0.38)",
+    minWidth: 40,
+    height: 26,
+    borderRadius: 6,
+    backgroundColor: "rgba(0,0,0,0.55)",
     alignItems: "center",
     justifyContent: "center",
     flexDirection: "row",
@@ -2072,14 +1927,14 @@ const styles = StyleSheet.create({
     elevation: 3
   },
   propertyTypeFooter: {
-    minHeight: 52,
+    minHeight: 46,
     minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: spacing[2],
     paddingHorizontal: spacing[3],
-    paddingVertical: spacing[3]
+    paddingVertical: spacing[2]
   },
   propertyAccentWrap: {
     flexDirection: "row",

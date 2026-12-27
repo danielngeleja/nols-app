@@ -29,13 +29,15 @@ type PriceRangeSliderProps = {
   valueMax: number;
   currency?: string;
   onChange: (lo: number, hi: number) => void;
+  /** Without the amounts above it, where the page already says them. */
+  quiet?: boolean;
 };
 
 /**
  * Dual thumb price slider with a connected fill that grows as you drag. Built on
  * PanResponder so it needs no native dependency and works on web and devices.
  */
-export function PriceRangeSlider({ min, max, valueMin, valueMax, currency, onChange }: PriceRangeSliderProps) {
+export function PriceRangeSlider({ min, max, valueMin, valueMax, currency, onChange, quiet = false }: PriceRangeSliderProps) {
   const [trackWidth, setTrackWidth] = useState(0);
 
   const widthRef = useRef(0);
@@ -103,7 +105,7 @@ export function PriceRangeSlider({ min, max, valueMin, valueMax, currency, onCha
 
   return (
     <View style={styles.wrap}>
-      <View style={styles.labels}>
+      {quiet ? null : <View style={styles.labels}>
         <AppText variant="bodySmall" weight="bold" tone="primary">
           {abbr(valueMin)}
           {currency ? ` ${currency}` : ""}
@@ -113,7 +115,7 @@ export function PriceRangeSlider({ min, max, valueMin, valueMax, currency, onCha
           {valueMax >= max ? "+" : ""}
           {currency ? ` ${currency}` : ""}
         </AppText>
-      </View>
+      </View>}
 
       <View style={styles.trackArea}>
         <View style={styles.track} onLayout={onLayout}>

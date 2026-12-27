@@ -1,7 +1,8 @@
-import { PropsWithChildren } from "react";
+import { PropsWithChildren, useEffect } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
+import { hideBootLogo } from "../lib/bootGlide";
 import { useAppLock } from "./AppLockProvider";
 import { LockScreen } from "./LockScreen";
 
@@ -16,6 +17,8 @@ export function AppLockGate({ children }: PropsWithChildren) {
   const { status } = useAuth();
   const { enabled, locked, ready } = useAppLock();
   const showLock = ready && status === "authenticated" && enabled && locked;
+
+  useEffect(() => hideBootLogo(showLock), [showLock]);
 
   return (
     <View style={styles.root}>

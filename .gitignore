@@ -45,3 +45,5 @@ SECURITY_FIXES_SUMMARY.md
 # Local diagnostic copies / SDKs — never commit these
 .codex-staging-paydiag/
 /Android/
+# Local Gradle cache from driver app builds
+.gradle-driver/

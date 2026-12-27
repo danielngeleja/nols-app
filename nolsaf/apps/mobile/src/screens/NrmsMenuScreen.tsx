@@ -1,7 +1,7 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -16,7 +16,7 @@ import {
   XCircle
 } from "lucide-react-native";
 
-import { AppButton, AppCard, AppStack, AppText, SafeScreen, ScreenHeader, SheetModal, useSheetBottomInset } from "../components";
+import { LoadProblem, PageLoading, AppButton, AppCard, AppStack, AppText, SafeScreen, ScreenHeader, SheetModal, useSheetBottomInset } from "../components";
 import { ApiError, getErrorMessage } from "../lib/apiClient";
 import { RootStackParamList } from "../navigation/types";
 import {
@@ -302,22 +302,17 @@ export function NrmsMenuScreen({ navigation, route }: Props) {
 
         {loading ? (
           <AppCard style={styles.centerCard}>
-            <ActivityIndicator color={colors.primary} />
-            <AppText variant="bodySmall" tone="muted">
-              Loading the menu
-            </AppText>
+            <PageLoading label="Loading the menu" />
           </AppCard>
+        ) : error && !stayClosed ? (
+          <LoadProblem what="The menu" message={error} onRetry={load} />
         ) : error ? (
           <AppCard style={styles.centerCard}>
             <AlertTriangle color={colors.danger} size={22} />
             <AppText variant="bodySmall" weight="bold" style={styles.center}>
               {error}
             </AppText>
-            <AppButton
-              title={stayClosed ? "Back to property" : "Try again"}
-              variant="secondary"
-              onPress={stayClosed && navigation.canGoBack() ? () => navigation.goBack() : load}
-            />
+            {navigation.canGoBack() ? <AppButton title="Back to property" variant="secondary" onPress={() => navigation.goBack()} /> : null}
           </AppCard>
         ) : order ? (
           <OrderStatusView

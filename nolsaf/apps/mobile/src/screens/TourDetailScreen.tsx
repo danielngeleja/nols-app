@@ -33,7 +33,7 @@ import { ActivityIndicator, Alert, Animated, Easing, Linking, Pressable, ScrollV
 import Svg, { Circle, Defs, LinearGradient, Line, Path, Stop, Text as SvgText } from "react-native-svg";
 
 import { useAuth } from "../auth";
-import { AmountText, AppButton, AppInput, AppText, SafeScreen, ShareTripButton, SheetModal, StateView, useSheetBottomInset } from "../components";
+import { LoadProblem, PageLoading, AmountText, AppButton, AppInput, AppText, SafeScreen, ShareTripButton, SheetModal, useSheetBottomInset } from "../components";
 import { TourItinerary } from "../components/TourPieces";
 import { TourBookingDocumentSheet } from "../components/TourBookingDocumentSheet";
 import { getErrorMessage } from "../lib/apiClient";
@@ -839,10 +839,7 @@ export function TourDetailScreen({ route, navigation }: Props) {
     return (
       <SafeScreen>
         <View style={styles.center}>
-          <ActivityIndicator color={colors.primary} />
-          <AppText variant="bodySmall" tone="muted">
-            Loading tour package...
-          </AppText>
+          <PageLoading label="Loading tour package" />
         </View>
       </SafeScreen>
     );
@@ -853,7 +850,7 @@ export function TourDetailScreen({ route, navigation }: Props) {
       <SafeScreen>
         <BackButton onPress={back} />
         <View style={styles.stateWrap}>
-          <StateView title="Could not load tour" message={error || "Tour package not found."} actionLabel="Try again" onAction={load} />
+          <LoadProblem what="This tour" message={error || "Tour package not found."} onRetry={load} />
         </View>
       </SafeScreen>
     );

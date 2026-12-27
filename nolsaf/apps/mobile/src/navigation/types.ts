@@ -1,3 +1,5 @@
+import type { RideStart } from "../transport";
+
 export type RootStackParamList = {
   Onboarding: undefined;
   Login: undefined;
@@ -23,11 +25,13 @@ export type RootStackParamList = {
   AddTransport: {
     bookingId: number;
     bookingRef?: string | null;
-    mode: "scheduled" | "instant";
     propertyId?: number | null;
     propertyTitle: string;
-    propertyArea: string;
+    /** Where the ride starts, when already said. */
+    way?: RideStart;
   };
+  /** Pays for a ride added to a booked stay. */
+  RidePayment: { id: number; ref?: string | null };
   Account: undefined;
   AccountPreferences: undefined;
   /** Karibu travel story; `focus: "preferences"` scrolls to the preferences card. */
@@ -59,6 +63,8 @@ export type RootStackParamList = {
     availableFrom: string;
     minTermMonths: number;
     maxTermMonths: number | null;
+    /** The unit type, where a home lets more than one by the month. */
+    roomCode?: string | null;
   };
   MyLongStays: undefined;
   LongStayBooking: { ref: string };
@@ -76,7 +82,7 @@ export type RootStackParamList = {
    * the numeric id is kept for in-app state (saved, availability) and as a
    * fallback for an older API. Always pass the slug when the card has one.
    */
-  PropertyDetail: { id: number; slug?: string; title?: string; startBooking?: boolean };
+  PropertyDetail: { id: number; slug?: string; title?: string; startBooking?: boolean; /** Open on the monthly rent of a place let both ways. */ monthly?: boolean; /** The dates chosen on the list. */ checkIn?: string; checkOut?: string };
   /**
    * Public certificate view. `token` is the signed `t` value from a
    * /verify/property link, which is also what the printed QR code encodes.

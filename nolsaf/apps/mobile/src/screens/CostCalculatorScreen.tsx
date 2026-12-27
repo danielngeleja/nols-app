@@ -36,6 +36,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Share, StyleSheet, View } from "react-native";
 
 import {
+  LoadProblem,
   AppButton,
   AppCard,
   AppInput,
@@ -47,6 +48,7 @@ import {
   SafeScreen,
   ScreenHeader
 } from "../components";
+import { useAuth } from "../auth";
 import { getErrorMessage } from "../lib/apiClient";
 import { webOrigin } from "../lib/webOrigin";
 import { RootStackParamList } from "../navigation/types";
@@ -144,8 +146,9 @@ function estimateReportUrl(reference: string) {
 }
 
 export function CostCalculatorScreen({ navigation }: Props) {
+  const { token } = useAuth();
   const [step, setStep] = useState(0);
-  const [nationality, setNationality] = useState("TZ");
+  const [nationality, setNationality] = useState("");
   const [nationalityOpen, setNationalityOpen] = useState(false);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [startDate, setStartDate] = useState(todayIso());
@@ -276,7 +279,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
         : step === 2 ? !loadingActivities : true;
 
   const selectedDestinationName = destinationNames[0] ?? "";
-  const selectedNationality = NATIONALITIES.find((item) => item.code === nationality) ?? NATIONALITIES[0];
+  const selectedNationality = NATIONALITIES.find((item) => item.code === nationality);
   const nationalityOptions = useMemo(
     () =>
       NATIONALITIES.map((item) => ({
@@ -354,7 +357,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
         transportPreference,
         activities: pickedActivities.map((activity) => activity.code),
         tier
-      });
+      }, token);
       setResult(estimate);
     } catch (err) {
       setError(getErrorMessage(err, "Could not prepare this NoLScope cost calculation."));
@@ -362,7 +365,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
     } finally {
       setSubmitting(false);
     }
-  }, [adultCount, childCount, nationality, pickedActivities, selectedDestinations, startDate, tier, transportPreference]);
+  }, [adultCount, childCount, nationality, pickedActivities, selectedDestinations, startDate, tier, token, transportPreference]);
 
   const next = () => {
     setError("");
@@ -407,7 +410,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
               <SectionTitle icon={<Calendar color={colors.primary} size={18} />} title="Trip basics" />
               <View style={styles.formRows}>
                 <TripPickerRow label="Start date" value={formatPrettyDate(startDate)} Icon={Calendar} onPress={() => setDatePickerOpen(true)} />
-                <TripPickerRow label="Nationality" value={selectedNationality.label} Icon={Globe} onPress={() => setNationalityOpen(true)} />
+                <TripPickerRow label="Nationality" value={selectedNationality?.label ?? "Choose your passport"} Icon={Globe} onPress={() => setNationalityOpen(true)} />
               </View>
               {startDate < todayIso() ? <AppText variant="caption" tone="danger">Choose today or a later date.</AppText> : null}
               <AppText variant="caption" tone="muted">Nationality helps calculate visa and park fees.</AppText>
@@ -490,10 +493,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
                 ) : loadingDests ? (
                   <LoadingRow label="Loading destinations…" />
                 ) : destinationError ? (
-                  <AppStack gap={2}>
-                    <AppText variant="caption" tone="danger">{destinationError}</AppText>
-                    <AppButton title="Retry" variant="secondary" compact onPress={() => setDestinationAttempt((attempt) => attempt + 1)} />
-                  </AppStack>
+                  <LoadProblem slim what="Places" onRetry={() => setDestinationAttempt((attempt) => attempt + 1)} />
                 ) : filteredDestinations.length === 0 ? (
                   <AppText variant="caption" tone="muted">
                     {destinationQuery.trim() ? "No destinations match that search." : "All listed destinations are in your route."}
@@ -549,9 +549,9 @@ export function CostCalculatorScreen({ navigation }: Props) {
                 {activityError ? (
                   <View style={styles.notice}>
                     <AppText variant="caption" tone="muted" style={styles.flex}>
-                      Some activities couldn’t load. Retry or continue with the choices shown.
+                      Some activities did not load. Try again, or go on with the choices shown.
                     </AppText>
-                    <AppButton title="Retry" variant="secondary" compact onPress={() => setActivityAttempt((attempt) => attempt + 1)} />
+                    <AppButton title="Try again" variant="secondary" compact onPress={() => setActivityAttempt((attempt) => attempt + 1)} />
                   </View>
                 ) : null}
                 {selectedActivities.length >= MAX_ACTIVITIES ? (
@@ -704,6 +704,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
                   { key: "visa", label: "Visa fees", amount: Number(result.breakdown.visa.total) || 0 },
                   { key: "insurance", label: "Insurance", amount: Number(result.breakdown.travelInsurance.total) || 0 },
                   { key: "tips", label: "Tips", amount: Number(result.breakdown.tips.total) || 0 },
+                  { key: "government", label: "Government charges", amount: Number(result.breakdown.governmentCharges?.total) || 0 },
                   { key: "service", label: "Service charge", amount: Number(result.breakdown.serviceCharge.total) || 0 }
                 ].filter((item) => item.amount > 0);
                 const smallTotal = small.reduce((sum, item) => sum + item.amount, 0);
@@ -714,8 +715,7 @@ export function CostCalculatorScreen({ navigation }: Props) {
                 const confidence = Math.round((result.confidence ?? 0) * 100);
                 const trustLine = [
                   confidence ? `${confidence}% confidence` : null,
-                  result.dataFreshness?.lastUpdatedAt ? `rates updated ${formatFreshDate(result.dataFreshness.lastUpdatedAt)}` : null,
-                  result.estimateId ? `EST-${result.estimateId}` : null
+                  result.dataFreshness?.lastUpdatedAt ? `rates updated ${formatFreshDate(result.dataFreshness.lastUpdatedAt)}` : null
                 ].filter(Boolean).join(" · ");
                 return (
                   <>

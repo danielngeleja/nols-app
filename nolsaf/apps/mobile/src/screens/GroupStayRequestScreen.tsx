@@ -1,10 +1,11 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
+  BedDouble,
   Bus,
   Calendar,
-  Check,
   CheckCircle2,
   ChevronDown,
+  ClipboardList,
   Coffee,
   Gavel,
   Info,
@@ -13,6 +14,7 @@ import {
   Minus,
   Pencil,
   Plus,
+  Send,
   ShieldCheck,
   Trash2,
   Truck,
@@ -29,6 +31,7 @@ import {
   AppInput,
   AppStack,
   AppText,
+  AuthSteps,
   BottomActionBar,
   CalendarRangeSheet,
   OptionPickerSheet,
@@ -61,7 +64,8 @@ import { colors, radius, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "GroupStayRequest">;
 
-const STEP_LABELS = ["Details", "Stay", "Roster", "Review"];
+const STEP_LABELS = ["Group", "Stay", "Guests", "Send"];
+const STEP_ICONS = [Users, BedDouble, ClipboardList, Send];
 
 const ARRANGEMENT_ICONS: Record<ArrangementKey, typeof Truck> = {
   pickup: Truck,
@@ -525,7 +529,7 @@ export function GroupStayRequestScreen({ navigation }: Props) {
         <ScreenHeader title="Group stay request" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
           <StateView
-            title="Thank you for your group stay request"
+            Icon={CheckCircle2} title="Thank you for your group stay request"
             message="Our team will review your request and share suitable accommodation options. You can follow updates from My Group Stay."
             actionLabel="View my group stay"
             onAction={() => navigation.navigate("MyGroupStays")}
@@ -540,13 +544,15 @@ export function GroupStayRequestScreen({ navigation }: Props) {
     <View style={styles.root}>
       <SafeScreen contentStyle={styles.body}>
         <ScreenHeader
-          title="Request a group stay"
-          subtitle="Owners bid for your group. You pick the best offer."
+          title="Group stay"
+          subtitle="Owners send offers. You pick the best."
           onBack={() => navigation.goBack()}
           action={
             currentStep === 1 ? (
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="How it works"
+                accessibilityState={{ expanded: showHowItWorks }}
                 onPress={() => setShowHowItWorks((v) => !v)}
                 style={[styles.infoButton, showHowItWorks && styles.infoButtonOn]}
               >
@@ -593,43 +599,13 @@ export function GroupStayRequestScreen({ navigation }: Props) {
           </View>
         ) : null}
 
-        <View style={styles.stepper}>
-          <View style={styles.stepHead}>
-            <AppText variant="caption" weight="extraBold" tone="primary">
-              Step {currentStep} of {STEP_LABELS.length}
-            </AppText>
-            <AppText variant="caption" tone="soft">
-              {STEP_LABELS[currentStep - 1]}
-            </AppText>
-          </View>
-          <View style={styles.stepRow}>
-            {STEP_LABELS.map((label, index) => {
-              const step = index + 1;
-              const active = step === currentStep;
-              const done = step < currentStep;
-              return (
-                <View
-                  key={label}
-                  style={styles.stepItem}
-                  accessibilityLabel={`Step ${step}, ${label}${done ? ", done" : active ? ", current" : ""}`}
-                >
-                  <View style={[styles.stepBar, (active || done) && styles.stepBarOn]} />
-                  <View style={styles.stepLabelRow}>
-                    {done ? <Check color={colors.primary} size={12} strokeWidth={3} /> : null}
-                    <AppText
-                      variant="caption"
-                      weight={active ? "extraBold" : "semiBold"}
-                      tone={active || done ? "primary" : "soft"}
-                      numberOfLines={1}
-                    >
-                      {label}
-                    </AppText>
-                  </View>
-                </View>
-              );
-            })}
-          </View>
-        </View>
+        <AuthSteps
+          icons={STEP_ICONS}
+          names={STEP_LABELS}
+          at={currentStep - 1}
+          label={`Step ${currentStep} of ${STEP_LABELS.length}, ${STEP_LABELS[currentStep - 1]}`}
+          onBackTo={(step) => { setErrors([]); setCurrentStep(step + 1); }}
+        />
 
         {currentStep === 1 ? (
           <AppStack gap={3}>
@@ -1260,13 +1236,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     borderColor: colors.primary
   },
-  stepper: { gap: spacing[2] },
-  stepHead: { flexDirection: "row", alignItems: "baseline", gap: spacing[2] },
-  stepRow: { flexDirection: "row", gap: spacing[2] },
-  stepItem: { flex: 1, minWidth: 0, gap: 6 },
-  stepBar: { height: 4, borderRadius: radius.full, backgroundColor: colors.border },
-  stepBarOn: { backgroundColor: colors.primary },
-  stepLabelRow: { flexDirection: "row", alignItems: "center", gap: 3 },
   fieldWrap: { gap: spacing[2], minWidth: 0 },
   selectInput: {
     minHeight: 52,

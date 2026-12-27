@@ -5,7 +5,7 @@ import { ActivityIndicator, Image, NativeScrollEvent, NativeSyntheticEvent, Pres
 import * as WebBrowser from "expo-web-browser";
 
 import { useAuth } from "../auth";
-import { AppButton, AppCard, AppInput, AppStack, AppText, SafeScreen, ScreenHeader, ShareTripButton, StateView, StatusBadge } from "../components";
+import { LoadProblem, PageLoading, AppButton, AppCard, AppInput, AppStack, AppText, SafeScreen, ScreenHeader, ShareTripButton, StatusBadge } from "../components";
 import { apiBaseUrl } from "../lib/apiClient";
 import {
   ACCOMMODATION_TYPE_OPTIONS,
@@ -287,13 +287,10 @@ export function GroupStayDetailScreen({ navigation, route }: Props) {
 
           {loading ? (
             <View style={styles.loading}>
-              <ActivityIndicator color={colors.primary} />
-              <AppText variant="bodySmall" tone="muted">
-                Loading request details...
-              </AppText>
+              <PageLoading label="Loading request details" />
             </View>
           ) : error ? (
-            <StateView title="Could not load this request" message={error} actionLabel="Try again" onAction={load} />
+            <LoadProblem what="Your request" message={error} onRetry={load} />
           ) : booking ? (
             <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
               <AppStack gap={3}>

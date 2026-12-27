@@ -54,19 +54,19 @@ export function CustomerBottomNav({ active }: CustomerBottomNavProps) {
 
     switch (route) {
       case "Onboarding":
-        navigation.navigate("Onboarding");
+        navigation.navigate("Onboarding", undefined, { pop: true });
         break;
       case "CostCalculator":
-        navigation.navigate("CostCalculator");
+        navigation.navigate("CostCalculator", undefined, { pop: true });
         break;
       case "MyRides":
-        navigation.navigate("MyRides");
+        navigation.navigate("MyRides", undefined, { pop: true });
         break;
       case "MyBookings":
-        navigation.navigate("MyBookings");
+        navigation.navigate("MyBookings", undefined, { pop: true });
         break;
       case "Account":
-        navigation.navigate("Account");
+        navigation.navigate("Account", undefined, { pop: true });
         break;
     }
   }

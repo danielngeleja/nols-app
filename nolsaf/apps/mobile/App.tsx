@@ -1,13 +1,14 @@
 import { useFonts, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold } from "@expo-google-fonts/inter";
+import Constants from "expo-constants";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { configureApiClient } from "@nolsaf/native-ui";
+import { configureApiClient, connectCrashReports, CrashBoundary, startCrashReports } from "@nolsaf/native-ui";
 
 import { AuthProvider, useAuth } from "./src/auth/AuthProvider";
-import { BootScreen, type BootStage } from "./src/components/BootScreen";
+import { BootScreen } from "./src/components/BootScreen";
 import { CurrencyProvider } from "./src/currency";
 import { apiBaseUrl } from "./src/lib/apiClient";
 import { initSslPinning } from "./src/lib/sslPinning";
@@ -16,14 +17,16 @@ import { AppNavigator } from "./src/navigation/AppNavigator";
 import { colors } from "./src/theme";
 
 // The boot screen's first frame is the native splash picture, so the hand-off
-// cannot be seen; it then plays the brand fill (see BootScreen). The minimum lets
-// that fill read on fast devices; slow starts simply keep the loading ring going.
-const MIN_SPLASH_MS = 900;
+// cannot be seen. A fast phone still shows the logo this long, so it never flashes.
+const MIN_SPLASH_MS = 500;
 // Fonts get this long to load before the app shows anyway in the system font.
 const FONT_WAIT_MS = 1500;
 
 // Configure the shared API client before any screen or auth provider can use it.
 configureApiClient({ apiUrl: apiBaseUrl() });
+
+const buildNumber = Platform.OS === "ios" ? Constants.expoConfig?.ios?.buildNumber : Constants.expoConfig?.android?.versionCode;
+startCrashReports("traveller", `${Constants.expoConfig?.version ?? "unknown"}${buildNumber ? ` (${buildNumber})` : ""}`);
 
 void SplashScreen.preventAutoHideAsync().catch(() => {
   // The splash may already be hidden during fast refresh.
@@ -50,7 +53,7 @@ export default function App() {
   const removeBoot = useCallback(() => setBootGone(true), []);
   const splashHiddenRef = useRef(false);
   // The boot layer first draws the exact splash picture; hide the native splash then,
-  // so the brand fill that follows plays in view instead of behind it.
+  // so the running light plays in view instead of behind it.
   const hideNativeSplash = useCallback(() => {
     if (splashHiddenRef.current) return;
     splashHiddenRef.current = true;
@@ -87,6 +90,8 @@ export default function App() {
     let active = true;
     void initSslPinning().finally(() => {
       if (active) setPinningReady(true);
+      // Only now may a waiting crash report use the network.
+      void connectCrashReports();
     });
     return () => {
       active = false;
@@ -113,25 +118,24 @@ export default function App() {
     }
   }, [appReady]);
 
-  // What the boot layer says, from real progress rather than a timer.
-  const bootStage: BootStage = !pinningReady ? "secure" : appReady && sessionReady ? "done" : "prepare";
-
   return (
     <SafeAreaProvider style={styles.appRoot}>
-      {bootGone ? <StatusBar style="dark" /> : null}
+      <StatusBar style="dark" />
       {appReady ? (
         <AuthProvider>
           <AppLockProvider>
             <AppLockGate>
               <CurrencyProvider>
-                <AppContent onSessionReady={markSessionReady} />
+                <CrashBoundary onStopped={markSessionReady}>
+                  <AppContent onSessionReady={markSessionReady} />
+                </CrashBoundary>
               </CurrencyProvider>
             </AppLockGate>
           </AppLockProvider>
         </AuthProvider>
       ) : null}
       {/* One boot layer for the whole start: never remounted, so it never restarts. */}
-      {bootGone ? null : <BootScreen stage={bootStage} onShown={hideNativeSplash} onFinished={removeBoot} />}
+      {bootGone ? null : <BootScreen ready={appReady && sessionReady} mayAsk={pinningReady} onShown={hideNativeSplash} onFinished={removeBoot} />}
     </SafeAreaProvider>
   );
 }

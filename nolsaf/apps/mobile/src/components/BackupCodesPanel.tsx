@@ -112,10 +112,10 @@ export function BackupCodesPanel({ codes, onDone }: { codes: string[]; onDone: (
 const styles = StyleSheet.create({
   panel: {
     gap: spacing[3],
-    borderRadius: radius.lg,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.warning,
-    backgroundColor: colors.warningSurface,
+    borderColor: colors.brand[200],
+    backgroundColor: colors.white,
     padding: spacing[3]
   },
   head: {
@@ -129,13 +129,13 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: colors.warning
+    backgroundColor: colors.primary
   },
   headTitle: {
-    color: colors.warningText
+    color: colors.ink
   },
   headText: {
-    color: colors.warningText
+    color: colors.mutedText
   },
   flex: {
     flex: 1,

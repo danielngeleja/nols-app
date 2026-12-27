@@ -1,4 +1,5 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { AppText, colors, radius, spacing } from "@nolsaf/native-ui";
 import { ArrowLeft, RefreshCw } from "lucide-react-native";
 import { useRef, useState } from "react";
@@ -15,7 +16,7 @@ export function WebPageScreen({ navigation, route }: Props) {
   const [loading, setLoading] = useState(true);
 
   return (
-    <View style={styles.root}>
+    <SafeAreaView style={styles.root}>
       <View style={styles.headerRow}>
         <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
           <ArrowLeft color={colors.ink} size={22} />
@@ -42,7 +43,7 @@ export function WebPageScreen({ navigation, route }: Props) {
           </View>
         ) : null}
       </View>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -56,13 +57,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[3],
     paddingHorizontal: spacing[4],
-    paddingTop: spacing[4],
+    paddingTop: spacing[2],
     paddingBottom: spacing[3]
   },
   backButton: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,

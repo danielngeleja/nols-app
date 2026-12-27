@@ -1,6 +1,7 @@
+import type { CreateBookingInput, MnoProvider } from "../bookings";
 import { apiRequest } from "../lib/apiClient";
 import { ArrivalType, PickupCategory, PickupPoint } from "./tanzaniaLocations";
-import { CreateTransportInput, CreateTransportResult, RideDetail, RideListResponse } from "./types";
+import { RideDetail, RideListResponse } from "./types";
 
 type ApiPickupPoint = {
   id: string;
@@ -34,17 +35,24 @@ export async function fetchPickupPoints(): Promise<PickupPoint[]> {
     }));
 }
 
-/**
- * Create a transport booking that brings the customer to a booked property.
- * Hits the authed transport-bookings endpoint; the server computes the fare
- * (client `amount` is never trusted) and returns a trip code + status.
- */
-export async function createTransportBooking(token: string, input: CreateTransportInput) {
-  return apiRequest<CreateTransportResult>("/api/transport-bookings", {
-    method: "POST",
-    token,
-    body: input
-  });
+/** Saves a ride for a stay that is already paid. It is charged on its own; nobody is asked to drive before that. */
+export async function addRideToStay(token: string, booking: string, fields: Partial<CreateBookingInput>) {
+  return apiRequest<{ id: number; rideReference: string; amount: number; currency: string }>("/api/customer/rides", { method: "POST", token, body: { booking, ...fields } });
+}
+
+/** What is owed for a ride, and how the last try to pay it went. */
+export type RidePayment = { paid: boolean; lastTry: string | null; triedAt: string | null; /** Why it cannot be paid now. */ problem: string | null; amount: number; currency: string; stay: string | null };
+
+export async function fetchRidePayment(token: string, ride: number | string) {
+  return apiRequest<RidePayment>(`/api/customer/rides/${ride}/payment`, { token });
+}
+
+export async function payRideByPhone(token: string, ride: number | string, phoneNumber: string, provider: MnoProvider) {
+  return apiRequest<{ paymentRef: string }>("/api/payments/azampay/ride/initiate", { method: "POST", token, body: { ride: String(ride), phoneNumber, provider } });
+}
+
+export async function payRideByCard(token: string, ride: number | string) {
+  return apiRequest<{ checkoutUrl: string }>("/api/payments/coralcommerce/card/ride/initiate", { method: "POST", token, body: { ride: String(ride), client: "app" } });
 }
 
 /** List the authenticated customer's rides (transport bookings). */

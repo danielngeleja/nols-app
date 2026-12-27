@@ -31,7 +31,7 @@ import { ActivityIndicator, Alert, AppState, Image, Modal, Pressable, ScrollView
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth";
-import { AppButton, AppInput, AppText, OptionPickerSheet, SafeScreen, ScreenHeader, StateView } from "../components";
+import { LoadProblem, PageLoading, AppButton, AppInput, AppText, OptionPickerSheet, SafeScreen, ScreenHeader } from "../components";
 import { RootStackParamList } from "../navigation/types";
 import {
   CustomerTourBookingSummary,
@@ -156,9 +156,9 @@ function TripPicker({ navigation }: { navigation: Props["navigation"] }) {
       </View>
 
       {loading ? (
-        <View style={styles.loading}><ActivityIndicator color={colors.primary} /></View>
+        <View style={styles.loading}><PageLoading label="Loading your group" /></View>
       ) : error ? (
-        <StateView title="Couldn't load your tours" message={error} actionLabel="Try again" onAction={() => { setLoading(true); void load(); }} />
+        <LoadProblem what="Your tours" message={error} onRetry={() => { setLoading(true); void load(); }} />
       ) : items.length === 0 ? (
         <View style={styles.pkCard}>
           <View style={styles.pkEmptyTop}>
@@ -361,10 +361,10 @@ function GroupRoster({ tourBookingId, tourBookingRef, tourBookingTitle }: { tour
   };
 
   if (loading) {
-    return <View style={styles.loading}><ActivityIndicator color={colors.primary} /></View>;
+    return <View style={styles.loading}><PageLoading label="Loading your group" /></View>;
   }
   if (error) {
-    return <StateView title="Couldn't load this group" message={error} actionLabel="Try again" onAction={() => { setLoading(true); void load(); }} />;
+    return <LoadProblem what="This group" message={error} onRetry={() => { setLoading(true); void load(); }} />;
   }
 
   const total = typeof travelerCount === "number" && travelerCount > 0 ? travelerCount : 0;

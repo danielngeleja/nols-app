@@ -50,16 +50,21 @@ export function canPrintReceipts() {
  * Downloads the receipt into the app cache.
  * @param bookingKey the opaque bk_ reference, or the booking number where only that is known.
  */
-export async function downloadStayReceipt(token: string, bookingKey: string | number, bookingCode?: string | null): Promise<StayReceiptFile> {
+export function downloadStayReceipt(token: string, bookingKey: string | number, bookingCode?: string | null): Promise<StayReceiptFile> {
+  return downloadReceipt(token, `/api/customer/bookings/${encodeURIComponent(String(bookingKey))}/pdf`, String(bookingCode || bookingKey));
+}
+
+/** Any receipt PDF of the signed-in customer. */
+export async function downloadReceipt(token: string, path: string, name: string): Promise<StayReceiptFile> {
   const native = nativeModules();
   if (!native) throw new Error("Update the app to download receipts.");
-  const safeCode = String(bookingCode || bookingKey).replace(/[^a-zA-Z0-9-]+/g, "-");
+  const safeCode = name.replace(/[^a-zA-Z0-9-]+/g, "-");
   const fileName = `NoLSAF-receipt-${safeCode}.pdf`;
   const target = new native.fs.File(native.fs.Paths.cache, fileName);
   if (target.exists) target.delete();
   let file: InstanceType<typeof native.fs.File>;
   try {
-    file = await native.fs.File.downloadFileAsync(`${apiBaseUrl()}/api/customer/bookings/${encodeURIComponent(String(bookingKey))}/pdf`, target, {
+    file = await native.fs.File.downloadFileAsync(`${apiBaseUrl()}${path}`, target, {
       headers: { Authorization: `Bearer ${token}`, Accept: "application/pdf", "X-NoLSAF-Client": "TRAVELLER_APP" },
       idempotent: true
     });

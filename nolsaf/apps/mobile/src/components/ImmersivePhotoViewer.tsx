@@ -211,17 +211,17 @@ function PhotoCanvas({
       ) : null}
       {active && loadState === "error" ? (
         <View style={styles.imageStatus}>
-          <Text style={styles.imageError}>This photo could not load.</Text>
+          <Text style={styles.imageError}>This photo did not load</Text>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Retry loading photo"
+            accessibilityLabel="Try again to load the photo"
             onPress={() => {
               setLoadState("loading");
               setRetry((value) => value + 1);
             }}
             style={styles.retryButton}
           >
-            <Text style={styles.retryText}>Retry</Text>
+            <Text style={styles.retryText}>Try again</Text>
           </Pressable>
         </View>
       ) : null}

@@ -1,32 +1,38 @@
 import { useIsFocused } from "@react-navigation/native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { ArrowLeft, ArrowUpDown, CalendarDays, ChevronDown, MapPin, Search, SearchX, ShieldCheck, SlidersHorizontal, X } from "lucide-react-native";
-import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Dimensions, FlatList, Keyboard, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { ChevronDown, ArrowLeft, SearchX, ShieldCheck } from "lucide-react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Dimensions, FlatList, Keyboard, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth";
 import { fetchSystemCommission } from "../bookings/checkoutApi";
 import {
+  StayTabs,
+  StaySearchLine,
+  StateView,
+  LoadProblem,
+  PageLoading,
   AppStack,
   AppText,
-  countAdvancedFilters,
   CurrencySelector,
-  DEFAULT_PROPERTY_FILTERS,
   GuestBottomNav,
   OptionPickerSheet,
-  PROPERTY_TYPES,
-  PropertyFilters,
   PropertyFiltersSheet,
-  PropertyRail,
-  SORT_OPTIONS,
-  StateView
+  PropertyRail
 } from "../components";
 import { PendingBookingsCart } from "../components/PendingBookingsCart";
+import { CalendarRangeSheet } from "../components/CalendarRangeSheet";
+import { SectionLine } from "../components/SectionLine";
 import { TANZANIA_REGIONS as REGIONS } from "../data/destinations";
 import { RootStackParamList } from "../navigation/types";
-import { fetchPropertiesAvailability, fetchPublicProperties, PublicPropertyCard, useSavedProperties } from "../properties";
-import { colors, fonts, radius, spacing } from "../theme";
+import {
+  applyStayWords, countAdvancedFilters, DEFAULT_PROPERTY_FILTERS, fetchPropertiesAvailability, fetchPublicProperties, filterSentence, kindOfType,
+  PropertyFilters, PublicPropertyCard, readStayWords, SORT_OPTIONS, stayQuery, tabOf, useSavedProperties, withTab
+} from "../properties";
+import { stayNote } from "../properties/cardWords";
+import { barDay, barNights } from "../properties/stayBar";
+import { colors, radius, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "VerifiedStays">;
 
@@ -39,23 +45,6 @@ function chunk<T>(list: T[], size: number): T[][] {
     rows.push(list.slice(i, i + size));
   }
   return rows;
-}
-
-function toYmd(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-function buildDayOptions(count: number): Array<{ value: string; label: string }> {
-  const today = new Date();
-  return Array.from({ length: count }).map((_, i) => {
-    const d = new Date(today);
-    d.setDate(today.getDate() + i);
-    const label = i === 0 ? "Today" : i === 1 ? "Tomorrow" : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
-    return { value: toYmd(d), label };
-  });
 }
 
 const REGION_OPTIONS = [{ value: "", label: "Anywhere" }, ...REGIONS.map((region) => ({ value: region, label: region }))];
@@ -73,6 +62,7 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
   const screen = Dimensions.get("screen");
   const landscape = screen.width > screen.height && width >= 560;
   const compact = landscape || screen.height < 700 || fontScale >= 1.35;
+  const edge = landscape || compact ? spacing[3] : spacing[4];
   const sidebarWidth = Math.min(340, Math.max(240, width * 0.34));
   const { status, token } = useAuth();
   const { savedIds, toggleSave } = useSavedProperties(token);
@@ -83,16 +73,20 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
 
   const [query, setQuery] = useState("");
   const [region, setRegion] = useState(route.params?.region ?? "");
-  const [availabilityDate, setAvailabilityDate] = useState("");
+  const [dates, setDates] = useState<{ checkIn: string; checkOut: string } | null>(null);
+  /** The dates the results were already narrowed to, when a size was asked for with them. */
+  const [checkedFor, setCheckedFor] = useState<typeof dates>(null);
   const [picker, setPicker] = useState<StayPicker | null>(null);
-  const [availabilityMap, setAvailabilityMap] = useState<Record<number, number | null>>({});
+  const [rooms, setRooms] = useState<Record<number, { left: number | null; total: number | null }>>({});
   const [filters, setFilters] = useState<PropertyFilters>(
-    route.params?.propertyType ? { ...DEFAULT_PROPERTY_FILTERS, types: [route.params.propertyType] } : DEFAULT_PROPERTY_FILTERS
+    route.params?.propertyType ? { ...DEFAULT_PROPERTY_FILTERS, kind: kindOfType(route.params.propertyType), types: [route.params.propertyType] } : DEFAULT_PROPERTY_FILTERS
   );
   const [filtersVisible, setFiltersVisible] = useState(false);
+  /** The line is open for typing. */
+  const [searching, setSearching] = useState(false);
+  const newest = useRef(0);
   const [priceMin, setPriceMin] = useState(0);
   const [priceMax, setPriceMax] = useState(0);
-  const [pricePoints, setPricePoints] = useState<number[]>([]);
   const [priceCurrency, setPriceCurrency] = useState("");
   const [typeCounts, setTypeCounts] = useState<Record<string, number>>({});
   const [systemCommission, setSystemCommission] = useState(0);
@@ -101,34 +95,41 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
     fetchSystemCommission().then(setSystemCommission).catch(() => setSystemCommission(0));
   }, []);
 
+  // Dates search again only when a size is asked for, chosen or typed.
+  const sized = Boolean(filters.bedrooms) || readStayWords(query, REGIONS) != null;
+  const sizedDates = sized ? dates : null;
+
   const runSearch = useCallback(
-    async (override?: { q?: string; region?: string }) => {
-      const q = (override?.q ?? query).trim();
-      const reg = override?.region ?? region;
+    async () => {
+      // "3 bedroom in Dar es Salaam" is searched the way it is meant while it is still being typed.
+      const words = readStayWords(query, REGIONS);
+      const asked = words ? applyStayWords(words, filters, region) : { filters, region, query };
+      const turn = ++newest.current;
+      // With a size chosen, free rooms of another size would mislead, so the list itself leaves the full ones out.
+      const narrowed = asked.filters.kind === "HOMES" && asked.filters.bedrooms ? sizedDates : null;
       setLoading(true);
       setError(null);
       try {
         const response = await fetchPublicProperties({
-          q: q || undefined,
-          region: reg || undefined,
-          types: filters.types.length ? filters.types.join(",") : undefined,
-          minPrice: filters.minPrice ? Number(filters.minPrice) : undefined,
-          maxPrice: filters.maxPrice ? Number(filters.maxPrice) : undefined,
+          ...stayQuery(asked.filters, asked.region, asked.query),
+          ...narrowed,
           page: 1,
-          pageSize: 50,
-          sort: filters.sort
+          pageSize: 50
         });
+        if (turn !== newest.current) return;
         setItems(response.items || []);
         setTotal(response.total || 0);
+        setCheckedFor(narrowed);
       } catch (e) {
+        if (turn !== newest.current) return;
         setError(e instanceof Error ? e.message : "Failed to load verified stays.");
         setItems([]);
         setTotal(0);
       } finally {
-        setLoading(false);
+        if (turn === newest.current) setLoading(false);
       }
     },
-    [query, region, filters]
+    [query, region, filters, sizedDates]
   );
 
   // Auto search whenever filters change. Typing is debounced; the initial mount
@@ -141,57 +142,50 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
     return () => clearTimeout(handle);
   }, [runSearch, query]);
 
-  // When a day is chosen, fetch rooms left for the loaded properties and merge
-  // it onto the cards. Cleared date removes the availability signal.
+  // With dates chosen, ask what is free for every night and show it on the cards.
   useEffect(() => {
-    if (!availabilityDate || items.length === 0) {
-      setAvailabilityMap({});
-      return;
-    }
+    setRooms({});
+    const ids = items.filter((item) => item.matchedBedrooms == null).map((item) => item.id);
+    if (!dates || !ids.length) return;
     let cancelled = false;
-    fetchPropertiesAvailability(items.map((i) => i.id), availabilityDate)
+    fetchPropertiesAvailability(ids, dates.checkIn, dates.checkOut)
       .then((res) => {
-        if (cancelled) return;
-        const map: Record<number, number | null> = {};
-        res.items.forEach((it) => {
-          map[it.id] = it.roomsAvailable;
-        });
-        setAvailabilityMap(map);
+        if (!cancelled) setRooms(Object.fromEntries(res.items.map((item) => [item.id, { left: item.roomsAvailable, total: item.totalRooms }])));
       })
       .catch(() => {
-        if (!cancelled) setAvailabilityMap({});
+        // The cards then say nothing about these dates.
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [items, availabilityDate]);
+    return () => { cancelled = true; };
+  }, [items, dates]);
 
   // Derive the price slider bounds and currency from the real data. Recompute
   // only while no price filter is active so the bounds stay stable while dragging.
   useEffect(() => {
-    if (filters.minPrice || filters.maxPrice) return;
+    if (filters.minPrice || filters.maxPrice || filters.bedrooms || filters.extras.length || query.trim()) return;
     const prices = items.map((i) => i.basePrice).filter((p): p is number => typeof p === "number" && p > 0);
     if (prices.length === 0) return;
     setPriceCurrency(items.find((i) => i.currency)?.currency || "TZS");
     setPriceMin(Math.min(...prices));
     setPriceMax(Math.max(...prices));
-    setPricePoints(prices);
-  }, [items, filters.minPrice, filters.maxPrice]);
+    // Read when new results arrive; the filters are the ones those results came from.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items]);
 
-  // Count stays per property type, so each type chip shows what is available.
-  // Held stable while a type filter is active (it narrows the set).
+  // Which types exist at all, so the filters leave out the ones nobody has.
+  // Only the whole unfiltered list can say that.
   useEffect(() => {
-    if (filters.types.length) return;
+    if (countAdvancedFilters(filters) || region || query.trim() || !items.length || items.length < total) return;
     const counts: Record<string, number> = {};
     items.forEach((i) => {
       const t = String(i.type || "").toUpperCase();
       if (t) counts[t] = (counts[t] || 0) + 1;
     });
     setTypeCounts(counts);
-  }, [items, filters.types.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items]);
 
   function openProperty(property: PublicPropertyCard) {
-    navigation.navigate("PropertyDetail", { id: property.id, slug: property.slug, title: property.title });
+    navigation.navigate("PropertyDetail", { id: property.id, slug: property.slug, title: property.title, ...dates });
   }
 
   function openPicker(next: StayPicker) {
@@ -199,46 +193,53 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
     setPicker(next);
   }
 
+  function openFilters() {
+    Keyboard.dismiss();
+    takeTypedWords();
+    setFiltersVisible(true);
+  }
+
+  function finishSearch() {
+    Keyboard.dismiss();
+    takeTypedWords();
+    setSearching(false);
+  }
+
+  /** Turns what was typed into choices: "3 bedroom in Arusha" becomes that size and that region. */
+  function takeTypedWords() {
+    const words = readStayWords(query, REGIONS);
+    if (!words) return;
+    const next = applyStayWords(words, filters, region);
+    setFilters(next.filters);
+    setRegion(next.region);
+    setQuery(next.query);
+  }
+
   function clearAll() {
+    setSearching(false);
     setQuery("");
     setRegion("");
-    setAvailabilityDate("");
+    setDates(null);
     setFilters(DEFAULT_PROPERTY_FILTERS);
   }
 
-  const advancedCount = countAdvancedFilters(filters) - Number(filters.sort !== "newest");
+  const advancedCount = countAdvancedFilters(filters);
   const sortLabel = SORT_OPTIONS.find((s) => s.value === filters.sort)?.label ?? "Newest";
-  const dateOptions = [{ value: "", label: "Any date" }, ...buildDayOptions(7)];
-  const dateLabel = dateOptions.find((option) => option.value === availabilityDate)?.label ?? (availabilityDate || "Any date");
-  const hasFilters = Boolean(query.trim() || region || availabilityDate || advancedCount || filters.sort !== "newest");
+  const dateLabel = dates ? `${barDay(dates.checkIn)} to ${barDay(dates.checkOut)}` : "Any date";
+  const hasFilters = Boolean(query.trim() || region || dates || advancedCount || filters.sort !== "newest");
 
-  const activeChips: Array<{ key: string; label: string; onRemove: () => void }> = [];
-  filters.types.forEach((t) => {
-    const label = PROPERTY_TYPES.find((pt) => pt.value === t)?.label ?? t;
-    activeChips.push({
-      key: `type-${t}`,
-      label,
-      onRemove: () => setFilters((c) => ({ ...c, types: c.types.filter((x) => x !== t) }))
-    });
+  const looking = filterSentence(filters, region);
+  const priceLabel = filters.minPrice || filters.maxPrice
+    ? `${abbreviateAmount(filters.minPrice ? Number(filters.minPrice) : priceMin)} to ${abbreviateAmount(filters.maxPrice ? Number(filters.maxPrice) : priceMax)}${filters.maxPrice ? "" : "+"}${priceCurrency ? ` ${priceCurrency}` : ""}`
+    : "";
+
+  // With dates chosen, each card says what is free for them.
+  const nights = dates ? barNights(dates.checkIn, dates.checkOut) : 0;
+  const decoratedItems = !dates ? items : items.map((p) => {
+    if (p.matchedBedrooms != null) return checkedFor === dates ? { ...p, stayNote: stayNote(1, 1, nights) } : p;
+    const answer = rooms[p.id];
+    return answer ? { ...p, stayNote: stayNote(answer.left, answer.total, nights) } : p;
   });
-  if (filters.minPrice || filters.maxPrice) {
-    const lo = filters.minPrice ? Number(filters.minPrice) : priceMin;
-    const hi = filters.maxPrice ? Number(filters.maxPrice) : priceMax;
-    const priceLabel = `${abbreviateAmount(lo)} to ${abbreviateAmount(hi)}${filters.maxPrice ? "" : "+"}${priceCurrency ? ` ${priceCurrency}` : ""}`;
-    activeChips.push({
-      key: "price",
-      label: priceLabel,
-      onRemove: () => setFilters((c) => ({ ...c, minPrice: "", maxPrice: "" }))
-    });
-  }
-  if (filters.sort !== "newest") {
-    activeChips.push({ key: "sort", label: sortLabel, onRemove: () => setFilters((c) => ({ ...c, sort: "newest" })) });
-  }
-
-  // Merge rooms left onto the cards when a day is selected.
-  const decoratedItems = availabilityDate
-    ? items.map((p) => (p.id in availabilityMap ? { ...p, roomsAvailable: availabilityMap[p.id] } : p))
-    : items;
 
   // Motion lives only in a small featured strip, and only on the calm All view.
   const featured = !compact && !hasFilters && decoratedItems.length > 4 ? decoratedItems.slice(0, FEATURED_COUNT) : [];
@@ -266,91 +267,45 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
         </View>
       </View>
 
-      <View style={styles.searchPanel}>
-        <View style={styles.searchBar}>
-          <Search color={colors.primary} size={18} />
-          <TextInput
-            accessibilityLabel="Search by city or stay name"
-            placeholder="Search by city or stay name"
-            placeholderTextColor={colors.softText}
-            value={query}
-            onChangeText={setQuery}
-            returnKeyType="search"
-            autoCorrect={false}
-            style={styles.searchInput}
-          />
-          {query ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Clear search" onPress={() => setQuery("")} hitSlop={8} style={styles.searchClear}>
-              <X color={colors.mutedText} size={15} />
-            </Pressable>
-          ) : null}
-        </View>
-        <View style={styles.searchFields}>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Region, ${region || "Anywhere"}`}
-            onPress={() => openPicker("region")} style={styles.searchField}>
-            <MapPin color={colors.primary} size={16} />
-            <View style={styles.flex}>
-              <AppText variant="caption" tone="muted">Region</AppText>
-              <AppText variant="label" weight="semiBold" numberOfLines={1}>{region || "Anywhere"}</AppText>
-            </View>
-            <ChevronDown color={colors.primary} size={13} />
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Check rooms, ${dateLabel}`}
-            onPress={() => openPicker("date")} style={[styles.searchField, styles.dateField]}>
-            <CalendarDays color={colors.primary} size={16} />
-            <View style={styles.flex}>
-              <AppText variant="caption" tone="muted">Check rooms</AppText>
-              <AppText variant="label" weight="semiBold" numberOfLines={1}>{dateLabel}</AppText>
-            </View>
-            <ChevronDown color={colors.primary} size={13} />
-          </Pressable>
-        </View>
-      </View>
+      <StaySearchLine
+        open={searching}
+        onOpen={() => setSearching(true)}
+        onDone={finishSearch}
+        query={query}
+        onQuery={setQuery}
+        title={query.trim() ? `“${query.trim()}”` : `${looking}${region ? "" : ", anywhere"}`}
+        detail={[query.trim() && (region || advancedCount) ? looking : "", dateLabel, priceLabel].filter(Boolean).join(" · ")}
+        region={region}
+        date={dateLabel}
+        onRegion={() => openPicker("region")}
+        onDate={() => openPicker("date")}
+        filterCount={advancedCount}
+        onFilters={openFilters}
+      />
+
+      <StayTabs value={tabOf(filters)} onChange={(tab) => setFilters((now) => withTab(now, tab))} edge={edge} />
 
       <View style={styles.resultsBar}>
-        <AppText accessibilityRole="header" variant="bodySmall" weight="bold" style={styles.resultsLabel}>
-          {loading || error ? "Results" : `${total} ${total === 1 ? "stay" : "stays"}`}
+        <AppText accessibilityRole="header" accessibilityLiveRegion="polite" variant="label" tone="muted" style={styles.resultsLabel}>
+          {loading && items.length ? "Searching" : loading || error ? "" : `${total} ${total === 1 ? "stay" : "stays"}`}
         </AppText>
-        <View style={styles.resultActions}>
-          {hasFilters && activeChips.length === 0 ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="Reset search and filters" onPress={clearAll} style={styles.clearAllBtn}>
-              <AppText variant="caption" weight="bold" tone="primary">Reset</AppText>
-            </Pressable>
-          ) : null}
-          <Pressable accessibilityRole="button" onPress={() => { Keyboard.dismiss(); setFiltersVisible(true); }}
-            style={[styles.resultControl, advancedCount > 0 && styles.resultControlActive]}>
-            <SlidersHorizontal color={colors.primary} size={15} />
-            <AppText variant="caption" weight="bold" tone="primary">Filters{advancedCount ? ` (${advancedCount})` : ""}</AppText>
+        {hasFilters ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Clear search and filters" onPress={clearAll} style={styles.word}>
+            <AppText variant="label" weight="semiBold" tone="primary">Clear</AppText>
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Sort, ${sortLabel}`}
-            onPress={() => openPicker("sort")} style={styles.resultControl}>
-            <ArrowUpDown color={colors.primary} size={15} />
-            <AppText variant="caption" weight="semiBold" tone="primary">Sort</AppText>
-          </Pressable>
-        </View>
+        ) : null}
+        <Pressable accessibilityRole="button" accessibilityLabel={`Sort, ${sortLabel}`} onPress={() => openPicker("sort")} style={styles.word}>
+          <AppText variant="label" weight="semiBold" tone="primary">{sortLabel}</AppText>
+          <ChevronDown color={colors.primary} size={15} />
+        </Pressable>
       </View>
-
-      {activeChips.length > 0 ? (
-        <View style={styles.activeRow}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} keyboardShouldPersistTaps="handled">
-            {activeChips.map((chip) => (
-              <Pressable key={chip.key} accessibilityRole="button" accessibilityLabel={`Remove ${chip.label}`} onPress={chip.onRemove} style={styles.activeChip}>
-                <AppText variant="caption" weight="semiBold" tone="primary">{chip.label}</AppText>
-                <X color={colors.primary} size={13} />
-              </Pressable>
-            ))}
-          </ScrollView>
-          <Pressable accessibilityRole="button" accessibilityLabel="Reset search and filters" onPress={clearAll} style={styles.clearAllBtn}>
-            <AppText variant="caption" weight="bold" tone="primary">Reset</AppText>
-          </Pressable>
-        </View>
-      ) : null}
 
       {featured.length > 0 ? (
         <AppStack gap={2}>
           <AppText accessibilityRole="header" variant="bodySmall" weight="bold">Featured stays</AppText>
-          <PropertyRail items={featured} onCardPress={openProperty} systemCommission={systemCommission}
+          <PropertyRail edge={edge} items={featured} onCardPress={openProperty} systemCommission={systemCommission}
             savedIds={savedIds} onToggleSave={status === "authenticated" ? (property) => toggleSave(property.id) : undefined} />
+          <View style={styles.between}><SectionLine title="All stays" edge={edge} /></View>
         </AppStack>
       ) : null}
     </AppStack>
@@ -359,30 +314,18 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
   const empty =
     loading ? (
       <View style={styles.loading}>
-        <ActivityIndicator color={colors.primary} />
-        <AppText variant="bodySmall" tone="muted">
-          Loading verified stays...
-        </AppText>
+        <PageLoading label="Loading verified stays" />
       </View>
     ) : error ? (
-      <StateView title="Could not load stays" message={error} actionLabel="Try again" onAction={() => runSearch()} />
+      <LoadProblem what="Stays" message={error} onRetry={() => runSearch()} />
     ) : (
-      <View style={styles.empty}>
-        <SearchX color={colors.softText} size={26} />
-        <AppText variant="titleSm" weight="bold" style={styles.emptyCenter}>
-          No stays found
-        </AppText>
-        <AppText variant="bodySmall" tone="muted" style={styles.emptyCenter}>
-          {hasFilters ? "Try another region, or clear the filters." : "Please check back soon."}
-        </AppText>
-        {hasFilters ? (
-          <Pressable accessibilityRole="button" onPress={clearAll} hitSlop={8}>
-            <AppText variant="bodySmall" weight="semiBold" tone="primary">
-              Clear filters
-            </AppText>
-          </Pressable>
-        ) : null}
-      </View>
+      <StateView
+        Icon={SearchX}
+        title="No stays found"
+        message={hasFilters ? "Try another place, or clear the search." : "Please check back soon."}
+        actionLabel={hasFilters ? "Clear search" : undefined}
+        onAction={hasFilters ? clearAll : undefined}
+      />
     );
 
   return (
@@ -407,7 +350,10 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
             ListHeaderComponent={landscape ? null : header}
             ListHeaderComponentStyle={[styles.headerSpacing, compact && styles.headerSpacingCompact]}
             renderItem={({ item }) => (
+              // The last results stay in place while the next ones load, but do not pass for them.
+              <View needsOffscreenAlphaCompositing style={loading && styles.waiting} pointerEvents={loading ? "none" : "auto"}>
               <PropertyRail
+                edge={edge}
                 items={item}
                 autoRotate={false}
                 onCardPress={openProperty}
@@ -416,6 +362,7 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
                 onToggleSave={status === "authenticated" ? (property) => toggleSave(property.id) : undefined}
                 compact={compact}
               />
+              </View>
             )}
             ItemSeparatorComponent={() => <View style={styles.rowSeparator} />}
             ListEmptyComponent={empty}
@@ -428,16 +375,19 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
 
       {status === "authenticated" ? null : <GuestBottomNav active="Search" compact={compact} />}
 
-      {picker ? (
+      <CalendarRangeSheet visible={picker === "date"} title="Your dates" checkIn={dates?.checkIn ?? ""} checkOut={dates?.checkOut ?? ""}
+        onClose={() => setPicker(null)}
+        onClear={() => { setDates(null); setPicker(null); }}
+        onApply={(checkIn, checkOut) => { setDates({ checkIn, checkOut }); setPicker(null); }} />
+
+      {picker && picker !== "date" ? (
         <OptionPickerSheet
           visible
-          title={picker === "region" ? "Choose a region" : picker === "date" ? "Check rooms by date" : "Sort stays"}
-          subtitle={picker === "date" ? "See room counts on the stay cards for the selected date." : undefined}
-          options={picker === "region" ? REGION_OPTIONS : picker === "date" ? dateOptions : SORT_OPTIONS}
-          value={picker === "region" ? region : picker === "date" ? availabilityDate : filters.sort}
+          title={picker === "region" ? "Choose a region" : "Sort stays"}
+          options={picker === "region" ? REGION_OPTIONS : SORT_OPTIONS}
+          value={picker === "region" ? region : filters.sort}
           onSelect={(value) => {
             if (picker === "region") setRegion(value);
-            else if (picker === "date") setAvailabilityDate(value);
             else {
               const sort = SORT_OPTIONS.find((option) => option.value === value);
               if (sort) setFilters((current) => ({ ...current, sort: sort.value }));
@@ -450,15 +400,16 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
       <PropertyFiltersSheet
         visible={filtersVisible}
         value={filters}
+        region={region}
+        regions={REGIONS}
+        query={query}
         priceMin={priceMin}
         priceMax={priceMax}
         priceCurrency={priceCurrency}
-        prices={pricePoints}
         typeCounts={typeCounts}
-        // The live count is exact only over the whole set, before type or price narrowed it.
-        stays={items.length >= total && !filters.types.length && !filters.minPrice && !filters.maxPrice ? items : undefined}
-        onApply={(next) => {
+        onApply={(next, nextRegion) => {
           setFilters(next);
+          setRegion(nextRegion);
           setFiltersVisible(false);
         }}
         onClose={() => setFiltersVisible(false)}
@@ -515,6 +466,8 @@ const styles = StyleSheet.create({
   headerSpacingCompact: {
     marginBottom: spacing[3]
   },
+  between: { marginTop: spacing[3] },
+  waiting: { opacity: 0.3 },
   rowSeparator: {
     height: spacing[5]
   },
@@ -539,54 +492,13 @@ const styles = StyleSheet.create({
   },
   verification: { flexDirection: "row", alignItems: "center", gap: 4 },
   verificationText: { flexShrink: 1, fontSize: 11, lineHeight: 15 },
-  searchPanel: { borderWidth: 1, borderColor: colors.brand[100], borderRadius: radius.md, backgroundColor: colors.card, overflow: "hidden" },
-  searchBar: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[3], minHeight: 48 },
-  searchInput: { flex: 1, minWidth: 0, minHeight: 48, fontSize: 14, fontFamily: fonts.regular, color: colors.ink },
-  searchClear: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
-  searchFields: { flexDirection: "row", borderTopWidth: 1, borderColor: colors.brand[100], backgroundColor: colors.brand[50] },
-  searchField: { flex: 1, minWidth: 0, minHeight: 54, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing[2], paddingVertical: spacing[1] },
-  dateField: { borderLeftWidth: 1, borderColor: colors.brand[100] },
-  resultsBar: { flexDirection: "row", alignItems: "center", gap: spacing[2], flexWrap: "wrap" },
+  resultsBar: { flexDirection: "row", alignItems: "center", gap: spacing[3], marginVertical: -6 },
   resultsLabel: { flex: 1, minWidth: 62 },
-  resultActions: { flexDirection: "row", alignItems: "center", gap: 6 },
-  resultControl: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, borderColor: colors.border, backgroundColor: colors.card, borderWidth: 1, borderRadius: radius.sm },
-  resultControlActive: { borderColor: colors.brand[200], backgroundColor: colors.brand[50] },
-  activeRow: { flexDirection: "row", alignItems: "center", marginTop: -4 },
-  chipRow: { gap: 6, alignItems: "center" },
-  activeChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.brand[50],
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[1]
-  },
-  clearAllBtn: {
-    minHeight: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: spacing[2]
-  },
-  flex: {
-    flex: 1,
-    minWidth: 0
-  },
+  word: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 3 },
   loading: {
     alignItems: "center",
     justifyContent: "center",
     gap: spacing[3],
     padding: spacing[6]
-  },
-  empty: {
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing[2],
-    paddingVertical: spacing[10]
-  },
-  emptyCenter: {
-    textAlign: "center"
   }
 });

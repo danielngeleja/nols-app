@@ -1,140 +1,78 @@
-import { AppCard, AppStack, AppText, colors, radius, spacing } from "@nolsaf/native-ui";
+import { AppText, colors } from "@nolsaf/native-ui";
 import { LinearGradient } from "expo-linear-gradient";
-import { LoaderCircle, Power } from "lucide-react-native";
+import { MapPin, Power } from "lucide-react-native";
 import { useEffect, useRef } from "react";
-import { Animated, Easing, Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, View } from "react-native";
 
 type AvailabilitySwitchProps = {
   available: boolean;
   loading?: boolean;
+  locationState: "off" | "live" | "waiting" | "stale" | "error";
+  locationDetail: string;
   onToggle: (next: boolean) => void;
+  onRefreshLocation: () => void;
+  locationRefreshing?: boolean;
 };
 
-export function AvailabilitySwitch({ available, loading, onToggle }: AvailabilitySwitchProps) {
+export function AvailabilitySwitch({ available, loading = false, locationState, locationDetail, onToggle, onRefreshLocation, locationRefreshing = false }: AvailabilitySwitchProps) {
+  const entrance = useRef(new Animated.Value(0)).current;
   const pulse = useRef(new Animated.Value(0)).current;
-  const spin = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (!available || loading) {
-      pulse.setValue(0);
-      return undefined;
-    }
-
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 2200, easing: Easing.out(Easing.ease), useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0, duration: 0, useNativeDriver: true })
-      ])
-    );
-    animation.start();
-    return () => animation.stop();
-  }, [available, loading, pulse]);
+    Animated.timing(entrance, { toValue: 1, duration: 380, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [entrance]);
 
   useEffect(() => {
-    if (!loading) {
-      spin.setValue(0);
-      return undefined;
-    }
-
-    const animation = Animated.loop(
-      Animated.timing(spin, { toValue: 1, duration: 800, easing: Easing.linear, useNativeDriver: true })
-    );
+    if (locationState !== "live") { pulse.setValue(0); return; }
+    const animation = Animated.loop(Animated.sequence([
+      Animated.timing(pulse, { toValue: 1, duration: 1400, easing: Easing.out(Easing.ease), useNativeDriver: true }),
+      Animated.timing(pulse, { toValue: 0, duration: 0, useNativeDriver: true })
+    ]));
     animation.start();
     return () => animation.stop();
-  }, [loading, spin]);
+  }, [locationState, pulse]);
 
-  const pulseScale = pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.6] });
-  const pulseOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.35, 0] });
-  const spinRotate = spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
-
-  return (
-    <AppCard tone={available ? "brand" : "default"} style={styles.card}>
-      <View style={styles.row}>
-        <AppStack gap={1} style={styles.text}>
-          <AppText variant="title" weight="bold" tone={available ? "inverse" : "default"}>
-            {available ? "You're online" : "You're offline"}
-          </AppText>
-          <AppText variant="bodySmall" tone={available ? "inverse" : "muted"}>
-            {available ? "Sharing your location for nearby trip requests." : "Go online to share your location and receive trips."}
-          </AppText>
-        </AppStack>
-
-        <Pressable accessibilityRole="button" disabled={loading} onPress={() => onToggle(!available)} style={styles.buttonWrap}>
-          {available && !loading ? (
-            <Animated.View style={[styles.pulseRing, { transform: [{ scale: pulseScale }], opacity: pulseOpacity }]} />
-          ) : null}
-
-          {available ? (
-            <LinearGradient colors={["#02665e", "#0b7a71", "#35a79c"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.toggleCircle}>
-              {loading ? (
-                <Animated.View style={{ transform: [{ rotate: spinRotate }] }}>
-                  <LoaderCircle color={colors.white} size={20} />
-                </Animated.View>
-              ) : (
-                <Power color={colors.white} size={20} />
-              )}
-            </LinearGradient>
-          ) : (
-            <View style={[styles.toggleCircle, styles.toggleCircleOff]}>
-              {loading ? (
-                <Animated.View style={{ transform: [{ rotate: spinRotate }] }}>
-                  <LoaderCircle color={colors.primary} size={20} />
-                </Animated.View>
-              ) : (
-                <Power color={colors.primary} size={20} />
-              )}
-            </View>
-          )}
+  return <Animated.View style={{ opacity: entrance, transform: [{ translateY: entrance.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }}>
+    <LinearGradient colors={["#143d48", "#08675f"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.panel}>
+      <View style={styles.topRow}>
+        <View style={styles.copy}>
+          <View style={styles.statusLine}><View style={[styles.statusDot, available && styles.onlineDot]} /><AppText variant="caption" weight="bold" style={styles.eyebrow}>{available ? "ONLINE" : "OFFLINE"}</AppText></View>
+          <AppText variant="titleSm" weight="bold" style={styles.title}>{available ? "Available for trips" : "You're offline"}</AppText>
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel={available ? "Go offline" : "Go online"} accessibilityState={{ disabled: loading, busy: loading }} disabled={loading} onPress={() => onToggle(!available)} style={({ pressed }) => [styles.toggle, pressed && styles.pressed]}>
+          {loading ? <ActivityIndicator color={colors.primary} size="small" /> : <Power color={colors.primary} size={17} />}
+          <AppText variant="caption" weight="bold" style={styles.toggleText}>{loading ? "Saving" : available ? "Go offline" : "Go online"}</AppText>
         </Pressable>
       </View>
-    </AppCard>
-  );
+      <View style={styles.locationLine}>
+        <View style={styles.locationIcon}>
+          {locationState === "live" ? <Animated.View style={[styles.pulse, { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.5, 0] }), transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 2] }) }] }]} /> : null}
+          <MapPin color={locationState === "live" ? "#9ff0d0" : "#bdd8d5"} size={15} />
+        </View>
+        <AppText variant="caption" style={[styles.locationText, locationState === "live" && styles.locationLive]} numberOfLines={2}>{locationDetail}</AppText>
+        {available && locationState !== "live" ? <Pressable accessibilityRole="button" accessibilityLabel="Retry location sharing" disabled={locationRefreshing} onPress={onRefreshLocation} style={styles.retry}>{locationRefreshing ? <ActivityIndicator color={colors.white} size="small" /> : <AppText variant="caption" weight="bold" style={styles.retryText}>Retry</AppText>}</Pressable> : null}
+      </View>
+    </LinearGradient>
+  </Animated.View>;
 }
 
 const styles = StyleSheet.create({
-  card: {
-    width: "100%"
-  },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[3]
-  },
-  text: {
-    flex: 1,
-    minWidth: 0
-  },
-  buttonWrap: {
-    width: 52,
-    height: 52,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  pulseRing: {
-    position: "absolute",
-    width: 52,
-    height: 52,
-    borderRadius: radius.full,
-    backgroundColor: "rgba(52,211,153,0.45)"
-  },
-  toggleCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#02665e",
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 4
-  },
-  toggleCircleOff: {
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    shadowOpacity: 0,
-    elevation: 0
-  }
+  panel: { borderRadius: 13, paddingHorizontal: 16, paddingVertical: 14, gap: 12 },
+  topRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  copy: { flex: 1, minWidth: 0, gap: 4 },
+  statusLine: { flexDirection: "row", alignItems: "center", gap: 6 },
+  statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#eec688" },
+  onlineDot: { backgroundColor: "#9ff0d0" },
+  eyebrow: { color: "#c6e5df", fontSize: 9, letterSpacing: 1 },
+  title: { color: colors.white, fontSize: 20, lineHeight: 23 },
+  toggle: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minWidth: 91, height: 37, paddingHorizontal: 9, borderRadius: 8, backgroundColor: colors.white },
+  toggleText: { color: colors.primary, fontSize: 11 },
+  pressed: { opacity: 0.82 },
+  locationLine: { flexDirection: "row", alignItems: "center", gap: 8, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.19)", paddingTop: 10 },
+  locationIcon: { width: 17, height: 17, alignItems: "center", justifyContent: "center" },
+  pulse: { position: "absolute", width: 14, height: 14, borderRadius: 7, backgroundColor: "#9ff0d0" },
+  locationText: { flex: 1, color: "#c8e2de", lineHeight: 16 },
+  locationLive: { color: "#e8fff5" },
+  retry: { paddingHorizontal: 7, paddingVertical: 5, borderRadius: 5, borderWidth: 1, borderColor: "rgba(255,255,255,0.38)" },
+  retryText: { color: colors.white }
 });

@@ -1,6 +1,6 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { AppCard, AppStack, AppText, colors, spacing, StateView } from "@nolsaf/native-ui";
-import { Calendar, History, ListChecks, Star } from "lucide-react-native";
+import { AppStack, AppText, colors, SafeScreen, spacing, StateView } from "@nolsaf/native-ui";
+import { Calendar, ChevronRight, History, ListChecks, Route, Star } from "lucide-react-native";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 
@@ -59,30 +59,36 @@ export function TripsScreen({ navigation }: Props) {
   }, [load]);
 
   return (
-    <View style={styles.root}>
+    <SafeScreen scroll={false} padded={false} contentStyle={styles.root}>
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load("refresh")} tintColor={colors.primary} colors={[colors.primary]} />}
       >
-        <AppText variant="title" weight="bold">
-          Trips
-        </AppText>
+        <View style={styles.pageHeading}>
+          <AppText variant="title" weight="bold">Trips</AppText>
+          <AppText variant="caption" tone="muted">Your work and upcoming journeys</AppText>
+        </View>
+
+        <Pressable accessibilityRole="button" onPress={() => navigation.navigate("ScheduledTrips")} style={styles.scheduledLink}>
+          <View style={styles.scheduledIcon}><Calendar color={colors.primary} size={21} /></View>
+          <View style={styles.scheduledText}>
+            <AppText variant="bodySmall" weight="bold">Scheduled trips</AppText>
+            <AppText variant="caption" tone="muted">Browse available trips and track your bids</AppText>
+          </View>
+          <ChevronRight color={colors.primary} size={19} />
+        </Pressable>
 
         <View style={styles.quickLinksRow}>
-          {QUICK_LINKS.map((link) => (
+          {QUICK_LINKS.filter((link) => link.key !== "ScheduledTrips").map((link) => (
             <Pressable
               key={link.key}
               accessibilityRole="button"
               onPress={() => navigation.navigate(link.key)}
-              style={styles.quickLinkWrap}
+              style={styles.quickLink}
             >
-              <AppCard style={styles.quickLinkCard}>
-                <View style={styles.quickLinkIcon}>{link.icon(colors.primary)}</View>
-                <AppText variant="caption" weight="bold" style={styles.quickLinkLabel}>
-                  {link.label}
-                </AppText>
-              </AppCard>
+              {link.icon(colors.primary)}
+              <AppText variant="caption" weight="bold">{link.label}</AppText>
             </Pressable>
           ))}
         </View>
@@ -97,7 +103,11 @@ export function TripsScreen({ navigation }: Props) {
           ) : error ? (
             <StateView title="Could not load trips" message={error} actionLabel="Try again" onAction={() => load()} />
           ) : trips.length === 0 ? (
-            <StateView title="No trips need your attention" message="New and assigned trips will show up here." />
+            <View style={styles.emptyState}>
+              <View style={styles.emptyIcon}><Route color={colors.primary} size={23} /></View>
+              <AppText variant="bodySmall" weight="bold">No active trips</AppText>
+              <AppText variant="caption" tone="muted" style={styles.emptyCopy}>New assignments will appear here. Check scheduled trips for trips open to bid on.</AppText>
+            </View>
           ) : (
             <AppStack gap={2}>
               {trips.map((trip) => (
@@ -118,7 +128,7 @@ export function TripsScreen({ navigation }: Props) {
         </AppStack>
       </ScrollView>
       <DriverBottomNav active="Trips" />
-    </View>
+    </SafeScreen>
   );
 }
 
@@ -128,31 +138,21 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface
   },
   scrollContent: {
-    gap: spacing[4],
-    padding: spacing[4],
+    gap: spacing[3],
+    paddingHorizontal: spacing[4],
+    paddingTop: spacing[2],
     paddingBottom: spacing[8]
   },
+  pageHeading: { gap: 2, paddingBottom: spacing[2] },
+  scheduledLink: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14, backgroundColor: colors.brand[50], borderWidth: 1, borderColor: colors.brand[100], borderRadius: 14 },
+  scheduledIcon: { width: 40, height: 40, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: colors.white },
+  scheduledText: { flex: 1, minWidth: 0, gap: 2 },
   quickLinksRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing[3]
+    gap: spacing[2]
   },
-  quickLinkWrap: {
-    width: "47%"
-  },
-  quickLinkCard: {
-    gap: spacing[2],
-    alignItems: "flex-start"
-  },
-  quickLinkIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50]
-  },
-  quickLinkLabel: {
-    flexShrink: 1
-  }
+  quickLink: { flex: 1, minWidth: 0, alignItems: "center", gap: 7, paddingVertical: 13, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, borderRadius: 12 },
+  emptyState: { alignItems: "center", gap: 7, paddingVertical: 30, paddingHorizontal: 18, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, borderRadius: 14 },
+  emptyIcon: { width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: colors.brand[50], marginBottom: 3 },
+  emptyCopy: { textAlign: "center", lineHeight: 20 }
 });

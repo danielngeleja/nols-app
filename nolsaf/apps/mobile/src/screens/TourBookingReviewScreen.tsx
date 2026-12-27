@@ -11,10 +11,12 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { ArrowRight, BedDouble, CalendarDays, Check, ChevronRight, ExternalLink, Minus, Plane, Plus, ShieldCheck } from "lucide-react-native";
 import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from "react-native";
+import { Linking, Pressable, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
 import {
+  LoadProblem,
+  PageLoading,
   AmountText,
   AppButton,
   AppCard,
@@ -26,8 +28,7 @@ import {
   PhoneNumberField,
   RemoteImage,
   SafeScreen,
-  ScreenHeader,
-  StateView
+  ScreenHeader
 } from "../components";
 import { tripLength } from "../components/tripInsights";
 import { ApiError } from "../lib/apiClient";
@@ -361,7 +362,7 @@ export function TourBookingReviewScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Book your trip" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
-          <ActivityIndicator color={colors.primary} />
+          <PageLoading label="Loading your trip" />
         </View>
       </SafeScreen>
     );
@@ -372,7 +373,7 @@ export function TourBookingReviewScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Book your trip" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
-          <StateView title="Could not load tour" message={loadError || "Tour package not found."} actionLabel="Try again" onAction={load} />
+          <LoadProblem what="This tour" message={loadError || "Tour package not found."} onRetry={load} />
         </View>
       </SafeScreen>
     );

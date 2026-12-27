@@ -646,6 +646,7 @@ export type ProfileDocument = {
 
 export type DriverProfile = {
   id: number;
+  driverVerificationCode?: string | null;
   role: string;
   email: string;
   emailVerifiedAt?: string | null;
@@ -778,15 +779,26 @@ export type PaymentMethodsResponse = {
   };
 };
 
-export type UpdatePayoutsBody = Partial<{
-  bankAccountName: string | null;
-  bankName: string | null;
-  bankAccountNumber: string | null;
-  bankBranch: string | null;
-  mobileMoneyProvider: string | null;
-  mobileMoneyNumber: string | null;
-  payoutPreferred: "BANK" | "MOBILE_MONEY";
-}>;
+export type PayoutDestinationBody =
+  | { payoutPreferred: "BANK"; bankAccountName: string; bankName: string; bankAccountNumber: string; bankBranch: string }
+  | { payoutPreferred: "MOBILE_MONEY"; mobileMoneyProvider: string; mobileMoneyNumber: string };
+
+export type SavedPayoutDestinationResponse = {
+  ok: true;
+  data: { destination: null | { id: number; type: "BANK" | "MOBILE_MONEY"; provider: string; accountName: string; accountNumber: string; isVerified: boolean } };
+};
+
+export type VerifyPayoutResponse = {
+  ok: true;
+  data: {
+    challengeToken: string;
+    expiresAt: string;
+    destination: { type: "BANK" | "MOBILE_MONEY"; provider: string; accountName: string; accountNumber: string; currency: "TZS" };
+  };
+  message?: string;
+};
+
+export type UpdatePayoutsBody = { challengeToken: string };
 
 export type UpdatePayoutsResponse = {
   ok: true;
@@ -817,6 +829,14 @@ export type LicenseInfo = {
   url: string | null;
   number: string | null;
   expires: string | null;
+  status?: DocumentStatus | null;
+};
+
+export type DriverContractInfo = {
+  available: boolean;
+  url: string | null;
+  status: "APPROVED" | "PENDING" | "REJECTED" | "NOT_AVAILABLE";
+  updatedAt: string | null;
 };
 
 export type TwoFactorStatus = {

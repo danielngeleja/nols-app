@@ -1,3 +1,5 @@
+import type { TourStop } from "./tourStops";
+
 export type PublicItineraryEvent = {
   id?: string | number;
   startTime?: string;
@@ -246,6 +248,10 @@ export type FeaturedTourOperator = {
   lowestPricePerPerson: number | null;
   image: string | null;
   images: string[];
+  /** For the home page: destinations and trips only, unless the operator has no such photo. */
+  cardPhotos: string[];
+  /** Where the tours go, each place once with its cheapest tour. */
+  stops: TourStop[];
   services: string[];
   confidenceScore: number | null;
   averageRating: number | null;

@@ -1,8 +1,9 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { AppButton, AppCard, AppStack, AppText, colors, radius, spacing, StateView, StatusBadge } from "@nolsaf/native-ui";
-import { ArrowLeft } from "lucide-react-native";
+import { ArrowLeft, ShieldCheck } from "lucide-react-native";
 import { useCallback, useEffect, useState } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth/AuthProvider";
 import { fetchProfile } from "../driver/driverApi";
@@ -47,7 +48,7 @@ export function InsuranceScreen({ navigation }: Props) {
   }, [load]);
 
   return (
-    <View style={styles.root}>
+    <SafeAreaView style={styles.root}>
       <View style={styles.headerRow}>
         <Pressable accessibilityRole="button" onPress={() => navigation.goBack()} style={styles.backButton}>
           <ArrowLeft color={colors.ink} size={22} />
@@ -63,35 +64,35 @@ export function InsuranceScreen({ navigation }: Props) {
         ) : error ? (
           <StateView title="Could not load insurance" message={error} actionLabel="Try again" onAction={() => load()} />
         ) : insuranceDoc ? (
-          <AppCard>
-            <AppStack gap={3}>
-              <View style={styles.row}>
-                <AppText variant="bodySmall" tone="muted">
-                  Status
-                </AppText>
+          <AppCard style={styles.documentCard}>
+            <AppStack gap={4}>
+              <View style={styles.documentHeader}>
+                <View style={styles.documentIcon}><ShieldCheck color={colors.primary} size={22} /></View>
+                <View style={styles.documentTitle}>
+                  <AppText variant="bodySmall" weight="bold">Vehicle insurance</AppText>
+                  <AppText variant="caption" tone="muted">Document on your driver account</AppText>
+                </View>
                 <StatusBadge status={DOCUMENT_STATUS_TONE[insuranceDoc.status]} label={insuranceDoc.status} />
               </View>
-              <View style={styles.row}>
-                <AppText variant="bodySmall" tone="muted">
-                  Uploaded
-                </AppText>
-                <AppText variant="bodySmall" weight="bold">
-                  {formatDate(insuranceDoc.createdAt)}
-                </AppText>
+              <View style={styles.details}>
+                <View style={styles.row}>
+                  <AppText variant="caption" tone="muted">Uploaded</AppText>
+                  <AppText variant="bodySmall" weight="bold">{formatDate(insuranceDoc.createdAt)}</AppText>
+                </View>
               </View>
               {insuranceDoc.reason ? (
                 <AppText variant="caption" tone="danger">
                   {insuranceDoc.reason}
                 </AppText>
               ) : null}
-              <AppButton title="View insurance document" variant="secondary" onPress={() => Linking.openURL(insuranceDoc.url)} />
+              <AppButton title="View insurance document" variant="secondary" onPress={() => navigation.navigate("WebPage", { title: "Vehicle insurance", url: insuranceDoc.url })} />
             </AppStack>
           </AppCard>
         ) : (
           <StateView title="No insurance document yet" message="You can upload your insurance document from your Profile." />
         )}
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -105,12 +106,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing[3],
     paddingHorizontal: spacing[4],
-    paddingTop: spacing[4]
+    paddingTop: spacing[2],
+    paddingBottom: spacing[2]
   },
   backButton: {
     width: 44,
     height: 44,
-    borderRadius: radius.full,
+    borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.white,
@@ -127,5 +129,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: spacing[2]
-  }
+  },
+  documentCard: { borderRadius: 14 },
+  documentHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
+  documentIcon: { width: 42, height: 42, borderRadius: 10, backgroundColor: colors.brand[50], alignItems: "center", justifyContent: "center" },
+  documentTitle: { flex: 1, minWidth: 0, gap: 2 },
+  details: { borderTopWidth: 1, borderTopColor: colors.border, gap: 13, paddingTop: 14 }
 });

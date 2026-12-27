@@ -44,6 +44,12 @@ export type LongStayDetails = LongStayRate & {
   inspectionReport: LongStayInspectionReport;
 };
 
+/** One unit type let by the month, on its own rent and dates. `room` is empty for the whole place. */
+type MonthlyOption = Pick<LongStayDetails, "monthlyRent" | "depositAmount" | "minimumLeasePrice" | "availableFrom" | "availableNow" | "reserved" | "open"> & {
+  room?: { code: string; label: string; total: number; monthly: number } | null;
+};
+export type MonthlyOffer = LongStayDetails & Pick<MonthlyOption, "room"> & { options?: MonthlyOption[] };
+
 export type PublicPropertyCard = {
   id: number;
   slug: string;
@@ -60,17 +66,26 @@ export type PublicPropertyCard = {
   /** Optional gallery. The list endpoint usually sends one image; when more are
    *  present the card auto slides through them. */
   images?: string[] | null;
-  /** Rooms available for the selected day. Set only when a date filter is
-   *  active; null means sold out, undefined means no date chosen. */
-  roomsAvailable?: number | null;
+  /** What the chosen dates mean for this place. Set only when dates are chosen and it was checked. */
+  stayNote?: { words: string; free: boolean } | null;
+  /** What guests gave it, or null while it has no review. */
+  rating?: { average: number; count: number } | null;
   services: unknown;
   basePrice: number | null;
   currency: string | null;
   maxGuests: number | null;
   totalBedrooms: number | null;
   totalBathrooms: number | null;
+  /** Every size this place lets, in bedrooms; 0 is a private room. */
+  bedroomSizes?: number[] | null;
+  /** The size that was searched for; basePrice is then that size's own price. */
+  matchedBedrooms?: number | null;
   rentalMode?: RentalMode;
   longStay?: (LongStayRate & { inspected: boolean }) | null;
+  /** A nightly place that is also let by the month. */
+  monthly?: (LongStayRate & { inspected: boolean }) | null;
+  /** Which of the two this search is about. */
+  stayView?: "night" | "month";
 };
 
 export type RoomSpec = {
@@ -128,7 +143,9 @@ export type PublicPropertyDetail = {
   services: unknown;
   roomsSpec: RoomSpec[];
   rentalMode?: RentalMode;
-  longStay?: LongStayDetails | null;
+  longStay?: MonthlyOffer | null;
+  /** A nightly place that is also let by the month. */
+  monthly?: MonthlyOffer | null;
   /**
    * Link to the property's public read-only NRMS menu preview. Present only
    * when NRMS is active on the property and the owner turned the public menu
@@ -184,6 +201,8 @@ export type PropertyListResponse = {
   total: number;
   page: number;
   pageSize: number;
+  /** Places per size, when asked with sizes: 1. */
+  sizes?: Record<string, number>;
   warning?: string;
 };
 
@@ -199,6 +218,14 @@ export type PropertySearchParams = {
   maxPrice?: number;
   rentCurrency?: "TZS" | "USD";
   minBedrooms?: number;
+  /** Nightly homes: "0" a private room, "1" to "3" exactly, "4" four or more. */
+  bedrooms?: string;
+  sizes?: 1;
+  /** Only places with a room free for every night. */
+  checkIn?: string;
+  checkOut?: string;
+  /** Comma separated service names every result must have. */
+  services?: string;
   leaseMonths?: number;
   furnishing?: "FURNISHED" | "SEMI" | "UNFURNISHED";
   inspectedOnly?: boolean;

@@ -62,6 +62,7 @@ export type NolScopeEstimateResult = {
     accommodation: NolScopeBreakdownItem;
     tips: NolScopeBreakdownItem;
     travelInsurance: NolScopeBreakdownItem;
+    governmentCharges?: NolScopeBreakdownItem;
     serviceCharge: NolScopeBreakdownItem & { percent?: number };
   };
   totalMin: number;
@@ -144,9 +145,11 @@ export async function fetchNolScopeActivities(destinationCode: string) {
     .filter((row: NolScopeActivity) => row.code && row.name);
 }
 
-export function createNolScopeEstimate(input: NolScopeEstimateInput) {
+/** With a token the estimate is kept in the traveller's account; without one it stays anonymous. */
+export function createNolScopeEstimate(input: NolScopeEstimateInput, token?: string | null) {
   return apiRequest<NolScopeEstimateResult>("/api/public/nolscope/estimate", {
     method: "POST",
+    token: token ?? undefined,
     body: input
   });
 }

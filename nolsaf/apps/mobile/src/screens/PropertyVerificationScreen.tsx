@@ -1,9 +1,9 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { AlertTriangle, BadgeCheck, CalendarCheck, Lock, MapPin, ShieldCheck, UserCheck } from "lucide-react-native";
 
-import { AppButton, AppCard, AppStack, AppText, NolsafLogoMark, SafeScreen, ScreenHeader } from "../components";
+import { PageLoading, AppButton, AppCard, AppStack, AppText, NolsafLogoMark, SafeScreen, ScreenHeader } from "../components";
 import { RootStackParamList } from "../navigation/types";
 import { fetchPropertyVerification, PropertyVerificationCertificate } from "../properties";
 import { colors, radius, spacing } from "../theme";
@@ -87,10 +87,7 @@ export function PropertyVerificationScreen({ navigation, route }: Props) {
 
         {state.status === "loading" ? (
           <AppCard style={styles.centerCard}>
-            <ActivityIndicator color={colors.primary} />
-            <AppText variant="bodySmall" weight="bold" tone="muted">
-              Verifying property certificate
-            </AppText>
+            <PageLoading label="Verifying property certificate" />
           </AppCard>
         ) : state.status === "invalid" ? (
           <InvalidView reason={state.reason} onRetry={token ? load : undefined} />

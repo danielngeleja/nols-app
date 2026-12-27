@@ -1,7 +1,7 @@
 import * as Clipboard from "expo-clipboard";
 import { Copy, Printer, ReceiptText, TicketCheck, X } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { getErrorMessage } from "../lib/apiClient";
 import { colors, radius, spacing } from "../theme";
@@ -9,6 +9,8 @@ import { fetchCustomerTourReceipt, fetchCustomerTourReceiptHtml, fetchCustomerTo
 import { AmountText } from "./AmountText";
 import { AppButton } from "./AppButton";
 import { AppText } from "./AppText";
+import { LoadProblem } from "./LoadProblem";
+import { PageLoading } from "./PageLoading";
 import { SheetModal, useSheetBottomInset } from "./SheetModal";
 
 type TourDoc = { kind: "voucher"; data: TourVoucher } | { kind: "receipt"; data: TourReceipt };
@@ -112,15 +114,9 @@ export function TourBookingDocumentSheet({ kind, token, booking, onClose }: {
           </View>
           <ScrollView contentContainerStyle={styles.body}>
             {error ? (
-              <>
-                <AppText variant="bodySmall" tone="danger" accessibilityLiveRegion="polite">{error}</AppText>
-                <AppButton title="Try again" variant="secondary" onPress={() => setAttempt((n) => n + 1)} />
-              </>
+              <LoadProblem what={kind === "voucher" ? "Your voucher" : "Your receipt"} message={error} onRetry={() => setAttempt((n) => n + 1)} />
             ) : !document ? (
-              <View style={styles.loading}>
-                <ActivityIndicator color={colors.primary} />
-                <AppText variant="bodySmall" tone="muted">Loading your {kind}…</AppText>
-              </View>
+              <PageLoading label={`Loading your ${kind}`} />
             ) : (
               <>
                 {voucher && status ? (
@@ -179,7 +175,6 @@ const styles = StyleSheet.create({
   close: { alignItems: "center", justifyContent: "center", width: 44, height: 44 },
   flex: { flex: 1, minWidth: 0 },
   body: { padding: spacing[4], gap: spacing[3] },
-  loading: { flexDirection: "row", alignItems: "center", gap: spacing[2], minHeight: 44 },
   summary: { alignItems: "center", backgroundColor: colors.brand[50], borderRadius: radius.sm, padding: spacing[3], gap: spacing[1] },
   qr: { width: 146, height: 146, marginVertical: spacing[2] },
   code: { textAlign: "center", marginTop: spacing[2] },

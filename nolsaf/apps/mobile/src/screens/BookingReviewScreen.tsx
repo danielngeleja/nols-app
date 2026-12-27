@@ -12,7 +12,7 @@ import {
   XCircle
 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Image, Pressable, StyleSheet, View } from "react-native";
+import { Image, Pressable, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
 import {
@@ -24,6 +24,8 @@ import {
   type GuestSex
 } from "../bookings";
 import {
+  LoadProblem,
+  PageLoading,
   AppButton,
   AppCard,
   AppInput,
@@ -33,7 +35,6 @@ import {
   CalendarRangeSheet,
   SafeScreen,
   ScreenHeader,
-  StateView,
   StayPrice,
   TransportBundle,
   type TransportSelection
@@ -152,7 +153,7 @@ function LockedField({ label, value }: { label: string; value: string }) {
 
 export function BookingReviewScreen({ navigation, route }: Props) {
   const { token, user } = useAuth();
-  const { currency: displayCurrency, tzsPerUnit } = useCurrency();
+  const { currency: displayCurrency, tzsPerUnit, ratesStale } = useCurrency();
   const { propertyId, propertySlug, propertyTitle } = route.params;
 
   const [loading, setLoading] = useState(true);
@@ -415,7 +416,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
     }
 
     if (transport.include && !transport.ready) {
-      setError("Please complete the ride details, or turn off the ride add on.");
+      setError("Please finish the ride steps, or slide back to No ride.");
       return;
     }
 
@@ -492,7 +493,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Review booking" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
-          <ActivityIndicator color={colors.primary} />
+          <PageLoading label="Loading your booking" />
         </View>
       </SafeScreen>
     );
@@ -503,7 +504,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
       <SafeScreen scroll={false}>
         <ScreenHeader title="Review booking" onBack={() => navigation.goBack()} />
         <View style={styles.center}>
-          <StateView title="Could not load" message={loadError || "Stay not found."} actionLabel="Try again" onAction={load} />
+          <LoadProblem what="This stay" message={loadError || "Stay not found."} onRetry={load} />
         </View>
       </SafeScreen>
     );
@@ -855,6 +856,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
           defaultArrivalDate={checkIn || undefined}
           available={rideGate.enabled}
           unavailableReason={rideGate.reason}
+          format={formatStayAmount}
           onChange={onTransportChange}
         />
 
@@ -919,7 +921,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
                 </View>
                 <AppText variant="caption" tone="soft">
                   {isTzsStay && displayCurrency !== "TZS"
-                    ? `Charged in TZS: ${formatCurrency(total, "TZS")}.`
+                    ? `Charged in TZS: ${formatCurrency(total, "TZS")}.${ratesStale ? ` We could not refresh the exchange rate, so the ${displayCurrency} amount may be a little different.` : ""}`
                     : "You pay this securely on the next step."}
                 </AppText>
               </>

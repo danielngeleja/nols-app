@@ -1,16 +1,16 @@
 import { DefaultTheme, NavigationContainer, useNavigationContainerRef } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
-import { colors } from "@nolsaf/native-ui";
+import { colors, recordScreen } from "@nolsaf/native-ui";
 import { useEffect } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
 import { getDriverGateState } from "../auth/driverGate";
 import {
   ActionRequiredScreen,
-  IncompleteOnboardingScreen,
   PendingReviewScreen,
   RejectedScreen,
-  SuspendedScreen
+  SuspendedScreen,
+  TerminatedScreen
 } from "../screens/gate";
 import { AccountScreen } from "../screens/AccountScreen";
 import { BonusScreen } from "../screens/BonusScreen";
@@ -81,7 +81,8 @@ export function AppNavigator() {
   }, [ready, token]);
 
   return (
-    <NavigationContainer ref={navigationRef} theme={navigationTheme}>
+    <NavigationContainer ref={navigationRef} theme={navigationTheme}
+      onReady={() => recordScreen(navigationRef.getCurrentRoute()?.name)} onStateChange={() => recordScreen(navigationRef.getCurrentRoute()?.name)}>
       {ready ? <TripOfferProvider navigationRef={navigationRef} /> : null}
       <ActiveTripTracker enabled={ready} />
       <Stack.Navigator
@@ -130,9 +131,7 @@ export function AppNavigator() {
             {gateState === "action_required" ? <Stack.Screen name="Home" component={ActionRequiredScreen} /> : null}
             {gateState === "rejected" ? <Stack.Screen name="Home" component={RejectedScreen} /> : null}
             {gateState === "suspended" ? <Stack.Screen name="Home" component={SuspendedScreen} /> : null}
-            {gateState === "incomplete_onboarding" ? (
-              <Stack.Screen name="Home" component={IncompleteOnboardingScreen} />
-            ) : null}
+            {gateState === "terminated" ? <Stack.Screen name="Home" component={TerminatedScreen} /> : null}
           </>
         ) : (
           <>

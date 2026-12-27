@@ -10,14 +10,14 @@ export function SuspendedScreen() {
 
   return (
     <GateScreen
-      icon={<Ban color={colors.danger} size={28} />}
-      title="Your account is suspended"
-      message="Your driver account has been temporarily suspended. Please contact our support team for help resolving this."
+      icon={<Ban color={colors.danger} size={24} />}
+      title="Account temporarily suspended"
+      message="Your driver account is under review. Contact NoLSAF support if you believe this is an error."
       primaryAction={{
         label: "Contact support",
         onPress: () => void Linking.openURL("mailto:support@nolsaf.com")
       }}
-      secondaryAction={{ label: "Log out", onPress: () => void signOut() }}
+      secondaryAction={{ label: "Sign out", onPress: () => void signOut() }}
     />
   );
 }
