@@ -1,7 +1,8 @@
 // apps/api/src/routes/admin.bookings.ts
 import { Router } from "express";
 import { prisma } from "@nolsaf/prisma";
-import { requireAuth, requireRole } from "../middleware/auth";
+import { requireAuth, requireRole, blockImpersonated } from "../middleware/auth";
+import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
 import type { RequestHandler } from 'express';
 import { generateReadableCode, hashCode } from "../lib/codes";
 import { audit } from "../lib/audit";
@@ -24,7 +25,7 @@ import { classifyBookingAttempt } from "../lib/bookingAttemptState.js";
 import { bookingsInNeed, doorsFor, ownerCodeHabit } from "../lib/bookingDoor.js";
 import { bookingPulse, MOMENTS, momentWhere } from "../lib/bookingPulse.js";
 import { plainCell } from "../lib/csv.js";
-import { registerRelocation } from "../lib/bookingRelocation.js";
+import { registerRelocation, caseHistory } from "../lib/bookingRelocation.js";
 
 export const router = Router();
 router.use(requireAuth as unknown as RequestHandler, requireRole("ADMIN") as unknown as RequestHandler);
@@ -46,7 +47,7 @@ router.param("id", (async (req, res, next, value) => {
   }
 }) as any);
 
-registerRelocation(router);
+registerRelocation(router, blockImpersonated as RequestHandler, requireAdminFinanceGrant as RequestHandler);
 
 /* ----------------------------- Utilities ------------------------------ */
 
@@ -573,6 +574,7 @@ router.get("/:id", async (req, res) => {
     
     const response: any = {
       ...b,
+      relocationCases: await caseHistory(prisma, id),
       relocations: await prisma.auditLog.findMany({
         where: { entity: "BOOKING", entityId: id, action: "BOOKING_RELOCATED" },
         select: { createdAt: true, actorId: true, beforeJson: true, afterJson: true },

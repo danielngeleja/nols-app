@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import RelocationQueue from "./RelocationQueue";
 import { Ban, BedDouble, Calendar, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Clock, DoorOpen, Search, Wallet, X, type LucideIcon } from "lucide-react";
 import DatePicker from "@/components/ui/DatePicker";
 import PageProblem from "@/components/ui/PageProblem";
@@ -126,6 +127,7 @@ export default function AdminBookingsPage() {
         <Link href="/admin/payment-cases">Waiting for a code<ChevronRight aria-hidden /></Link>
       </header>
 
+      <RelocationQueue />
       <section className={css.card} aria-label="Bookings">
         <div className={css.bar}>
         <div className={css.tabs} role="group" aria-label="Show">

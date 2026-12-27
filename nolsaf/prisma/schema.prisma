@@ -32,6 +32,9 @@ model SiteUpdate {
 //  USER MODEL - One table for admins, owners, drivers, and customers
 // =========================================================
 model User {
+  relocationSources BookingRelocation[]
+  relocationOffers BookingRelocationOffer[]
+  ownerRefusals OwnerRefusal[]
   eventHireRequests EventHireRequest[]
   id                 Int       @id @default(autoincrement())
   role               String    @default("CUSTOMER") // ADMIN, OWNER, DRIVER, CUSTOMER, AGENT
@@ -447,6 +450,9 @@ model TourismSite {
 }
 
 model Property {
+  relocationSources BookingRelocation[]
+  relocationOffers BookingRelocationOffer[]
+  ownerRefusals OwnerRefusal[]
   id      Int    @id @default(autoincrement())
   ownerId Int
   status  String @default("DRAFT") // DRAFT, PENDING, APPROVED, REJECTED, SUSPENDED
@@ -694,6 +700,7 @@ model PropertyVerification {
 //  BOOKING MODEL
 // =========================================================
 model Booking {
+  relocations BookingRelocation[]
   id         Int    @id @default(autoincrement())
   propertyId Int
   userId     Int? // Customer account (optional if walk-in)
@@ -791,6 +798,7 @@ model CheckinCode {
 //  INVOICE MODEL - Invoices / Payouts
 // =========================================================
 model Invoice {
+  relocations BookingRelocation[]
   id        Int    @id @default(autoincrement())
   ownerId   Int // Owner to be paid
   bookingId Int // Source booking
@@ -12896,4 +12904,139 @@ model CompanyMilestone {
 
   @@index([status])
   @@map("company_milestone")
+}
+
+enum RelocationState {
+  INVESTIGATING
+  SEARCHING
+  AWAITING_OWNER
+  AWAITING_GUEST
+  READY
+  RELOCATED
+  REFUND_REQUIRED
+  CLOSED
+}
+
+enum RelocationOfferState {
+  PENDING
+  OWNER_DECLINED
+  OWNER_ACCEPTED
+  GUEST_DECLINED
+  ACCEPTED
+  WITHDRAWN
+  CONFIRMED
+}
+
+enum RefusalFinding {
+  REPORTED
+  JUSTIFIED
+  UNJUSTIFIED
+  DISMISSED
+}
+
+model BookingRelocation {
+  id Int @id @default(autoincrement())
+  bookingId Int
+  invoiceId Int
+  fromPropertyId Int
+  fromOwnerId Int
+  fromTitle String @db.VarChar(200)
+  fromRoomCode String? @db.VarChar(60)
+  bookingVersion DateTime
+  paid Decimal @db.Decimal(12,2)
+  reason String @db.VarChar(500)
+  status RelocationState @default(INVESTIGATING)
+  /// Only the current case has a non-null slot. MySQL permits multiple historical NULLs.
+  active Boolean? @default(true)
+  revision Int @default(0)
+  openedBy Int
+  closedBy Int?
+  resolution String? @db.VarChar(500)
+  closedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  booking Booking @relation(fields:[bookingId], references:[id], onDelete:Restrict)
+  invoice Invoice @relation(fields:[invoiceId], references:[id], onDelete:Restrict)
+  source Property @relation(fields:[fromPropertyId], references:[id], onDelete:Restrict)
+  originalOwner User @relation(fields:[fromOwnerId], references:[id], onDelete:Restrict)
+  offers BookingRelocationOffer[]
+  refusal OwnerRefusal?
+  settlement RelocationSettlement?
+  @@unique([bookingId,active])
+  @@index([status,updatedAt])
+  @@index([fromOwnerId,createdAt])
+  @@map("booking_relocation")
+}
+
+model BookingRelocationOffer {
+  id Int @id @default(autoincrement())
+  relocationId Int
+  propertyId Int
+  ownerId Int
+  title String @db.VarChar(200)
+  roomCode String? @db.VarChar(60)
+  distanceKm Decimal? @db.Decimal(9,3)
+  guests Int
+  children Int
+  radius Int
+  listTotal Decimal @db.Decimal(12,2)
+  ownerNet Decimal @db.Decimal(12,2)
+  status RelocationOfferState @default(PENDING)
+  createdBy Int
+  createdAt DateTime @default(now())
+  ownerNote String? @db.VarChar(500)
+  ownerRecordedBy Int?
+  ownerRespondedAt DateTime?
+  guestNote String? @db.VarChar(500)
+  guestRecordedBy Int?
+  guestRespondedAt DateTime?
+  relocation BookingRelocation @relation(fields:[relocationId],references:[id],onDelete:Restrict)
+  property Property @relation(fields:[propertyId],references:[id],onDelete:Restrict)
+  owner User @relation(fields:[ownerId],references:[id],onDelete:Restrict)
+  settlement RelocationSettlement?
+  @@index([relocationId,status])
+  @@map("booking_relocation_offer")
+}
+
+model OwnerRefusal {
+  id Int @id @default(autoincrement())
+  relocationId Int @unique
+  ownerId Int
+  propertyId Int
+  report String @db.VarChar(500)
+  finding RefusalFinding @default(REPORTED)
+  reportedBy Int
+  createdAt DateTime @default(now())
+  reviewNote String? @db.VarChar(500)
+  reviewedBy Int?
+  reviewedAt DateTime?
+  relocation BookingRelocation @relation(fields:[relocationId],references:[id],onDelete:Restrict)
+  owner User @relation(fields:[ownerId],references:[id],onDelete:Restrict)
+  property Property @relation(fields:[propertyId],references:[id],onDelete:Restrict)
+  @@index([ownerId,finding,createdAt])
+  @@map("owner_refusal")
+}
+
+/// Records the agreement and any separately verified accounting entries. Never initiates a payment.
+model RelocationSettlement {
+  id Int @id @default(autoincrement())
+  relocationId Int @unique
+  offerId Int @unique
+  currency String @default("TZS") @db.Char(3)
+  paid Decimal @db.Decimal(12,2)
+  listTotal Decimal @db.Decimal(12,2)
+  difference Decimal @db.Decimal(12,2)
+  agreedTotal Decimal @db.Decimal(12,2)
+  estimatedOwnerNet Decimal @db.Decimal(12,2)
+  guestDue Decimal @default(0) @db.Decimal(12,2)
+  compensation Decimal @default(0) @db.Decimal(12,2)
+  recovery Decimal @default(0) @db.Decimal(12,2)
+  recordedBy Int
+  createdAt DateTime @default(now())
+  reconciliationNote String? @db.VarChar(500)
+  reconciledAt DateTime?
+  reconciledBy Int?
+  relocation BookingRelocation @relation(fields:[relocationId],references:[id],onDelete:Restrict)
+  offer BookingRelocationOffer @relation(fields:[offerId],references:[id],onDelete:Restrict)
+  @@map("relocation_settlement")
 }

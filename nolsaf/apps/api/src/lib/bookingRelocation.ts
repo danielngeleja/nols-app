@@ -1,4 +1,5 @@
-import type { Request, Router } from "express";
+import type { Request, Router, RequestHandler } from "express";
+import { adminBookingReference } from "./adminBookingReference.js";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@nolsaf/prisma";
@@ -438,7 +439,330 @@ export async function relocate(db: Db, req: Request, bookingId: number, input: M
   return [b.property.ownerId, p.ownerId];
 }
 
-export function registerRelocation(router: Router) {
+const note = z.string().trim().min(5).max(500);
+const stamp = { caseId: id, revision: z.number().int().nonnegative() };
+const amount = z.number().min(0).max(9999999999.99).multipleOf(0.01);
+export const caseAction = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("OPEN"), reason: note, refusal: z.boolean(), version: z.string().datetime() }).strict(),
+  z.object({ action: z.literal("SEARCH"), ...stamp }).strict(),
+  z
+    .object({
+      action: z.literal("OFFER"),
+      ...stamp,
+      propertyId: id,
+      ownerId: id,
+      roomCode: z.string().max(60).nullable(),
+      guests: z.number().int().min(1).max(500),
+      children: z.number().int().min(0).max(499),
+      radius: z.number().int().min(1).max(100),
+      listTotal: z.number().nonnegative(),
+      ownerNet: z.number().positive(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("RESPOND"),
+      ...stamp,
+      offerId: id,
+      party: z.enum(["OWNER", "GUEST"]),
+      accepted: z.boolean(),
+      note,
+    })
+    .strict(),
+  z.object({ action: z.literal("WITHDRAW"), ...stamp, offerId: id }).strict(),
+  z.object({ action: z.literal("CONFIRM"), ...stamp, offerId: id }).strict(),
+  z
+    .object({ action: z.literal("REVIEW"), ...stamp, finding: z.enum(["JUSTIFIED", "UNJUSTIFIED", "DISMISSED"]), note })
+    .strict(),
+  z.object({ action: z.literal("RECONCILE"), ...stamp, compensation: amount, recovery: amount, note }).strict(),
+  z.object({ action: z.literal("REFUND"), ...stamp, note }).strict(),
+  z.object({ action: z.literal("CLOSE"), ...stamp, note }).strict(),
+]);
+type Action = z.infer<typeof caseAction>;
+const stale = "This case changed. Refresh the booking and review the latest decision.";
+
+export async function caseHistory(db: Db, bookingId: number) {
+  const cases = await db.bookingRelocation.findMany({
+    where: { bookingId },
+    orderBy: { id: "desc" },
+    include: {
+      offers: { orderBy: { id: "desc" }, include: { owner: { select: { name: true, phone: true } } } },
+      refusal: true,
+      settlement: true,
+    },
+  });
+  const owners = [...new Set(cases.filter((c) => c.refusal).map((c) => c.fromOwnerId))];
+  const counts = owners.length
+    ? await db.ownerRefusal.groupBy({
+        by: ["ownerId"],
+        where: { ownerId: { in: owners }, finding: "UNJUSTIFIED" },
+        _count: { _all: true },
+      })
+    : [];
+  return cases.map((c) => ({
+    ...c,
+    unjustifiedCount: counts.find((n) => n.ownerId === c.fromOwnerId)?._count._all ?? 0,
+  }));
+}
+
+export async function changeCase(db: Db, req: Request, bookingId: number, input: Action): Promise<number[] | null> {
+  const actor = Number(req.user?.id);
+  if (!Number.isSafeInteger(actor) || actor < 1) throw new Conflict("Sign in again.");
+  const now = new Date();
+  if (input.action === "OPEN") {
+    await db.$queryRaw`SELECT id FROM booking WHERE id = ${bookingId} FOR UPDATE`;
+    const { b, invoice } = await loadStay(db, bookingId);
+    if (b.updatedAt.toISOString() !== input.version) throw new Conflict(stale);
+    const row = await db.bookingRelocation.create({
+      data: {
+        bookingId,
+        invoiceId: invoice.id,
+        fromPropertyId: b.propertyId,
+        fromOwnerId: b.property.ownerId,
+        fromTitle: b.property.title,
+        fromRoomCode: b.roomCode,
+        bookingVersion: b.updatedAt,
+        paid: b.totalAmount,
+        openedBy: actor,
+        reason: input.reason,
+      },
+    });
+    if (input.refusal)
+      await db.ownerRefusal.create({
+        data: {
+          relocationId: row.id,
+          ownerId: b.property.ownerId,
+          propertyId: b.propertyId,
+          report: input.reason,
+          reportedBy: actor,
+        },
+      });
+    await auditOrThrow(db, req, "RELOCATION_OPEN", "BOOKING", null, { ...input, caseId: row.id }, bookingId);
+    return null;
+  }
+  // Compare-and-swap the case before touching any child rows. A failed transition rolls back the increment.
+  const changed = await db.bookingRelocation.updateMany({
+    where: { id: input.caseId, bookingId, revision: input.revision },
+    data: { revision: { increment: 1 } },
+  });
+  if (changed.count !== 1) throw new Conflict(stale);
+  const c = await db.bookingRelocation.findUniqueOrThrow({
+    where: { id: input.caseId },
+    include: {
+      refusal: true,
+      settlement: true,
+      offers: { where: { status: { in: ["PENDING", "OWNER_ACCEPTED", "ACCEPTED"] } } },
+    },
+  });
+  const current = c.offers[0];
+  if (input.action !== "REVIEW" && input.action !== "RECONCILE" && !c.active) throw new Conflict(stale);
+  if ("offerId" in input && (!current || current.id !== input.offerId)) throw new Conflict(stale);
+  let owners: number[] | null = null;
+  const data: Prisma.BookingRelocationUpdateInput = {};
+  switch (input.action) {
+    case "REVIEW":
+      if (!c.refusal || c.refusal.finding !== "REPORTED") throw new Conflict(stale);
+      await db.ownerRefusal.update({
+        where: { relocationId: c.id },
+        data: { finding: input.finding, reviewNote: input.note, reviewedBy: actor, reviewedAt: now },
+      });
+      break;
+    case "RECONCILE":
+      if (c.status !== "RELOCATED" || !c.settlement || c.settlement.reconciledAt) throw new Conflict(stale);
+      await db.relocationSettlement.update({
+        where: { relocationId: c.id },
+        data: {
+          compensation: input.compensation,
+          recovery: input.recovery,
+          reconciliationNote: input.note,
+          reconciledBy: actor,
+          reconciledAt: now,
+        },
+      });
+      break;
+    case "SEARCH":
+      if (c.status !== "INVESTIGATING") throw new Conflict(stale);
+      data.status = "SEARCHING";
+      break;
+    case "OFFER": {
+      if (c.status !== "SEARCHING" || current) throw new Conflict(stale);
+      const { b, invoice } = await loadStay(db, bookingId);
+      if (
+        +b.updatedAt !== +c.bookingVersion ||
+        invoice.id !== c.invoiceId ||
+        b.propertyId !== c.fromPropertyId ||
+        b.property.ownerId !== c.fromOwnerId ||
+        !c.paid.eq(b.totalAmount)
+      )
+        throw new Conflict("Original booking changed. Close this case and reopen with current details.");
+      const query = search.parse(input);
+      checkGuests(b, query);
+      const p = await db.property.findFirst({
+        where: { AND: [targetFilter(b), { id: input.propertyId, ownerId: input.ownerId }] },
+        select: destination,
+      });
+      const o = p && (await offers(db, b, p, query, input.roomCode))[0];
+      if (!o || o.listTotal !== input.listTotal || o.ownerNet !== input.ownerNet)
+        throw new Conflict("Room or price changed. Search again.");
+      await db.bookingRelocationOffer.create({
+        data: {
+          relocationId: c.id,
+          createdBy: actor,
+          propertyId: o.propertyId,
+          ownerId: o.ownerId,
+          title: o.title,
+          roomCode: o.roomCode,
+          distanceKm: o.km,
+          guests: input.guests,
+          children: input.children,
+          radius: input.radius,
+          listTotal: o.listTotal,
+          ownerNet: o.ownerNet,
+        },
+      });
+      data.status = "AWAITING_OWNER";
+      break;
+    }
+    case "RESPOND": {
+      const owner = input.party === "OWNER";
+      if (
+        owner
+          ? c.status !== "AWAITING_OWNER" || current.status !== "PENDING"
+          : c.status !== "AWAITING_GUEST" || current.status !== "OWNER_ACCEPTED"
+      )
+        throw new Conflict(stale);
+      await db.bookingRelocationOffer.update({
+        where: { id: current.id },
+        data: owner
+          ? {
+              status: input.accepted ? "OWNER_ACCEPTED" : "OWNER_DECLINED",
+              ownerNote: input.note,
+              ownerRecordedBy: actor,
+              ownerRespondedAt: now,
+            }
+          : {
+              status: input.accepted ? "ACCEPTED" : "GUEST_DECLINED",
+              guestNote: input.note,
+              guestRecordedBy: actor,
+              guestRespondedAt: now,
+            },
+      });
+      data.status = !input.accepted ? "SEARCHING" : owner ? "AWAITING_GUEST" : "READY";
+      break;
+    }
+    case "WITHDRAW":
+    case "REFUND":
+    case "CLOSE":
+      if (input.action === "REFUND" && c.status === "REFUND_REQUIRED") throw new Conflict(stale);
+      if (current) await db.bookingRelocationOffer.update({ where: { id: current.id }, data: { status: "WITHDRAWN" } });
+      if (input.action === "WITHDRAW") data.status = "SEARCHING";
+      else {
+        data.resolution = input.note;
+        if (input.action === "CLOSE")
+          Object.assign(data, { active: null, status: "CLOSED", closedAt: now, closedBy: actor });
+        else data.status = "REFUND_REQUIRED";
+      }
+      break;
+    case "CONFIRM": {
+      if (
+        c.status !== "READY" ||
+        current.status !== "ACCEPTED" ||
+        !current.ownerRespondedAt ||
+        !current.guestRespondedAt
+      )
+        throw new Conflict(stale);
+      const move = moveRequest.parse({
+        fromId: c.fromPropertyId,
+        invoiceId: c.invoiceId,
+        version: c.bookingVersion.toISOString(),
+        paid: Number(c.paid),
+        propertyId: current.propertyId,
+        ownerId: current.ownerId,
+        roomCode: current.roomCode,
+        ownerNet: Number(current.ownerNet),
+        listTotal: Number(current.listTotal),
+        guests: current.guests,
+        children: current.children,
+        radius: current.radius,
+        reason: c.reason,
+        guestAccepted: true,
+        ownerAccepted: true,
+      });
+      owners = await relocate(db, req, bookingId, move);
+      if (owners[0] !== c.fromOwnerId) throw new Conflict(stale);
+      await db.bookingRelocationOffer.update({ where: { id: current.id }, data: { status: "CONFIRMED" } });
+      await db.relocationSettlement.create({
+        data: {
+          relocationId: c.id,
+          offerId: current.id,
+          paid: c.paid,
+          listTotal: current.listTotal,
+          difference: current.listTotal.minus(c.paid),
+          agreedTotal: c.paid,
+          estimatedOwnerNet: current.ownerNet,
+          guestDue: 0,
+          recordedBy: actor,
+        },
+      });
+      Object.assign(data, { status: "RELOCATED", closedAt: now, closedBy: actor, active: null });
+      break;
+    }
+  }
+  if (Object.keys(data).length) await db.bookingRelocation.update({ where: { id: c.id }, data });
+  await auditOrThrow(
+    db,
+    req,
+    "RELOCATION_" + input.action,
+    "BOOKING",
+    { status: c.status },
+    { ...input, status: data.status ?? c.status },
+    bookingId,
+  );
+  return owners;
+}
+
+export function registerRelocation(router: Router, blockImpersonated: RequestHandler, finance: RequestHandler) {
+  router.get("/relocation-cases", async (req, res, next) => {
+    const page = z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(100000)
+      .safeParse(req.query.page ?? 0);
+    if (!page.success) return res.status(400).json({ error: "Invalid page." });
+    const scope = req.query.scope;
+    const where: Prisma.BookingRelocationWhereInput =
+      scope === "history"
+        ? { active: null }
+        : scope === "refusals"
+          ? { refusal: { finding: "REPORTED" } }
+          : scope === "settlements"
+            ? { settlement: { is: { reconciledAt: null } } }
+            : { active: true };
+    try {
+      const rows = await prisma.bookingRelocation.findMany({
+        where,
+        orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+        take: 21,
+        skip: page.data * 20,
+        select: {
+          id: true,
+          bookingId: true,
+          status: true,
+          fromTitle: true,
+          updatedAt: true,
+          offers: { take: 1, orderBy: { id: "desc" }, select: { title: true, status: true } },
+        },
+      });
+      return res.json({
+        rows: rows.slice(0, 20).map((r) => ({ ...r, reference: adminBookingReference(r.bookingId) })),
+        more: rows.length > 20,
+      });
+    } catch (e) {
+      next(e);
+    }
+  });
+
   router.get("/:id/relocation", async (req, res, next) => {
     const query = search.safeParse(req.query);
     const key = Number(req.params.id);
@@ -451,24 +775,30 @@ export function registerRelocation(router: Router) {
       next(e);
     }
   });
-  router.post("/:id/relocation", async (req, res, next) => {
-    const input = moveRequest.safeParse(req.body);
-    const key = Number(req.params.id);
-    if (!input.success || !id.safeParse(key).success)
-      return res.status(400).json({ error: "Review the selection, reason and both approvals." });
-    try {
-      const owners = await prisma.$transaction((tx: Db) => relocate(tx, req, key, input.data), {
-        isolationLevel: "Serializable",
-        timeout: 20000,
-      });
-      owners.forEach(invalidateOwnerReports);
-      const delivery = await sendBookingCodeNotification(key).catch(() => null);
-      return res.json({ ok: true, sent: Boolean(delivery?.smsSent || delivery?.emailSent) });
-    } catch (e) {
-      if (e instanceof Conflict) return res.status(409).json({ error: e.message });
-      if (["P2034", "P2002", "P2025"].includes((e as any)?.code))
-        return res.status(409).json({ error: "Booking changed. Refresh before trying again." });
-      next(e);
-    }
-  });
+  router.post(
+    "/:id/relocation",
+    blockImpersonated,
+    (req, res, next) => (req.body?.action === "RECONCILE" ? finance(req, res, next) : next()),
+    async (req, res, next) => {
+      const input = caseAction.safeParse(req.body);
+      const key = Number(req.params.id);
+      if (!input.success || !id.safeParse(key).success)
+        return res.status(400).json({ error: "Check the case details, amounts and required notes." });
+      try {
+        const owners = await prisma.$transaction((tx: Db) => changeCase(tx, req, key, input.data), {
+          isolationLevel: "Serializable",
+          timeout: 20000,
+        });
+        if (!owners) return res.json({ ok: true });
+        owners.forEach(invalidateOwnerReports);
+        const delivery = await sendBookingCodeNotification(key).catch(() => null);
+        return res.json({ ok: true, sent: Boolean(delivery?.smsSent || delivery?.emailSent) });
+      } catch (e) {
+        if (e instanceof Conflict) return res.status(409).json({ error: e.message });
+        if (["P2034", "P2002", "P2025"].includes((e as any)?.code))
+          return res.status(409).json({ error: "Booking changed. Refresh before trying again." });
+        next(e);
+      }
+    },
+  );
 }

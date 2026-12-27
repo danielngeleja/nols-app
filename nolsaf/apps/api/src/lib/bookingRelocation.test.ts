@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
-import { distanceKm, moveRequest, nearby, relocate, verifiedInvoice } from "./bookingRelocation.js";
+import {
+  caseAction,
+  changeCase,
+  distanceKm,
+  moveRequest,
+  nearby,
+  relocate,
+  verifiedInvoice,
+} from "./bookingRelocation.js";
 import { computeDraftBookingAvailability } from "./draftBookingAvailability.js";
 import { syncNoLsafBookingToNrms } from "./nolsafMarketplaceNrms.js";
 import { auditOrThrow } from "./audit.js";
@@ -83,6 +91,71 @@ function fixture() {
   } as any;
 }
 describe("Paid stay relocation", () => {
+  it("rejects the old single-step move and client-supplied prices at confirmation", () => {
+    expect(caseAction.safeParse(input).success).toBe(false);
+    expect(caseAction.safeParse({ action: "CONFIRM", caseId: 1, revision: 2, offerId: 3, paid: 1 }).success).toBe(
+      false,
+    );
+  });
+  it.each(["AWAITING_OWNER", "AWAITING_GUEST", "REFUND_REQUIRED", "CLOSED"])(
+    "prevents confirmation in %s",
+    async (status) => {
+      const db = fixture();
+      db.bookingRelocation = {
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        findUniqueOrThrow: vi.fn(async () => ({
+          active: status !== "CLOSED",
+          status,
+          offers: [{ id: 9, status: "PENDING" }],
+        })),
+      };
+      await expect(changeCase(db, req, 1, { action: "CONFIRM", caseId: 1, revision: 2, offerId: 9 })).rejects.toThrow(
+        /changed/,
+      );
+      expect(db.booking.update).not.toHaveBeenCalled();
+    },
+  );
+  it("withdraws a pending offer when flagging a refund without moving the stay or issuing funds", async () => {
+    const db = fixture();
+    db.bookingRelocation = {
+      updateMany: vi.fn(async () => ({ count: 1 })),
+      update: vi.fn(),
+      findUniqueOrThrow: vi.fn(async () => ({
+        id: 1,
+        active: true,
+        status: "AWAITING_GUEST",
+        offers: [{ id: 9, status: "OWNER_ACCEPTED" }],
+      })),
+    };
+    db.bookingRelocationOffer = { update: vi.fn() };
+    await changeCase(db, req, 1, { action: "REFUND", caseId: 1, revision: 2, note: "No suitable stay" });
+    expect(db.bookingRelocationOffer.update).toHaveBeenCalledWith({ where: { id: 9 }, data: { status: "WITHDRAWN" } });
+    expect(db.bookingRelocation.update.mock.calls[0][0].data.status).toBe("REFUND_REQUIRED");
+    expect(db.booking.update).not.toHaveBeenCalled();
+    expect(db.invoice.updateMany).not.toHaveBeenCalled();
+  });
+  it("does not allow a second reconciliation on a completed settlement", async () => {
+    const db = fixture();
+    db.bookingRelocation = {
+      updateMany: vi.fn(async () => ({ count: 1 })),
+      findUniqueOrThrow: vi.fn(async () => ({
+        active: null,
+        status: "RELOCATED",
+        settlement: { reconciledAt: new Date() },
+        offers: [],
+      })),
+    };
+    await expect(
+      changeCase(db, req, 1, {
+        action: "RECONCILE",
+        caseId: 1,
+        revision: 2,
+        compensation: 0,
+        recovery: 0,
+        note: "Already done",
+      }),
+    ).rejects.toThrow(/changed/);
+  });
   it("filters out distant properties, excludes the original owner and ranks rooms by distance", async () => {
     const db = fixture();
     const p = await db.property.findFirst();
