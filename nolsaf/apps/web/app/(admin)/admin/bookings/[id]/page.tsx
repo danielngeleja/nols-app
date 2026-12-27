@@ -12,6 +12,7 @@ import { useNameThisRecord } from "@/lib/adminRecordName";
 import apiClient from "@/lib/apiClient";
 import { clock, dayWords, doorInWords, nightsOf } from "@/lib/bookingDoor";
 import css from "./record.module.css";
+import RelocateStay from "./RelocateStay";
 
 type CodeRequest = { id: number; status: string; channel: string | null; destinationMasked: string | null; reason: string | null; adminNote: string | null; resolvedBy: string | null; createdAt: string; owner: { name: string } | null };
 const REQUESTS: Record<string, string> = { SENT: "Sent automatically", RESOLVED: "Resent by admin", NEEDS_REVIEW: "Needs checking", UNREACHABLE: "Guest unreachable", REJECTED: "Closed" };
@@ -135,6 +136,7 @@ export default function AdminBookingRecord() {
         </footer>
       </section>
 
+      <RelocateStay key={b.reference} booking={b} reload={load} />
       <section className={css.meet} aria-label="Who, where and the code">
         <Person Icon={User} name="Guest" who={guest} />
         <Person Icon={UserRound} name="Owner" who={owner} side="owner">{habit && (habit.right || habit.wrong) ? <span>Last {habit.days} days: {habit.right} right {habit.right === 1 ? "code" : "codes"}, {habit.wrong} wrong</span> : null}</Person>

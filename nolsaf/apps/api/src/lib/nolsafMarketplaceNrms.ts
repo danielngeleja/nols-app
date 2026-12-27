@@ -116,7 +116,7 @@ export function roomTypeCodeFromSpec(roomsSpec: unknown, roomCode: string | null
   return String(room.roomType ?? room.type ?? room.name ?? room.label ?? room.code ?? room.roomCode ?? code).trim() || code;
 }
 
-async function resolveMarketplaceRoomType(db: DbLike, propertyId: number, roomsSpec: unknown, roomCode: string | null) {
+export async function resolveMarketplaceRoomType(db: DbLike, propertyId: number, roomsSpec: unknown, roomCode: string | null) {
   const resolvedCode = roomTypeCodeFromSpec(roomsSpec, roomCode);
   if (resolvedCode) return resolveRoomTypeIdForCode(db, propertyId, resolvedCode);
 

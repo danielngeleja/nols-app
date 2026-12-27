@@ -24,6 +24,7 @@ import { classifyBookingAttempt } from "../lib/bookingAttemptState.js";
 import { bookingsInNeed, doorsFor, ownerCodeHabit } from "../lib/bookingDoor.js";
 import { bookingPulse, MOMENTS, momentWhere } from "../lib/bookingPulse.js";
 import { plainCell } from "../lib/csv.js";
+import { registerRelocation } from "../lib/bookingRelocation.js";
 
 export const router = Router();
 router.use(requireAuth as unknown as RequestHandler, requireRole("ADMIN") as unknown as RequestHandler);
@@ -44,6 +45,8 @@ router.param("id", (async (req, res, next, value) => {
     next(err);
   }
 }) as any);
+
+registerRelocation(router);
 
 /* ----------------------------- Utilities ------------------------------ */
 
@@ -481,6 +484,7 @@ router.get("/:id", async (req, res) => {
   const b = await prisma.booking.findUnique({
     where: { id },
     include: {
+        nrmsReservation: { select: { adults: true, children: true } },
         property: { 
           select: {
             id: true,
@@ -569,6 +573,11 @@ router.get("/:id", async (req, res) => {
     
     const response: any = {
       ...b,
+      relocations: await prisma.auditLog.findMany({
+        where: { entity: "BOOKING", entityId: id, action: "BOOKING_RELOCATED" },
+        select: { createdAt: true, actorId: true, beforeJson: true, afterJson: true },
+        orderBy: { createdAt: "desc" },
+      }),
       door: doors.get(b.id),
       codeHabit,
       attemptState: attempt?.state ?? null,

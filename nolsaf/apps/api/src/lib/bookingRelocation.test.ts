@@ -1,0 +1,161 @@
+import { describe, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
+import { distanceKm, moveRequest, nearby, relocate, verifiedInvoice } from "./bookingRelocation.js";
+import { computeDraftBookingAvailability } from "./draftBookingAvailability.js";
+import { syncNoLsafBookingToNrms } from "./nolsafMarketplaceNrms.js";
+import { auditOrThrow } from "./audit.js";
+
+vi.mock("@nolsaf/prisma", () => ({ prisma: {} }));
+vi.mock("./cache.js", () => ({ invalidateOwnerReports: vi.fn() }));
+vi.mock("./bookingCodeService.js", () => ({ sendBookingCodeNotification: vi.fn() }));
+vi.mock("./audit.js", () => ({ auditOrThrow: vi.fn() }));
+vi.mock("./nrmsAvailability.js", () => ({
+  lockPropertyInventory: vi.fn(),
+  getRoomTypeAvailability: vi.fn(async () => ({ available: 2 })),
+}));
+vi.mock("./nolsafMarketplaceNrms.js", () => ({
+  resolveMarketplaceRoomType: vi.fn(async () => 4),
+  syncNoLsafBookingToNrms: vi.fn(async () => null),
+}));
+vi.mock("./draftBookingAvailability.js", () => ({
+  computeDraftBookingAvailability: vi.fn(async () => ({ available: true, availableRooms: 2 })),
+}));
+
+const total = new Prisma.Decimal(100000);
+const updatedAt = new Date("2026-10-05T00:00:00Z");
+const origin = { latitude: -6.8, longitude: 39.2, currency: "TZS", ownerId: 11, title: "Old" };
+const event = { amount: total, currency: "TZS", status: "SUCCESS" };
+const invoice = { id: 9, invoiceNumber: "INV-9", ownerId: 11, total, status: "PAID", paymentEvents: [event] };
+const booking = {
+  id: 1,
+  propertyId: 2,
+  property: origin,
+  status: "CONFIRMED",
+  totalAmount: total,
+  updatedAt,
+  checkIn: new Date("2099-01-01"),
+  checkOut: new Date("2099-01-02"),
+  roomsQty: 1,
+  code: { id: 5, status: "ACTIVE" },
+  payoutReleases: [],
+  cancellationRequests: [],
+  invoices: [invoice],
+  userId: 88,
+};
+const input = moveRequest.parse({
+  fromId: 2,
+  propertyId: 3,
+  ownerId: 22,
+  invoiceId: 9,
+  version: updatedAt.toISOString(),
+  guests: 1,
+  radius: 10,
+  reason: "Owner refused",
+  guestAccepted: true,
+  ownerAccepted: true,
+  roomCode: null,
+  paid: 100000,
+  listTotal: 120000,
+  ownerNet: 100000,
+});
+const req = { user: { id: 55 } } as any;
+function fixture() {
+  const target = {
+    ...origin,
+    id: 3,
+    title: "New",
+    ownerId: 22,
+    longitude: 39.21,
+    services: { commissionPercent: 0 },
+    basePrice: 120000,
+  };
+  return {
+    $queryRaw: vi.fn(),
+    booking: { findUnique: vi.fn(async () => booking), update: vi.fn() },
+    property: { findFirst: vi.fn(async () => target) },
+    roomType: { findFirst: vi.fn(async () => ({ id: 4 })) },
+    invoice: { updateMany: vi.fn() },
+    notification: { createMany: vi.fn() },
+    guestCodeRequest: { updateMany: vi.fn() },
+    checkinCode: { deleteMany: vi.fn(async () => ({ count: 1 })), create: vi.fn() },
+    reservation: { update: vi.fn() },
+    reservationRoomAllocation: { updateMany: vi.fn(), count: vi.fn(async () => 1) },
+  } as any;
+}
+describe("Paid stay relocation", () => {
+  it("filters out distant properties, excludes the original owner and ranks rooms by distance", async () => {
+    const db = fixture();
+    const p = await db.property.findFirst();
+    const rows = [{ ...p, id: 7, longitude: 39.23 }, { ...p, id: 8, longitude: 40 }, p];
+    db.property.findMany = vi.fn(async () => rows);
+    const result = await nearby(db, 1, input);
+    expect(result.options.map((o) => o.propertyId)).toEqual([3, 7]);
+    expect(db.property.findMany.mock.calls[0][0].where).toMatchObject({
+      status: "APPROVED",
+      ownerId: { notIn: [11, 88] },
+    });
+  });
+  it("distinguishes unknown distance from a nearby pin", () => {
+    expect(distanceKm(origin, { ...origin, latitude: null })).toBeNull();
+    expect(distanceKm(origin, { ...origin, latitude: -6.81 })).toBeCloseTo(1.112, 2);
+  });
+  it.each(["guestAccepted", "ownerAccepted"])("requires %s", (key) => {
+    expect(moveRequest.safeParse({ ...input, [key]: false }).success).toBe(false);
+  });
+  it.each([
+    { status: "CHECKED_IN" },
+    { status: "CANCELED" },
+    { code: { status: "USED" } },
+    { payoutReleases: [{}] },
+    { includeTransport: true },
+    { cancellationRequests: [{}] },
+    { invoices: [invoice, invoice] },
+    { invoices: [{ ...invoice, invoiceNumber: "OINV-9" }] },
+    { invoices: [{ ...invoice, paymentEvents: [] }] },
+    { invoices: [{ ...invoice, paymentEvents: [{ ...event, currency: "USD" }] }] },
+    { invoices: [{ ...invoice, paymentEvents: [{ ...event, amount: total.minus(1) }] }] },
+  ])("blocks ineligible bookings %#", (change) => {
+    expect(() => verifiedInvoice({ ...booking, ...change } as any)).toThrow();
+  });
+  it("moves the same stay and payment, rotates the code and notifies all three parties", async () => {
+    const db = fixture();
+    await relocate(db, req, 1, input);
+    expect(db.booking.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { propertyId: 3, roomCode: null, status: "CONFIRMED" },
+    });
+    expect(db.invoice.updateMany.mock.calls[0][0].data).toEqual({ ownerId: 22 });
+    expect(db.checkinCode.deleteMany).toHaveBeenCalledBefore(db.checkinCode.create);
+    expect(db.checkinCode.create.mock.calls[0][0].data.code).toHaveLength(8);
+    expect(db.notification.createMany.mock.calls[0][0].data).toHaveLength(3);
+    expect(auditOrThrow).toHaveBeenCalled();
+  });
+  it("retires the old operational reservation and allocates the new one", async () => {
+    const db = fixture();
+    db.booking.findUnique.mockResolvedValue({
+      ...booking,
+      nrmsReservation: { id: 10, status: "CONFIRMED", adults: 1, children: 0, source: "NOLSAF", _count: {} },
+    });
+    db.property.findFirst.mockResolvedValue({ ...(await db.property.findFirst()), nrmsActivatedAt: new Date() });
+    vi.mocked(syncNoLsafBookingToNrms).mockResolvedValueOnce({ id: 20 });
+    await relocate(db, req, 1, input);
+    expect(db.reservationRoomAllocation.updateMany).toHaveBeenCalledWith({
+      where: { reservationId: 10, status: "ACTIVE" },
+      data: { status: "RELEASED" },
+    });
+    expect(db.reservation.update.mock.calls[0][0].data).toMatchObject({ bookingId: null, status: "CANCELLED" });
+    expect(db.reservation.update.mock.calls[1][0].where.id).toBe(20);
+  });
+  it("rejects stale or repriced selections before making changes", async () => {
+    const db = fixture();
+    await expect(relocate(db, req, 1, { ...input, version: new Date().toISOString() })).rejects.toThrow(/changed/);
+    await expect(relocate(db, req, 1, { ...input, ownerNet: 1 })).rejects.toThrow(/changed/);
+    expect(db.checkinCode.deleteMany).not.toHaveBeenCalled();
+  });
+  it("rechecks inventory before touching the original booking", async () => {
+    const db = fixture();
+    vi.mocked(computeDraftBookingAvailability).mockResolvedValueOnce({ available: false } as any);
+    await expect(relocate(db, req, 1, input)).rejects.toThrow(/changed/);
+    expect(db.booking.update).not.toHaveBeenCalled();
+  });
+});
