@@ -6,11 +6,13 @@ import {
   ArrowRightLeft,
   Hotel,
   UserRound,
+  ChevronDown,
   Search,
   Check,
   CheckCheck,
   ArrowRight,
   ShieldCheck,
+  AlertTriangle,
   X,
   RotateCcw,
 } from "lucide-react";
@@ -224,25 +226,30 @@ function TransferSummary({
 }) {
   const distance = place && ("km" in place ? place.km : place.distanceKm);
   const adults = guests - childrenCount;
+  const proposalState = row.status === "AWAITING_OWNER" ? "Awaiting owner agreement"
+    : row.status === "AWAITING_GUEST" ? "Owner agreed · guest decision next"
+    : row.status === "READY" ? "Both agreed · ready to reconfirm"
+    : place ? "Selected for review" : "No replacement selected";
   return (
     <section className={css.summary} aria-label="Relocation details">
       <div className={css.route}>
-        <div className={css.routePlace}>
-          <span><MapPin size={15} aria-hidden /> Current stay</span>
+        <div className={css.routePlace} data-side="current">
+          <span><MapPin size={15} aria-hidden /> Original booking</span>
           <strong>{row.fromTitle}</strong>
           <small>{rooms} {rooms === 1 ? "room" : "rooms"} · {guests} {guests === 1 ? "guest" : "guests"}</small>
         </div>
-        <span className={css.routeArrow} aria-hidden><ArrowRight size={19} /></span>
-        <div className={css.routePlace} data-chosen={place ? "" : undefined}>
-          <span><Hotel size={15} aria-hidden /> Replacement stay</span>
+        <span className={css.routeArrow} aria-hidden><ArrowRight size={17} /></span>
+        <div className={css.routePlace} data-side="proposed">
+          <span><Hotel size={15} aria-hidden /> Proposed replacement</span>
           <strong>{place?.title || "Choose a property"}</strong>
-          <small>{place ? [place.roomCode || ("room" in place ? place.room : "Entire property"), distance != null ? Number(distance).toFixed(1) + " km away" : null].filter(Boolean).join(" · ") : "Same dates and booking reference"}</small>
+          <small>{place ? [place.roomCode || ("room" in place ? place.room : "Entire property"), distance != null ? Number(distance).toFixed(1) + " km away" : null].filter(Boolean).join(" · ") : "The booking has not moved"}</small>
+          <em>{proposalState}</em>
         </div>
       </div>
       <div className={css.summaryFacts}>
-        <span><small>Guest paid</small><strong>{money(+row.paid)}</strong></span>
-        <span><small>Extra due from guest</small><strong>TZS 0</strong></span>
-        <span><small>Guests</small><strong>{adults} {adults === 1 ? "adult" : "adults"}{childrenCount > 0 ? ` · ${childrenCount} ${childrenCount === 1 ? "child" : "children"}` : ""}</strong></span>
+        <span><small>Already paid</small><strong>{money(+row.paid)}</strong></span>
+        <span><small>Additional guest charge</small><strong>TZS 0</strong></span>
+        <span><small>Booking stays the same</small><strong>Dates · reference · {adults} {adults === 1 ? "adult" : "adults"}{childrenCount > 0 ? ` · ${childrenCount} ${childrenCount === 1 ? "child" : "children"}` : ""}</strong></span>
       </div>
       {place ? (
         <div className={css.summaryFoot}>
@@ -392,13 +399,18 @@ export default function RelocateStay({
     <section className={`${css.panel} ${css.workspace}`} aria-label="Booking relocation">
       {(eligible || active) && (
         <header className={css.head}>
-          <span className={css.headIcon}><ArrowRightLeft size={20} aria-hidden /></span>
+          <span className={css.headIcon}><ArrowRightLeft size={16} aria-hidden /></span>
           <div className={css.headCopy}>
-            <span className={css.eyebrow}>BOOKING CARE {active ? `· CASE #${active.id}` : "· PAID STAY"}</span>
-            <h2>Relocate this stay</h2>
-            <p>{active ? "Move the guest only after the owner and guest agree." : "Keep the dates, booking reference and guest payment."}</p>
+            <div className={css.headLine}>
+              <h2>Relocation{active ? ` #${active.id}` : ""}</h2>
+              {active && <span className={css.caseStatus}>{words(active.status)}</span>}
+            </div>
+            <p className={css.headRoute}>
+              <span title={active?.fromTitle || b.property?.title || "Current property"}>{active?.fromTitle || b.property?.title || "Current property"}</span>
+              <ArrowRight size={13} aria-hidden />
+              <span title={offer?.title || choice?.title || "Replacement pending"}>{offer?.title || choice?.title || "Choose a replacement"}</span>
+            </p>
           </div>
-          {active && <span className={css.caseStatus}>{words(active.status)}</span>}
           <button
             className={open ? css.hide : css.primary}
             disabled={busy}
@@ -408,7 +420,7 @@ export default function RelocateStay({
               setOpen(!open);
             }}
           >
-            {open ? "Hide details" : active ? "Continue case" : "Start relocation"}
+            {open ? "Hide" : active ? "View case" : "Start"}<ChevronDown className={open ? css.collapse : undefined} size={15} aria-hidden />
           </button>
         </header>
       )}
@@ -587,69 +599,49 @@ export default function RelocateStay({
               />
               <div className={css.decision} key={offer.id + offer.status}>
                 <ApprovalSteps offer={offer} />
-                <details className={css.notes}>
-                  <summary>Reason and approval notes</summary>
-                  <p>
-                    <b>Reason</b> · {active.reason}
-                  </p>
-                  {offer.ownerNote && (
-                    <p>
-                      <b>Owner</b> · {offer.ownerNote}
-                    </p>
-                  )}
-                  {offer.guestNote && (
-                    <p>
-                      <b>Guest</b> · {offer.guestNote}
-                    </p>
-                  )}
-                </details>
                 {party && (
-                  <>
-                    <label className={css.response}>
-                      <b>{party === "OWNER" ? "Owner’s response" : "Guest’s response"}</b>
-                      <span>
-                        {party === "OWNER"
-                          ? "Confirm the owner can host everyone for " + money(+active.paid) + " with no surcharge."
-                          : "Verify the replacement is equal or better, then confirm the guest agrees to move."}
-                      </span>
-                      <textarea
-                        rows={3}
-                        disabled={busy}
-                        maxLength={500}
-                        minLength={5}
-                        value={response}
-                        onChange={(e) => setResponse(e.target.value)}
-                        placeholder={
-                          party === "OWNER"
-                            ? "Record when you spoke to the owner and what they agreed to."
-                            : "Record when you spoke to the guest and their decision."
-                        }
-                      />
-                    </label>
-                    <div className={css.hint}>
-                      <span>
-                        {response.trim().length < 5
-                          ? "Enter at least 5 characters to record a decision."
-                          : "Choose the response you received."}
-                      </span>
-                      <span>{response.length}/500</span>
+                  <section className={css.responseCard} aria-label={party === "OWNER" ? "Owner decision" : "Guest decision"}>
+                    <div className={css.responseContext}>
+                      <span className={css.responseStep}>{party === "OWNER" ? "01 · OWNER DECISION" : "02 · GUEST DECISION"}</span>
+                      <h3>{party === "OWNER" ? `Can ${offer.owner.name || "the replacement owner"} host this stay?` : `Does the guest agree to move to ${offer.title}?`}</h3>
+                      <p>{party === "OWNER"
+                        ? `Confirm ${offer.guests} ${offer.guests === 1 ? "guest" : "guests"} in ${offer.roomCode || "the selected room"} for the original ${money(+active.paid)} payment, with no surcharge.`
+                        : "Check that the replacement is equal or better, then record the guest’s answer."}</p>
+                      {party === "OWNER" && offer.owner.phone && <span className={css.responseContact}><UserRound size={14} aria-hidden /> {offer.owner.name || "Replacement owner"} · {offer.owner.phone}</span>}
                     </div>
-                    <div className={css.actions}>
-                      {[false, true].map((accepted) => (
-                        <button
-                          key={String(accepted)}
-                          className={accepted ? css.primary : css.decline}
-                          disabled={busy || response.trim().length < 5}
-                          onClick={() =>
-                            send({ action: "RESPOND", offerId: offer.id, party, accepted, note: response })
-                          }
-                        >
-                          {accepted ? <Check size={16} /> : <X size={16} />}
-                          {party === "OWNER" ? "Owner" : "Guest"} {accepted ? "accepted" : "declined"}
-                        </button>
-                      ))}
+                    <div className={css.responseWork}>
+                      <label className={css.response}>
+                        <b>Conversation record</b>
+                        <textarea
+                          rows={3}
+                          disabled={busy}
+                          maxLength={500}
+                          minLength={5}
+                          value={response}
+                          onChange={(e) => setResponse(e.target.value)}
+                          placeholder={party === "OWNER" ? "When you spoke, what the owner confirmed, and any conditions" : "When you spoke, what the guest agreed to, and any concerns"}
+                        />
+                      </label>
+                      <div className={css.hint}>
+                        <span>{response.trim().length < 5 ? "Record at least 5 characters before saving the answer." : "Save the answer you received."}</span>
+                        <span>{response.length}/500</span>
+                      </div>
+                      <div className={css.responseActions}>
+                        {[false, true].map((accepted) => (
+                          <button
+                            key={String(accepted)}
+                            type="button"
+                            className={accepted ? css.decisionAccept : css.decisionReject}
+                            disabled={busy || response.trim().length < 5}
+                            onClick={() => send({ action: "RESPOND", offerId: offer.id, party, accepted, note: response })}
+                          >
+                            {accepted ? <Check size={16} aria-hidden /> : <X size={16} aria-hidden />}
+                            {party === "OWNER" ? "Owner" : "Guest"} {accepted ? "agreed" : "declined"}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </>
+                  </section>
                 )}
                 {active.status === "READY" && (
                   <>
@@ -675,15 +667,22 @@ export default function RelocateStay({
                     </div>
                   </>
                 )}
+                <details className={css.notes}>
+                  <summary>Case reason and recorded answers</summary>
+                  <p><b>Reason</b> · {active.reason}</p>
+                  {offer.ownerNote && <p><b>Owner</b> · {offer.ownerNote}</p>}
+                  {offer.guestNote && <p><b>Guest</b> · {offer.guestNote}</p>}
+                </details>
+                <button
+                  type="button"
+                  className={css.withdraw}
+                  disabled={busy}
+                  onClick={() => send({ action: "WITHDRAW", offerId: offer.id })}
+                >
+                  <RotateCcw size={14} aria-hidden />
+                  Withdraw this proposal and search again
+                </button>
               </div>
-              <button
-                className={css.withdraw}
-                disabled={busy}
-                onClick={() => send({ action: "WITHDRAW", offerId: offer.id })}
-              >
-                <RotateCcw size={14} />
-                Withdraw offer and search again
-              </button>
             </div>
           )}
           {active.status === "REFUND_REQUIRED" && (
@@ -692,28 +691,33 @@ export default function RelocateStay({
             </p>
           )}
           <details className={css.closeCase}>
-            <summary>Close case or request refund review</summary>
-            <p>These actions withdraw any current offer. The booking and payment remain unchanged.</p>
-            <label>
-              Resolution or refund reference
-              <textarea maxLength={500} value={resolution} onChange={(e) => setResolution(e.target.value)} />
-            </label>
-            <nav>
-              {active.status !== "REFUND_REQUIRED" && (
-                <button
-                  disabled={busy || resolution.trim().length < 5}
-                  onClick={() => send({ action: "REFUND", note: resolution })}
-                >
-                  Flag refund required
-                </button>
-              )}
-              <button
-                disabled={busy || resolution.trim().length < 5}
-                onClick={() => send({ action: "CLOSE", note: resolution })}
-              >
-                Close without moving
-              </button>
-            </nav>
+            <summary>
+              <span className={css.exceptionIcon}><AlertTriangle size={17} aria-hidden /></span>
+              <span className={css.exceptionTitle}><b>Move cannot continue?</b><small>Close this case or send it for refund review</small></span>
+              <ChevronDown size={16} className={css.exceptionChevron} aria-hidden />
+            </summary>
+            <div className={css.exceptionBody}>
+              <p>These actions withdraw the current offer. The booking and payment stay unchanged until the separate refund process is completed.</p>
+              <label>
+                Reason or refund reference
+                <textarea rows={3} maxLength={500} value={resolution} onChange={(e) => setResolution(e.target.value)} placeholder="Record what happened and the reference your team will use" />
+              </label>
+              <div className={css.exceptionHint}>{resolution.trim().length < 5 ? "Write at least 5 characters to record the decision." : "Ready to record a resolution."} <span>{resolution.length}/500</span></div>
+              <div className={css.exceptionChoices}>
+                {active.status !== "REFUND_REQUIRED" && (
+                  <div className={css.exceptionChoice}>
+                    <b>Refund review</b>
+                    <p>Flag this stay for a separate finance decision. No refund is issued here.</p>
+                    <button type="button" className={css.refundAction} disabled={busy || resolution.trim().length < 5} onClick={() => send({ action: "REFUND", note: resolution })}>Request refund review</button>
+                  </div>
+                )}
+                <div className={css.exceptionChoice}>
+                  <b>Close without moving</b>
+                  <p>End the relocation case. The original booking remains in place.</p>
+                  <button type="button" className={css.closeAction} disabled={busy || resolution.trim().length < 5} onClick={() => send({ action: "CLOSE", note: resolution })}>Close case</button>
+                </div>
+              </div>
+            </div>
           </details>
         </>
       )}
