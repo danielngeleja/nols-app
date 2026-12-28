@@ -226,52 +226,48 @@ function TransferSummary({
 }) {
   const distance = place && ("km" in place ? place.km : place.distanceKm);
   const adults = guests - childrenCount;
-  const proposalState = row.status === "AWAITING_OWNER" ? "Awaiting owner agreement"
-    : row.status === "AWAITING_GUEST" ? "Owner agreed · guest decision next"
+  const proposalState = row.status === "AWAITING_OWNER" ? "Awaiting replacement owner"
+    : row.status === "AWAITING_GUEST" ? "Owner agreed · awaiting guest"
     : row.status === "READY" ? "Both agreed · ready to reconfirm"
-    : place ? "Selected for review" : "No replacement selected";
+    : place ? "Selected for review" : "Find a replacement to continue";
+  const hasOffer = row.status === "AWAITING_OWNER" || row.status === "AWAITING_GUEST" || row.status === "READY";
   return (
-    <section className={css.summary} aria-label="Relocation details">
-      <div className={css.route}>
-        <div className={css.routePlace} data-side="current">
-          <span><MapPin size={15} aria-hidden /> Original booking</span>
+    <section className={css.summary} aria-label="Relocation route">
+      <p className={css.routeIntro}>
+        <strong>{place ? "One booking. Two stays." : "Relocation in progress."}</strong>
+        <span>{row.status === "READY" ? "Both agreed. Reconfirm to move the guest." : row.status === "AWAITING_GUEST" ? "Guest agreement is next." : row.status === "AWAITING_OWNER" ? "Owner agreement is next." : place ? "Save the offer to request an owner response." : "Find a replacement while the original stay remains active."}</span>
+      </p>
+      <ol className={css.route} data-stage={place ? (hasOffer ? "offered" : "selected") : "searching"}>
+        <li className={css.routePlace}>
+          <span className={css.routeTag}>Current</span>
+          <span className={css.routeMarker}><MapPin size={17} aria-hidden /></span>
           <strong>{row.fromTitle}</strong>
-          <small>{rooms} {rooms === 1 ? "room" : "rooms"} · {guests} {guests === 1 ? "guest" : "guests"}</small>
-        </div>
-        <span className={css.routeArrow} aria-hidden><ArrowRight size={17} /></span>
-        <div className={css.routePlace} data-side="proposed">
-          <span><Hotel size={15} aria-hidden /> Proposed replacement</span>
-          <strong>{place?.title || "Choose a property"}</strong>
-          <small>{place ? [place.roomCode || ("room" in place ? place.room : "Entire property"), distance != null ? Number(distance).toFixed(1) + " km away" : null].filter(Boolean).join(" · ") : "The booking has not moved"}</small>
-          <em>{proposalState}</em>
-        </div>
-      </div>
-      <div className={css.summaryFacts}>
-        <span><small>Already paid</small><strong>{money(+row.paid)}</strong></span>
-        <span><small>Additional guest charge</small><strong>TZS 0</strong></span>
-        <span><small>Booking stays the same</small><strong>Dates · reference · {adults} {adults === 1 ? "adult" : "adults"}{childrenCount > 0 ? ` · ${childrenCount} ${childrenCount === 1 ? "child" : "children"}` : ""}</strong></span>
-      </div>
-      {place ? (
-        <div className={css.summaryFoot}>
-          <span><UserRound size={15} aria-hidden /> Replacement owner: <strong>{place.owner.name || "Name unavailable"}</strong>{place.owner.phone ? ` · ${place.owner.phone}` : ""}</span>
-          <span>Listed {+place.listTotal ? money(+place.listTotal) : "price unavailable"} · Estimated owner payout {money(+place.ownerNet)}</span>
-        </div>
-      ) : <div className={css.summaryFoot}><span><ShieldCheck size={15} aria-hidden /> Reason: {row.reason}</span></div>}
-    </section>
-  );
-}
-
-function ApprovalSteps({ offer }: { offer: SavedOffer }) {
-  const done = offer.status === "ACCEPTED" ? 2 : offer.status === "OWNER_ACCEPTED" ? 1 : 0;
-  return (
-    <ol className={css.steps} aria-label="Relocation progress">
-      {["Owner approval", "Guest approval", "Reconfirm"].map((label, i) => (
-        <li key={label} aria-current={done === i ? "step" : undefined} data-complete={i < done || undefined}>
-          <span>{i < done ? <Check size={15} aria-label="Completed" /> : i + 1}</span>
-          {label}
+          <small>Original stay remains active · {rooms} {rooms === 1 ? "room" : "rooms"}, {guests} {guests === 1 ? "guest" : "guests"}</small>
         </li>
-      ))}
-    </ol>
+        <li className={css.routePlace}>
+          <span className={css.routeTag}>{hasOffer ? "Proposed" : place ? "Selected" : "Next"}</span>
+          <span className={css.routeMarker}><Hotel size={17} aria-hidden /></span>
+          <strong>{place?.title || "Choose a replacement"}</strong>
+          <small>{place ? [place.roomCode || ("room" in place ? place.room : "Entire property"), distance != null ? Number(distance).toFixed(1) + " km away" : null].filter(Boolean).join(" · ") : "No property offered yet"}</small>
+        </li>
+        <li className={css.routePlace}>
+          <span className={css.routeTag} data-pending={row.status === "READY" ? undefined : true}>{row.status === "READY" ? "Ready" : row.status === "AWAITING_GUEST" ? "Needs guest" : "Needs both"}</span>
+          <span className={css.routeMarker}><Check size={17} aria-hidden /></span>
+          <strong>Move confirmed</strong>
+          <small>Only after owner and guest agree</small>
+        </li>
+      </ol>
+      <div className={css.routeFacts}>
+        <strong data-ready={row.status === "READY" || undefined}>{proposalState}</strong>
+        <span>Guest extra <b>TZS 0</b></span>
+        <span>Already paid <b>{money(+row.paid)}</b></span>
+        <span>Dates and booking reference stay the same</span>
+      </div>
+      <p className={css.routeDetail}>
+        {place ? <><UserRound size={14} aria-hidden /> Replacement owner: <b>{place.owner.name || "Name unavailable"}</b>{place.owner.phone ? ` · ${place.owner.phone}` : ""} · Listed {+place.listTotal ? money(+place.listTotal) : "price unavailable"} · Estimated owner payout {money(+place.ownerNet)}</>
+          : <><ShieldCheck size={14} aria-hidden /> {adults} {adults === 1 ? "adult" : "adults"}{childrenCount > 0 ? ` · ${childrenCount} ${childrenCount === 1 ? "child" : "children"}` : ""} · Reason: {row.reason}</>}
+      </p>
+    </section>
   );
 }
 
@@ -405,11 +401,11 @@ export default function RelocateStay({
               <h2>Relocation{active ? ` #${active.id}` : ""}</h2>
               {active && <span className={css.caseStatus}>{words(active.status)}</span>}
             </div>
-            <p className={css.headRoute}>
+            {!open && <p className={css.headRoute}>
               <span title={active?.fromTitle || b.property?.title || "Current property"}>{active?.fromTitle || b.property?.title || "Current property"}</span>
               <ArrowRight size={13} aria-hidden />
               <span title={offer?.title || choice?.title || "Replacement pending"}>{offer?.title || choice?.title || "Choose a replacement"}</span>
-            </p>
+            </p>}
           </div>
           <button
             className={open ? css.hide : css.primary}
@@ -598,7 +594,6 @@ export default function RelocateStay({
                 childrenCount={offer.children}
               />
               <div className={css.decision} key={offer.id + offer.status}>
-                <ApprovalSteps offer={offer} />
                 {party && (
                   <section className={css.responseCard} aria-label={party === "OWNER" ? "Owner decision" : "Guest decision"}>
                     <div className={css.responseContext}>
