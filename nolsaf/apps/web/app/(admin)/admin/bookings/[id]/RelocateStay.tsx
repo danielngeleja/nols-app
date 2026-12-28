@@ -3,7 +3,6 @@
 import { useRef, useState } from "react";
 import {
   MapPin,
-  ArrowRightLeft,
   Hotel,
   UserRound,
   ChevronDown,
@@ -308,6 +307,14 @@ export default function RelocateStay({
   const active = cases.find((c) => c.active);
   const offer = active?.offers.find((o) => ["PENDING", "OWNER_ACCEPTED", "ACCEPTED"].includes(o.status));
   const party = active?.status === "AWAITING_OWNER" ? "OWNER" : active?.status === "AWAITING_GUEST" ? "GUEST" : null;
+  const headState = !active ? "No relocation started"
+    : active.status === "AWAITING_OWNER" ? "Owner response pending"
+    : active.status === "AWAITING_GUEST" ? "Guest response pending"
+    : active.status === "READY" ? "Both agreed · ready to reconfirm"
+    : active.status === "REFUND_REQUIRED" ? "Refund review required"
+    : active.status === "SEARCHING" ? "Finding a replacement"
+    : "Reviewing the stay";
+  const headTone = party ? "pending" : active?.status === "REFUND_REQUIRED" ? "warning" : active?.status === "READY" ? "ready" : "neutral";
   const eligible =
     ["CONFIRMED", "PENDING_CHECKIN", "NEW"].includes(b.status) &&
     (!b.code || b.code.status === "ACTIVE") &&
@@ -394,18 +401,19 @@ export default function RelocateStay({
   return (
     <section className={`${css.panel} ${css.workspace}`} aria-label="Booking relocation">
       {(eligible || active) && (
-        <header className={css.head}>
-          <span className={css.headIcon}><ArrowRightLeft size={16} aria-hidden /></span>
+        <header className={css.head} data-open={open}>
           <div className={css.headCopy}>
-            <div className={css.headLine}>
-              <h2>Relocation{active ? ` #${active.id}` : ""}</h2>
-              {active && <span className={css.caseStatus}>{words(active.status)}</span>}
-            </div>
-            {!open && <p className={css.headRoute}>
-              <span title={active?.fromTitle || b.property?.title || "Current property"}>{active?.fromTitle || b.property?.title || "Current property"}</span>
-              <ArrowRight size={13} aria-hidden />
-              <span title={offer?.title || choice?.title || "Replacement pending"}>{offer?.title || choice?.title || "Choose a replacement"}</span>
-            </p>}
+            <h2>Relocation</h2>
+            {!open && <div className={css.headRoute} aria-label="Current stay and proposed replacement">
+              <strong className={css.routeName} title={active?.fromTitle || b.property?.title || "Current property"}>{active?.fromTitle || b.property?.title || "Current property"}</strong>
+              <span className={css.headConnector} data-flow={offer && party ? "waiting" : offer ? "offered" : "idle"} aria-hidden><span className={css.travelDot} /></span>
+              <strong className={css.routeName} title={offer?.title || choice?.title || "Replacement pending"}>{offer?.title || choice?.title || "Choose a replacement"}</strong>
+            </div>}
+            <p className={css.headStatus} data-tone={headTone}>
+              <span className={css.statusDot} aria-hidden />
+              <span>{headState}</span>
+              <span className={css.statusDetail}>· {active?.status === "READY" ? "The move has not been reconfirmed" : "Original stay remains active"}</span>
+            </p>
           </div>
           <button
             className={open ? css.hide : css.primary}
@@ -416,7 +424,7 @@ export default function RelocateStay({
               setOpen(!open);
             }}
           >
-            {open ? "Hide" : active ? "View case" : "Start"}<ChevronDown className={open ? css.collapse : undefined} size={15} aria-hidden />
+            {open ? "Hide details" : active ? "View case" : "Start"}<ChevronDown className={open ? css.collapse : undefined} size={15} aria-hidden />
           </button>
         </header>
       )}
