@@ -508,8 +508,11 @@ export async function processAmountWithdrawalHandoffs(now = new Date(), limit = 
       } });
       if (review) {
         result.review++;
+        const owner = await prisma.user.findUnique({ where: { id: challenge.userId }, select: { fullName: true, name: true } }).catch(() => null);
         await notifyAdmins("owner_payout_withdrawal_review", {
-          challengeId: challenge.id, ownerId: challenge.userId, reason: String(error?.message ?? error).slice(0, 300),
+          challengeId: challenge.id, ownerId: challenge.userId, ownerName: owner?.fullName || owner?.name || null,
+          reason: String(error?.message ?? error).slice(0, 300),
+          href: "/admin/disbursements/owner-payouts",
         }).catch(() => {});
         await notifyOwner(challenge.userId, "owner_payout_withdrawal_review", { challengeId: challenge.id }).catch(() => {});
       } else result.retried++;

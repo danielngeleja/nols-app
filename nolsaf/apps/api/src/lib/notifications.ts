@@ -4,6 +4,27 @@ import { customerBookingReference } from "./customerBookingReference.js";
 import { adminKindOf } from "./adminNotificationKinds.js";
 import { longStayAdminNotificationHref } from "./longStay/adminNotificationHref.js";
 
+function withdrawalRequestLabel(data: any): string {
+  const id = data.challengeId ?? data.releaseId;
+  return id == null || String(id).trim() === "" ? "withdrawal request" : `withdrawal request #${id}`;
+}
+
+function adminWithdrawalReviewBody(data: any): string {
+  const subject = data.challengeId != null
+    ? `Withdrawal #${data.challengeId}`
+    : data.releaseId != null ? `Withdrawal release #${data.releaseId}` : "An owner withdrawal";
+  const ownerName = String(data.ownerName ?? "").trim();
+  const owner = ownerName
+    ? ` for ${ownerName}${data.ownerId != null ? ` (owner #${data.ownerId})` : ""}`
+    : data.ownerId != null ? ` for owner #${data.ownerId}` : "";
+  const invoice = data.challengeId == null && data.invoiceId != null ? `, invoice #${data.invoiceId}` : "";
+  const reason = String(data.reason ?? "").trim();
+  const detail = /AzamPay disbursement error \(503\)/i.test(reason)
+    ? "AzamPay returned 503 during the withdrawal handoff."
+    : reason ? `Reason: ${reason.replace(/[.\s]+$/u, "")}.` : "Check the withdrawal and its transfer history.";
+  return `${subject}${owner}${invoice} needs finance review. ${detail} Open Owner payouts and check transfers on record before retrying the handoff. Do not create a separate payout.`;
+}
+
 /**
  * Notify all admins (creates notification with userId=null, ownerId=null so it appears in admin notifications)
  */
@@ -128,7 +149,7 @@ export async function notifyAdmins(template: string, data: any) {
       },
       owner_payout_withdrawal_review: {
         title: "Owner withdrawal needs finance review",
-        body: `Withdrawal release #${data.releaseId} for owner #${data.ownerId}, invoice #${data.invoiceId} could not finish safely. ${data.reason || "Check its recovery deductions and disbursement before taking action."} Do not submit another payout until reconciled.`
+        body: adminWithdrawalReviewBody(data)
       },
       owner_payout_withdrawal_requested: {
         title: "Owner withdrawal waiting for approval",
@@ -768,7 +789,7 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       },
       owner_payout_withdrawal_review: {
         title: "Withdrawal request under review",
-        body: `Your withdrawal request #${data.releaseId} needs a check by our payments team. Please do not submit it again. We will update its status after review.`
+        body: `Your ${withdrawalRequestLabel(data)} needs a check by our payments team. Please do not submit it again. We will update its status after review.`
       },
       owner_payout_withdrawal_paid: {
         title: "Your money has been sent",
@@ -780,7 +801,7 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       },
       owner_payout_withdrawal_reset: {
         title: "Withdrawal is ready to confirm again",
-        body: `Our payments team checked withdrawal request #${data.releaseId} and returned it to Ready. Request a new code in My Payouts if you still want to withdraw.`
+        body: `Our payments team checked ${withdrawalRequestLabel(data)} and returned it to Ready. Request a new code in My Payouts if you still want to withdraw.`
       },
       property_review_received: {
         title: "New guest review",

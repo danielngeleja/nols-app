@@ -10,9 +10,11 @@
  * what they earn. A "yes" also says how the partner reached them.
  */
 import { Suspense, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, BadgeCheck, CheckCircle2, ExternalLink, HelpCircle, IdCard, Loader2, MapPin, ShieldAlert, ShieldCheck, Star, XCircle } from "lucide-react";
+import { ArrowLeft, BadgeCheck, CheckCircle2, ChevronRight, ExternalLink, HelpCircle, IdCard, Inbox, Loader2, MapPin, ShieldAlert, Star, XCircle } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import css from "./partner-confirmations.module.css";
 
 type PartnerCard = {
   valid: boolean;
@@ -153,6 +155,7 @@ function PartnerConfirmations() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [view, setView] = useState<"pending" | "answered" | null>(null);
   // The "yes" step: which request is open, and what the owner picked.
   const [confirming, setConfirming] = useState<number | null>(null);
   const [channel, setChannel] = useState<string | null>(null);
@@ -180,7 +183,7 @@ function PartnerConfirmations() {
     if (!reference) return;
     apiClient
       .post<{ id: number }>("/api/owner/sales-confirmations/resolve", { reference })
-      .then(({ data }) => setHighlight(data.id))
+      .then(({ data }) => { setHighlight(data.id); setView("pending"); })
       .catch(() => setHighlight(null))
       .finally(() => {
         // Keep the reference out of history and screenshots once used.
@@ -220,6 +223,7 @@ function PartnerConfirmations() {
           : "Thank you. NoLSAF will review this claim. Nobody will be credited for your property until it is resolved.",
       );
       setConfirming(null);
+      setView("answered");
       await load();
     } catch (cause) {
       setError(errorText(cause, "Your answer was not saved. Please try again."));
@@ -228,39 +232,56 @@ function PartnerConfirmations() {
     }
   };
 
+  const activeView = view ?? (pending.length ? "pending" : "answered");
+  const latestAnswer = answered[0] ?? null;
+
   return (
-    <div id="partner-confirmations" className="mx-auto w-full max-w-3xl space-y-5">
-      <style>{`#partner-confirmations, #partner-confirmations * { box-sizing: border-box; }`}</style>
-
-      <header className="rounded-md border border-solid border-slate-200 bg-white p-5 sm:p-6">
-        <div className="flex items-start gap-3">
-          <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-[#02665e]/10 text-[#02665e]">
-            <ShieldCheck className="h-5 w-5" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <h1 className="m-0 text-xl font-bold tracking-tight text-slate-900">Partner confirmations</h1>
-            <p className="m-0 mt-1 text-sm text-slate-600">
-              When a NoLSAF sales partner says they helped you list a property, we ask you to confirm it. Only you can answer, from your own account.
-            </p>
+    <div id="partner-confirmations" className={css.page}>
+      <section className={css.card} aria-label="Partner confirmations">
+        <header className={css.top}>
+          <div className={css.intro}>
+            <p className={css.eyebrow}>Partner confirmations</p>
+            <h1 className={css.headline}>
+              {loading ? "Checking partner claims." : pending.length ? `${pending.length} ${pending.length === 1 ? "claim needs" : "claims need"} your answer.` : "All caught up. No partner claim needs your answer."}
+            </h1>
+            <p className={css.explanation}>Only you can decide if a NoLSAF Sales Partner helped list your property.</p>
           </div>
+          {!loading && pending.length > 0 ? (
+            <button type="button" className={css.topAction} onClick={() => setView("pending")}>Review {pending.length === 1 ? "request" : "requests"}<ChevronRight aria-hidden /></button>
+          ) : !loading && latestAnswer?.partner.card ? (
+            <a className={css.topAction} href={latestAnswer.partner.card.verifyUrl} target="_blank" rel="noopener noreferrer">View partner ID<ExternalLink aria-hidden /></a>
+          ) : null}
+        </header>
+
+        <div className={css.road} role="group" aria-label="Confirmation status">
+          <span className={css.rail} aria-hidden />
+          <button type="button" className={css.stop} aria-pressed={activeView === "pending"} onClick={() => setView("pending") }>
+            <span className={css.stopIcon}><Inbox aria-hidden /></span>
+            <strong>{loading ? "..." : pending.length}</strong>
+            <span>Waiting for you</span>
+          </button>
+          <button type="button" className={css.stop} aria-pressed={activeView === "answered"} onClick={() => setView("answered") }>
+            <span className={css.stopIcon}><CheckCircle2 aria-hidden /></span>
+            <strong>{loading ? "..." : answered.length}</strong>
+            <span>Answered</span>
+          </button>
         </div>
-      </header>
 
-      {error && <p className="m-0 rounded-lg border border-solid border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
-      {notice && <p className="m-0 rounded-lg border border-solid border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
+        <div className={css.content}>
+          {error && <p role="alert" className="m-0 rounded-lg border border-solid border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
+          {notice && <p role="status" className="m-0 rounded-lg border border-solid border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
 
-      <section aria-labelledby="pending-heading" className="space-y-3">
-        <h2 id="pending-heading" className="m-0 text-sm font-semibold text-slate-900">
-          Waiting for your answer {pending.length ? <span className="font-normal text-slate-500">({pending.length})</span> : null}
-        </h2>
+      {activeView === "pending" && <section aria-labelledby="pending-heading" className="space-y-3">
+        <h2 id="pending-heading" className={css.sectionHeading}>Waiting for your answer</h2>
 
         {loading ? (
-          <div className="flex items-center gap-2 rounded-md border border-solid border-slate-200 bg-white p-5 text-sm text-slate-500">
+          <div className="flex items-center gap-2 rounded-md border border-solid border-[#cfe2dc] bg-[#f7fbf9] p-5 text-sm text-[#566b65]">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Loading
           </div>
         ) : pending.length === 0 ? (
-          <div className="rounded-md border border-solid border-slate-200 bg-white p-5 text-sm text-slate-600">
-            Nothing to answer right now.
+          <div className={css.detail}>
+            <span className={css.detailIcon}><CheckCircle2 aria-hidden /></span>
+            <p className="m-0">Nothing to answer right now. New requests will appear here.</p>
           </div>
         ) : (
           <ul className="m-0 list-none space-y-3 p-0">
@@ -269,7 +290,7 @@ function PartnerConfirmations() {
               return (
                 <li
                   key={item.id}
-                  className={`rounded-md border border-solid bg-white p-4 sm:p-5 ${highlight === item.id ? "border-[#02665e] ring-2 ring-[#02665e]/15" : "border-slate-200"}`}
+                  className={`rounded-md border border-solid bg-[#f7fbf9] p-4 sm:p-5 ${highlight === item.id ? "border-[#02665e] ring-2 ring-[#02665e]/15" : "border-[#cfe2dc]"}`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
                     <p className="m-0 min-w-0 text-[15px] font-semibold text-slate-900">
@@ -370,41 +391,47 @@ function PartnerConfirmations() {
             })}
           </ul>
         )}
-      </section>
+      </section>}
 
-      {answered.length > 0 && (
-        <section aria-labelledby="answered-heading" className="space-y-2">
-          <h2 id="answered-heading" className="m-0 text-sm font-semibold text-slate-900">Your answers</h2>
-          <ul className="m-0 list-none divide-y divide-slate-100 overflow-hidden rounded-md border border-solid border-slate-200 bg-white p-0">
-            {answered.map((item) => {
-              const label = ANSWER_LABEL[item.status] ?? { label: item.status, tone: "text-slate-700 bg-slate-100" };
-              const met = item.contactChannel ? CHANNEL_PAST[item.contactChannel] : null;
-              return (
-                <li key={item.id} className="flex flex-col gap-1.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
-                    <p className="m-0 truncate text-sm font-medium text-slate-900">{item.property.title}</p>
-                    <p className="m-0 text-[12px] text-slate-500">
-                      {item.partner.name}
-                      {item.partner.agentCode ? ` · ${item.partner.agentCode}` : ""}
-                      {met ? ` · met ${met}` : ""} · {eat(item.respondedAt)}
-                    </p>
-                    {item.note ? <p className="m-0 mt-0.5 text-[12px] text-slate-600">&ldquo;{item.note}&rdquo;</p> : null}
-                  </div>
-                  <div className="flex flex-shrink-0 items-center gap-2">
-                    {item.partner.card ? (
-                      <a href={item.partner.card.verifyUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#02665e] no-underline hover:underline">
-                        <IdCard className="h-3.5 w-3.5" aria-hidden /> ID card
-                      </a>
-                    ) : null}
-                    <span className={`inline-flex w-fit items-center rounded-md px-2 py-0.5 text-[12px] font-semibold ${label.tone}`}>{label.label}</span>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-          <p className="m-0 text-[12px] text-slate-500">Answered by mistake? Contact NoLSAF support and we can ask you again.</p>
+      {activeView === "answered" && (
+        <section aria-labelledby="answered-heading" className="space-y-3">
+          <h2 id="answered-heading" className={css.sectionHeading}>Your answers</h2>
+          {loading ? (
+            <div className={css.detail}><Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Loading</div>
+          ) : answered.length === 0 ? (
+            <div className={css.detail}>You have not answered a partner claim yet.</div>
+          ) : (
+            <ul className={css.answerList}>
+              {answered.map((item) => {
+                const label = ANSWER_LABEL[item.status] ?? { label: item.status, tone: "text-slate-700 bg-slate-100" };
+                const met = item.contactChannel ? CHANNEL_PAST[item.contactChannel] : null;
+                return (
+                  <li key={item.id} className={css.answer}>
+                    <span className={css.answerIcon} aria-hidden>{item.status === "CONFIRMED" ? <CheckCircle2 /> : item.status === "DENIED" ? <XCircle /> : <HelpCircle />}</span>
+                    <div className={css.answerBody}>
+                      <p className={css.answerTitle}>{item.property.title}</p>
+                      <p className={css.answerMeta}>{item.partner.name}{item.partner.agentCode ? ` · ${item.partner.agentCode}` : ""}{met ? ` · met ${met}` : ""}</p>
+                      {item.note ? <p className={css.answerNote}>&ldquo;{item.note}&rdquo;</p> : null}
+                      {item.partner.card ? <a href={item.partner.card.verifyUrl} target="_blank" rel="noopener noreferrer" className={css.idLink}><IdCard aria-hidden /> View partner ID <ExternalLink aria-hidden /></a> : null}
+                    </div>
+                    <div className={css.answerAside}>
+                      <span className={`inline-flex w-fit items-center rounded-md px-2 py-0.5 text-[12px] font-semibold ${label.tone}`}>{label.label}</span>
+                      <time className={css.answerTime} dateTime={item.respondedAt ?? undefined}>{eat(item.respondedAt)}</time>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {answered.length > 0 && <p className={css.support}>Answered by mistake? <Link href="/owner/support">Contact NoLSAF support</Link> and we can ask you again.</p>}
         </section>
       )}
+        </div>
+        <nav className={css.tools} aria-label="Owner quick links">
+          <Link href="/owner/properties/approved">My properties<ChevronRight aria-hidden /></Link>
+          <Link href="/owner/notifications">Notifications<ChevronRight aria-hidden /></Link>
+        </nav>
+      </section>
     </div>
   );
 }

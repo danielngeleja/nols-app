@@ -1,11 +1,11 @@
 import express from "express";
 import request from "supertest";
 import { beforeEach, expect, it, vi } from "vitest";
-const h = vi.hoisted(() => ({ redis: null as any, user: null as any, sms: vi.fn(), sign: vi.fn(), cookie: vi.fn(), audit: vi.fn(), update: vi.fn(), nextId: 1000 }));
+const h = vi.hoisted(() => ({ redis: null as any, user: null as any, sms: vi.fn(), sign: vi.fn(), cookie: vi.fn(), audit: vi.fn(), record: vi.fn(), update: vi.fn(), nextId: 1000 }));
 vi.mock("@nolsaf/prisma", () => ({ prisma: { user: { findUnique: vi.fn(async () => h.user), updateMany: h.update }, agentProfile: { findUnique: vi.fn(async () => ({ status: "ACTIVE" })) } } }));
 vi.mock("../lib/redis.js", () => ({ getRedis: () => h.redis }));
 vi.mock("../lib/sms.js", () => ({ sendSms: h.sms }));
-vi.mock("../lib/newSignInAlert.js", () => ({ recordSuccessfulSignIn: async () => {} }));
+vi.mock("../lib/newSignInAlert.js", () => ({ recordSuccessfulSignIn: h.record }));
 vi.mock("../lib/audit.js", () => ({ audit: h.audit }));
 vi.mock("../lib/sessionManager.js", () => ({ signUserJwt: h.sign, setAuthCookie: h.cookie }));
 vi.mock("../middleware/rateLimit.js", () => ({ limitOtpVerify: (_q: any, _s: any, next: any) => next() }));
@@ -13,7 +13,7 @@ vi.mock("../lib/totp.js", () => ({ verifyTotp: (code: string) => code === "12345
 vi.mock("../lib/crypto.js", () => ({ decrypt: (s: string) => s, verifyCode: async (hash: string, code: string) => hash === code }));
 import { accountMfaRouter, beginAccountMfaChallenge } from "../routes/auth.accountMfa";
 import { accountMfaBinding, accountMfaSessionAllowed, requiresAccountMfa } from "../lib/accountMfaPolicy";
-function app() { const a = express(); a.use(express.json()); a.post("/begin", (q, s) => beginAccountMfaChallenge(q, s, h.user.id)); a.use(accountMfaRouter); return a; }
+function app() { const a = express(); a.use(express.json()); a.post("/begin", (q, s) => beginAccountMfaChallenge(q, s, h.user.id)); a.post("/begin-passkey", (q, s) => beginAccountMfaChallenge(q, s, h.user.id, "passkey")); a.use(accountMfaRouter); return a; }
 beforeEach(() => {
   vi.clearAllMocks(); h.redis = null; h.user = { id: h.nextId++, role: "OWNER", phone: "+255700000001", twoFactorEnabled: true, twoFactorMethod: "SMS", passwordHash: "hash", totpSecretEnc: null };
   h.sms.mockResolvedValue({ success: true }); h.sign.mockResolvedValue("verified-token"); h.cookie.mockResolvedValue(undefined); h.audit.mockResolvedValue(undefined); h.update.mockResolvedValue({ count: 1 });
@@ -27,6 +27,15 @@ it("requires real SMS proof before issuing a sign-in session", async () => {
   expect(result.status).toBe(200); expect(result.body.token).toBe("verified-token");
   expect(h.sign).toHaveBeenCalledWith(expect.anything(), { accountMfa: { method: "sms", binding: accountMfaBinding(h.user) } });
   expect((await request(app()).post("/mfa/verify").send({ challengeId: start.challengeId, code: smsCode() })).status).toBe(401);
+});
+it("keeps verified passkey assurance through the SMS second step", async () => {
+  const start = await request(app()).post("/begin-passkey");
+  expect(start.status).toBe(202);
+  expect(h.sign).not.toHaveBeenCalled();
+  const result = await request(app()).post("/mfa/verify").send({ challengeId: start.body.challengeId, code: smsCode() });
+  expect(result.status).toBe(200);
+  expect(h.sign).toHaveBeenCalledWith(expect.anything(), { accountMfa: { method: "sms", binding: accountMfaBinding(h.user) }, passkey: true });
+  expect(h.record).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.anything(), expect.objectContaining({ method: "passkey+sms" }));
 });
 it("does not issue a challenge or session after SMS delivery fails", async () => {
   h.sms.mockResolvedValue({ success: false }); const res = await request(app()).post("/begin"); expect(res.status).toBe(503); expect(res.body.challengeId).toBeUndefined(); expect(h.sign).not.toHaveBeenCalled();

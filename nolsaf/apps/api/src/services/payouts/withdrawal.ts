@@ -664,7 +664,8 @@ async function notifyWithdrawalReview(releaseId: number, ownerId: number, invoic
     // Prefer a duplicate alert to a withdrawal silently awaiting review.
   }
   if (alreadySent) return;
-  await notifyAdmins(kind, { releaseId, ownerId, invoiceId, reason });
+  const owner = await prisma.user.findUnique({ where: { id: ownerId }, select: { fullName: true, name: true } }).catch(() => null);
+  await notifyAdmins(kind, { releaseId, ownerId, ownerName: owner?.fullName || owner?.name || null, invoiceId, reason });
   await notifyOwner(ownerId, "owner_payout_withdrawal_review", { releaseId }).catch(() => {});
 }
 

@@ -131,7 +131,7 @@ export default function AdminBookingRecord() {
         </footer>
       </section>
 
-      <RelocateStay key={b.reference} booking={b} guest={guest} owner={owner} reload={load} />
+      <RelocateStay key={b.reference} booking={b} reload={load} />
       <section className={css.meet} aria-label="Who, where and the code">
         <Person Icon={User} name="Guest" who={guest} />
         <Person Icon={UserRound} name="Owner" who={owner} side="owner">{habit && (habit.right || habit.wrong) ? <span>Last {habit.days} days: {habit.right} right {habit.right === 1 ? "code" : "codes"}, {habit.wrong} wrong</span> : null}</Person>

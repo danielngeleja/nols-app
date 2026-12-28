@@ -4,7 +4,6 @@ import { useRef, useState } from "react";
 import {
   MapPin,
   ArrowRightLeft,
-  User,
   Hotel,
   UserRound,
   Search,
@@ -16,9 +15,6 @@ import {
   RotateCcw,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import Person from "./BookingPerson";
-import type { DoorPerson } from "@/components/bookings/Door";
-import record from "./record.module.css";
 import css from "./relocate.module.css";
 
 import ReplacementRooms, { type Option } from "./ReplacementRooms";
@@ -216,79 +212,44 @@ const problem = (e: unknown) => {
 function TransferSummary({
   row,
   place,
-  guest,
-  owner,
   guests,
   childrenCount,
   rooms,
 }: {
   row: Case;
   place?: Option | SavedOffer;
-  guest: DoorPerson;
-  owner: DoorPerson;
   guests: number;
   childrenCount: number;
   rooms: number;
 }) {
   const distance = place && ("km" in place ? place.km : place.distanceKm);
-  const contact = place
-    ? {
-        name: place.owner.name || null,
-        phone: place.owner.phone || null,
-        email: place.owner.email?.endsWith(".invalid") ? null : place.owner.email || null,
-      }
-    : owner;
+  const adults = guests - childrenCount;
   return (
-    <section className={record.meet} aria-label="Relocation details">
-      <Person Icon={User} name="Guest" who={guest} />
-      <Person Icon={UserRound} name={place ? "Replacement owner" : "Current owner"} who={contact} side="owner" />
-      <div className={record.place}>
-        <h2>
-          <MapPin aria-hidden /> Current property
-        </h2>
-        <b>{row.fromTitle}</b>
-        <span>
-          {rooms} {rooms === 1 ? "room" : "rooms"} · {guests - childrenCount}{" "}
-          {guests - childrenCount === 1 ? "adult" : "adults"}
-          {childrenCount > 0 ? " · " + childrenCount + (childrenCount === 1 ? " child" : " children") : ""}
-        </span>
+    <section className={css.summary} aria-label="Relocation details">
+      <div className={css.route}>
+        <div className={css.routePlace}>
+          <span><MapPin size={15} aria-hidden /> Current stay</span>
+          <strong>{row.fromTitle}</strong>
+          <small>{rooms} {rooms === 1 ? "room" : "rooms"} · {guests} {guests === 1 ? "guest" : "guests"}</small>
+        </div>
+        <span className={css.routeArrow} aria-hidden><ArrowRight size={19} /></span>
+        <div className={css.routePlace} data-chosen={place ? "" : undefined}>
+          <span><Hotel size={15} aria-hidden /> Replacement stay</span>
+          <strong>{place?.title || "Choose a property"}</strong>
+          <small>{place ? [place.roomCode || ("room" in place ? place.room : "Entire property"), distance != null ? Number(distance).toFixed(1) + " km away" : null].filter(Boolean).join(" · ") : "Same dates and booking reference"}</small>
+        </div>
       </div>
-      <div className={record.key} data-code="ACTIVE">
-        <i aria-hidden>
-          <ShieldCheck />
-        </i>
-        <h2>Guest balance</h2>
-        <b className={css.balance}>TZS 0</b>
-        <span>{money(+row.paid)} paid</span>
+      <div className={css.summaryFacts}>
+        <span><small>Guest paid</small><strong>{money(+row.paid)}</strong></span>
+        <span><small>Extra due from guest</small><strong>TZS 0</strong></span>
+        <span><small>Guests</small><strong>{adults} {adults === 1 ? "adult" : "adults"}{childrenCount > 0 ? ` · ${childrenCount} ${childrenCount === 1 ? "child" : "children"}` : ""}</strong></span>
       </div>
       {place ? (
-        <div className={record.room}>
-          <h2>
-            <Hotel aria-hidden />
-            New property{distance != null ? " · " + Number(distance).toFixed(1) + " km" : ""}
-          </h2>
-          <b>{place.title}</b>
-          <span>{place.roomCode || ("room" in place ? place.room : "Entire property")}</span>
+        <div className={css.summaryFoot}>
+          <span><UserRound size={15} aria-hidden /> Replacement owner: <strong>{place.owner.name || "Name unavailable"}</strong>{place.owner.phone ? ` · ${place.owner.phone}` : ""}</span>
+          <span>Listed {+place.listTotal ? money(+place.listTotal) : "price unavailable"} · Estimated owner payout {money(+place.ownerNet)}</span>
         </div>
-      ) : (
-        <div className={record.room}>
-          <h2>
-            <ArrowRightLeft aria-hidden />
-            Relocation reason
-          </h2>
-          <span>{row.reason}</span>
-        </div>
-      )}
-      {place && (
-        <div className={css.rates}>
-          <span>
-            Listed price <b>{+place.listTotal ? money(+place.listTotal) : "Unavailable"}</b>
-          </span>
-          <span>
-            Estimated owner payout <b>{money(+place.ownerNet)}</b>
-          </span>
-        </div>
-      )}
+      ) : <div className={css.summaryFoot}><span><ShieldCheck size={15} aria-hidden /> Reason: {row.reason}</span></div>}
     </section>
   );
 }
@@ -309,12 +270,8 @@ function ApprovalSteps({ offer }: { offer: SavedOffer }) {
 
 export default function RelocateStay({
   booking: b,
-  guest,
-  owner,
   reload,
 }: {
-  guest: DoorPerson;
-  owner: DoorPerson;
   booking: Booking;
   reload: () => Promise<void>;
 }) {
@@ -432,19 +389,16 @@ export default function RelocateStay({
   };
   if (!eligible && !cases.length && !b.relocations?.length && !notice && !error) return null;
   return (
-    <section className={css.panel} aria-label="Booking relocation">
+    <section className={`${css.panel} ${css.workspace}`} aria-label="Booking relocation">
       {(eligible || active) && (
         <header className={css.head}>
-          <div>
-            <b>
-              <ArrowRightLeft size={16} /> Relocate paid booking
-            </b>
-            <p>
-              {active
-                ? "Case #" + active.id + " · " + words(active.status)
-                : "Keep the same dates, booking reference and payment."}
-            </p>
+          <span className={css.headIcon}><ArrowRightLeft size={20} aria-hidden /></span>
+          <div className={css.headCopy}>
+            <span className={css.eyebrow}>BOOKING CARE {active ? `· CASE #${active.id}` : "· PAID STAY"}</span>
+            <h2>Relocate this stay</h2>
+            <p>{active ? "Move the guest only after the owner and guest agree." : "Keep the dates, booking reference and guest payment."}</p>
           </div>
+          {active && <span className={css.caseStatus}>{words(active.status)}</span>}
           <button
             className={open ? css.hide : css.primary}
             disabled={busy}
@@ -454,19 +408,24 @@ export default function RelocateStay({
               setOpen(!open);
             }}
           >
-            {open ? "Hide" : active ? "Resume case" : "Open relocation"}
+            {open ? "Hide details" : active ? "Continue case" : "Start relocation"}
           </button>
         </header>
       )}
-      {notice && <p role="status">{notice}</p>}
-      {error && <p role="alert">{error}</p>}
+      {notice && <p className={css.notice} role="status">{notice}</p>}
+      {error && <p className={css.error} role="alert">{error}</p>}
       {open && !active && eligible && (
         <form
+          className={css.intake}
           onSubmit={(e) => {
             e.preventDefault();
             void send({ action: "OPEN", reason, refusal, version: b.updatedAt });
           }}
         >
+          <div className={css.sectionIntro}>
+            <span className={css.sectionNumber}>01</span>
+            <div><h3>Record why the guest must move</h3><p>This opens a case for investigation. The booking and payment stay in place.</p></div>
+          </div>
           <label>
             Reason for relocation
             <textarea
@@ -482,7 +441,7 @@ export default function RelocateStay({
             <input type="checkbox" checked={refusal} onChange={(e) => setRefusal(e.target.checked)} /> Report an owner
             refusal for review
           </label>
-          <button disabled={busy || reason.trim().length < 5}>Open case for investigation</button>
+          <div className={css.actions}><button className={css.primary} disabled={busy || reason.trim().length < 5}>Open case for investigation <ArrowRight size={16} aria-hidden /></button></div>
         </form>
       )}
       {open && active && (
@@ -490,26 +449,30 @@ export default function RelocateStay({
           {!offer && !choice && (
             <TransferSummary
               row={active}
-              guest={guest}
-              owner={owner}
               guests={params.guests}
               childrenCount={params.children}
               rooms={b.roomsQty || 1}
             />
           )}
           {active.status === "INVESTIGATING" && (
-            <button disabled={busy} onClick={() => send({ action: "SEARCH" })}>
-              Find nearby properties
-            </button>
+            <div className={css.nextAction}>
+              <div><b>Ready to find a replacement?</b><p>Search available stays that can host the same guests and dates.</p></div>
+              <button className={css.primary} disabled={busy} onClick={() => send({ action: "SEARCH" })}>Find nearby properties <ArrowRight size={16} aria-hidden /></button>
+            </div>
           )}
           {active.status === "SEARCHING" && (
             <>
               <form
+                className={css.searchForm}
                 onSubmit={(e) => {
                   e.preventDefault();
                   void search(0);
                 }}
               >
+                <div className={css.sectionIntro}>
+                  <span className={css.sectionNumber}>02</span>
+                  <div><h3>Find a suitable stay</h3><p>Confirm the guest count, then compare available rooms and prices.</p></div>
+                </div>
                 <fieldset className={css.filters} disabled={busy} onChange={reset}>
                   <label>
                     Property name
@@ -555,25 +518,25 @@ export default function RelocateStay({
               </form>
               {results && (
                 <>
-                  <ReplacementRooms
-                    url={url}
-                    params={params}
-                    version={results.version}
-                    options={results.options}
-                    paid={results.paid}
-                    required={results.rooms}
-                    busy={busy}
-                    choice={choice}
-                    choose={selectRoom}
-                    page={page}
-                    more={results.more}
-                    search={search}
-                  />
+                  <div className={css.results}>
+                    <ReplacementRooms
+                      url={url}
+                      params={params}
+                      version={results.version}
+                      options={results.options}
+                      paid={results.paid}
+                      required={results.rooms}
+                      busy={busy}
+                      choice={choice}
+                      choose={selectRoom}
+                      page={page}
+                      more={results.more}
+                      search={search}
+                    />
+                  </div>
                   {choice && (
                     <div ref={selectedRoom} tabIndex={-1} className={css.review}>
                       <TransferSummary
-                        guest={guest}
-                        owner={owner}
                         rooms={b.roomsQty || 1}
                         row={active}
                         place={choice}
@@ -616,8 +579,6 @@ export default function RelocateStay({
           {offer && (
             <div className={css.review}>
               <TransferSummary
-                guest={guest}
-                owner={owner}
                 rooms={b.roomsQty || 1}
                 row={active}
                 place={offer}
@@ -730,7 +691,7 @@ export default function RelocateStay({
               Refund required · {active.resolution}. Use the cancellation and refund workflow to process funds.
             </p>
           )}
-          <details>
+          <details className={css.closeCase}>
             <summary>Close case or request refund review</summary>
             <p>These actions withdraw any current offer. The booking and payment remain unchanged.</p>
             <label>
@@ -756,9 +717,9 @@ export default function RelocateStay({
           </details>
         </>
       )}
-      {cases.map((row) => (
-        <article key={row.id}>
-          <details open={!!row.active}>
+      {cases.filter((row) => !row.active).map((row) => (
+        <article className={css.archive} key={row.id}>
+          <details>
             <summary>
               Case #{row.id} · {words(row.status)} · {row.fromTitle}
             </summary>
@@ -791,7 +752,7 @@ export default function RelocateStay({
         </article>
       ))}
       {!!b.relocations?.length && (
-        <details>
+        <details className={css.archive}>
           <summary>Relocation history ({b.relocations.length})</summary>
           {b.relocations.map((r, i) => (
             <p key={i}>
