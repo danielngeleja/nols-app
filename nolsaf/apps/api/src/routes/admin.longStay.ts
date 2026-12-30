@@ -63,6 +63,7 @@ import { addDaysToDay, ageOn, dayOf, eatToday, ID_TYPES, idExpiring, isIsoCountr
 import { requestDisbursement } from "../services/payouts/ledger.js";
 import { livingRulesFor, rawLivingRulesFor } from "../lib/longStay/offerService.js";
 import { LEASE_VERSION } from "../lib/longStay/lease.js";
+import { suppliedItems } from "../lib/longStay/furnishing.js";
 import { sampleLeaseText } from "../lib/longStay/leasePreview.js";
 import { adminRecordReferenceOrNull as recordRef } from "../lib/adminRecordReference.js";
 import { addonLineFor, addonLines, addonRoomLabel, MONTHLY_ON_SALE_WHERE, termsForLine } from "../lib/longStay/leaseBlock.js";
@@ -1820,6 +1821,7 @@ router.get("/properties/:id/lease-preview", asyncHandler(async (req: AuthedReque
     homeTitle: property.title || "[This home]",
     homeArea: [property.district, property.regionName].filter(Boolean).join(", "),
     roomLet: addonRoom,
+    supplied: suppliedItems(property.roomsSpec, terms.furnished, line?.roomCode, terms.residencyRules?.monthlyAmenities),
     today: todayInEat(),
   });
   res.setHeader("Cache-Control", "private, no-store");

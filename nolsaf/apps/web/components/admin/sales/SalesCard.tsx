@@ -54,5 +54,5 @@ export function Find({ value, onChange, hint }: { value: string; onChange: (valu
 }
 
 export const Waiting = ({ label }: { label: string }) => <div className={pay.wait} role="status" aria-label={label}><i /><i /><i /></div>;
-export const Dot = ({ tone, children }: { tone?: "good" | "held"; children: ReactNode }) => <span className={css.dot} data-tone={tone}>{children}</span>;
+export const Dot = ({ tone, children }: { tone?: "good" | "held" | "bad" | "moving"; children: ReactNode }) => <span className={css.dot} data-tone={tone}>{children}</span>;
 export const Meter = ({ percent, held }: { percent: number; held?: boolean }) => <span className={css.meter} data-held={held || undefined} aria-hidden><i style={{ width: `${Math.max(0, Math.min(100, percent))}%` }} /></span>;

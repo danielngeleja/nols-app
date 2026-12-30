@@ -7,19 +7,34 @@ import { Banknote, CalendarRange, ClipboardCheck, House, KeyRound, Moon, PartyPo
 import type { PropertyBookingMode } from "@/lib/propertyBookingMode";
 import { InfoTip } from "./InfoTip";
 
-/** One building; the lit part is what a single booking (or lease) takes. */
-export function PlaceArt({ mode, className = "" }: { mode: PropertyBookingMode; className?: string }) {
-  const cells = mode === "UNITS"
-    ? [[10, 9], [25, 9], [10, 21], [25, 21], [10, 33], [25, 33]]
-    : [[10, 21], [25, 21], [10, 33], [25, 33]];
+/** One building, cut open: the solid part is what a single booking (or lease) takes, the white parts stay open. */
+export function PlaceArt({ mode }: { mode: PropertyBookingMode }) {
+  const flats = [[9, 7], [28, 7], [47, 7], [9, 26], [28, 26], [47, 26]];
+  const rooms = [[15, 18], [37, 18], [15, 32], [37, 32]];
   return (
-    <svg viewBox="0 0 48 48" className={`ap-setup-art ${className}`} aria-hidden focusable="false">
-      {mode === "UNITS"
-        ? <rect className="is-shell" x="7" y="6" width="34" height="38" rx="2" />
-        : <path className={mode === "ENTIRE_UNIT" ? "is-shell is-lit" : "is-shell"} d="M24 4 43 18V42a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V18Z" />}
-      {mode === "ENTIRE_UNIT"
-        ? <><rect className="is-cut" x="20" y="31" width="8" height="13" rx="1" /><rect className="is-cut" x="11" y="21" width="7" height="6" rx="1" /><rect className="is-cut" x="30" y="21" width="7" height="6" rx="1" /></>
-        : cells.map(([x, y], i) => <rect key={i} className={i === (mode === "UNITS" ? 2 : 0) ? "is-cell is-lit" : "is-cell"} x={x} y={y} width="13" height="9" rx="1" />)}
+    <svg viewBox="0 0 72 48" className="ap-place-art" aria-hidden focusable="false">
+      <path className="is-ground" d="M2 46.5H70" />
+      {mode === "UNITS" ? (
+        <>
+          <rect className="is-shell" x="5" y="3" width="62" height="43" rx="2" />
+          {flats.map(([x, y], i) => (
+            <g key={i} className={i === 1 ? "is-taken" : "is-open"}>
+              <rect className="is-part" x={x} y={y} width="16" height="16" rx="1.5" />
+              <path className="is-detail" d={`M${x + 9} ${y + 16}v-8h4v8M${x + 3} ${y + 5}h3.5v4H${x + 3}Z`} />
+            </g>
+          ))}
+        </>
+      ) : (
+        <>
+          <path className={mode === "ENTIRE_UNIT" ? "is-shell is-whole" : "is-shell"} d="M36 2 66 16H62V46H10V16H6Z" />
+          {rooms.map(([x, y], i) => (
+            <g key={i} className={mode === "ENTIRE_UNIT" ? "is-inside" : i === 0 ? "is-taken" : "is-open"}>
+              <rect className="is-part" x={x} y={y} width="20" height="12" rx="1.5" />
+              <path className="is-detail" d={`M${x + 4} ${y + 3}v6.5M${x + 4} ${y + 7.5}h12v2M${x + 6.5} ${y + 5.2}h3`} />
+            </g>
+          ))}
+        </>
+      )}
     </svg>
   );
 }
@@ -33,7 +48,7 @@ export function styleCopy(mode: PropertyBookingMode, monthly: boolean) {
     },
     UNITS: {
       label: monthly ? "Separate apartments" : "Separate units",
-      detail: "One at a time, each with its own door",
+      detail: "Each with its own door",
       takes: monthly ? "one apartment" : "one unit", rest: "The others stay open",
     },
     ROOM: {

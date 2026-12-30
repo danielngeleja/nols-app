@@ -35,7 +35,6 @@ import {
   FileText,
   Handshake,
   MapPinned,
-  Headphones,
   IdCard,
   Trophy,
   Users,
@@ -60,7 +59,7 @@ function monthLabel(key: string): string {
 import apiClient from "@/lib/apiClient";
 import { useSocket } from "@/hooks/useSocket";
 import WorkspaceSwitcher from "@/components/WorkspaceSwitcher";
-import SystemHealthPopover from "@/components/SystemHealthPopover";
+import WorkspaceFooter from "@/components/WorkspaceFooter";
 export type { SalesMe } from "@/components/sales/SalesWorkspaceContext";
 
 type NavGroup = "Workspace" | "Finance" | "Resources";
@@ -238,35 +237,6 @@ function SalesShellContentSkeleton() {
         ))}
       </div>
     </div>
-  );
-}
-
-function SalesOperationalFooter() {
-  return (
-    <footer
-      aria-label="Sales workspace resources"
-      className="mx-3 mb-3 mt-2 min-h-[3.75rem] shrink-0 rounded-2xl border border-neutral-200 bg-white px-4 py-2 shadow-sm sm:px-5"
-    >
-      <div className="grid min-h-[2.5rem] grid-cols-3 items-center gap-2 text-xs font-bold sm:text-sm">
-        <Link
-          href="/sales/contract"
-          className="inline-flex items-center justify-self-start gap-1.5 rounded-lg px-1 py-1 text-violet-800 no-underline transition-colors hover:text-violet-950 hover:no-underline"
-        >
-          <FileSignature className="h-4 w-4" aria-hidden />
-          Contract
-        </Link>
-
-        <SystemHealthPopover className="justify-self-center" />
-
-        <Link
-          href="/sales/support"
-          className="inline-flex items-center justify-self-end gap-1.5 rounded-lg px-1 py-1 text-blue-700 no-underline transition-colors hover:text-blue-900 hover:no-underline"
-        >
-          <Headphones className="h-4 w-4" aria-hidden />
-          Help
-        </Link>
-      </div>
-    </footer>
   );
 }
 
@@ -763,7 +733,7 @@ export default function SalesShell({ children }: { children: ReactNode }) {
             ) : null}
           </div>
         </main>
-        <SalesOperationalFooter />
+        <WorkspaceFooter label="Sales workspace resources" page={{ href: "/sales/contract", label: "Contract", Icon: FileSignature }} helpHref="/sales/support" />
       </div>
     </div>
   );

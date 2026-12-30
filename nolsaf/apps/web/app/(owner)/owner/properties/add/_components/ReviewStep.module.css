@@ -1,0 +1,114 @@
+/* Review step: the listing as people will see it, the terms, and what happens next. */
+.top, .top *, .terms, .terms *, .after, .after * { box-sizing: border-box; }
+.top, .terms, .after { color: #063f3a; font-size: 13px; line-height: 1.45; }
+:is(.top, .terms, .after) :is(p, ol, ul, dl, dt, dd, h4) { margin: 0; padding: 0; list-style: none; }
+
+/* The listing on the left fills the height of the steps on the right */
+.top { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; }
+.listing { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 24px; padding: 20px; }
+.photos { display: grid; min-height: 270px; grid-template-rows: minmax(0, 1fr) auto; gap: 8px; }
+.cover { position: relative; overflow: hidden; border: 1px solid #9ab7ac; border-radius: 9px; background: #eef4f1; }
+.photos img { position: absolute; width: 100%; height: 100%; inset: 0; object-fit: cover; }
+.cover > span { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; inset: 0; color: #566b65; }
+.cover > span svg { width: 24px; height: 24px; }
+.photos ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.photos li { position: relative; overflow: hidden; height: 62px; border-radius: 7px; background: #eef4f1; }
+.photos li b { position: absolute; display: grid; place-items: center; inset: 0; background: rgb(3 32 29 / .62); color: #fff; font-size: 15px; }
+.about { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 9px; }
+.kind { padding: 3px 9px; border-radius: 6px; background: #e3f3ed; color: #02665e; font-size: 12px; font-weight: 700; }
+.about h4 { font-size: 22px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.where { display: flex; gap: 6px; color: #566b65; }
+.where svg { width: 15px; height: 15px; flex: none; margin-top: 2px; }
+.stats { display: flex; flex-wrap: wrap; gap: 8px 22px; padding: 4px 0 !important; }
+.stats li { display: flex; align-items: center; gap: 6px; }
+.stats svg { width: 17px; height: 17px; color: #02665e; }
+.stats strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+.stats small { color: #566b65; font-size: 13px; }
+.words { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; color: #304d46; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.about .price { display: flex; width: 100%; flex-wrap: wrap; align-items: baseline; gap: 0 7px; margin-top: auto; padding-top: 12px; border-top: 1px solid #dde8e4; }
+.price strong { color: #02665e; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.price small { color: #566b65; font-size: 13px; }
+.price [data-need] { color: #8a4526; font-weight: 600; }
+
+/* Every step on one line, each with its way back */
+.side { padding: 16px 20px; border-left: 1px solid #dde8e4; }
+.side > p { margin-bottom: 6px; color: #566b65; }
+.side > p strong { color: #063f3a; font-size: 26px; font-weight: 700; line-height: 1; }
+.side li { position: relative; display: flex; min-height: 44px; align-items: center; gap: 11px; }
+.side li + li::before { position: absolute; bottom: calc(50% + 12px); left: 11px; width: 2px; height: calc(100% - 24px); background: #c9d9d3; content: ""; }
+.side li[data-done] + li[data-done]::before { background: #02665e; }
+.side li > span { display: grid; width: 24px; height: 24px; flex: none; place-items: center; border: 2px solid #c2703d; border-radius: 50%; background: #fdf2ea; color: #fff; }
+.side [data-done] > span { border-color: #02665e; background: #02665e; }
+.side li > span svg { width: 13px; height: 13px; }
+.side b { flex: 1; font-weight: 600; }
+.side button { display: inline-flex; min-height: 34px; align-items: center; gap: 5px; margin: 0 -8px 0 0; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: #8a4526; font: inherit; font-weight: 700; cursor: pointer; }
+.side [data-done] button { color: #02665e; font-weight: 600; }
+.side button:hover { background: #eef6f3; }
+.side button svg { width: 13px; height: 13px; }
+
+/* One home: its rent, when the money moves, then the lease */
+.one { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 16px 20px; }
+.one p { min-width: 0; }
+.one p span { display: block; color: #566b65; }
+.one p strong { margin-right: 7px; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.one p small { color: #566b65; font-size: 13px; }
+.terms .road { padding: 0 20px 16px; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid #dde8e4; }
+.facts > div { display: grid; min-width: 0; grid-template-columns: 34px minmax(0, 1fr); align-content: center; gap: 0 12px; padding: 11px 20px; }
+.facts > div:nth-child(n + 4) { border-top: 1px solid #eaf1ee; }
+.facts > div:not(:nth-child(3n + 1)) { border-left: 1px solid #eaf1ee; }
+.facts svg { grid-row: span 2; width: 34px; height: 34px; padding: 8px; border-radius: 50%; background: #e3f3ed; color: #02665e; }
+.facts [data-no] svg { background: #faeae6; color: #9d4031; }
+.facts dt { color: #566b65; font-size: 12px; }
+.facts dd { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.facts dd[data-need] { color: #8a4526; }
+.lines { display: grid; gap: 12px; padding: 16px 20px; border-top: 1px solid #dde8e4; }
+.lines > div { display: grid; grid-template-columns: 7rem minmax(0, 1fr); align-items: center; gap: 8px 12px; }
+.lines > div > span { color: #063f3a; font-size: 13px; font-weight: 600; }
+.rules ul { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.rules li { display: flex; gap: 7px; }
+.rules svg { width: 16px; height: 16px; flex: none; margin-top: 1px; color: #02665e; }
+.rules [data-no] svg { color: #9d4031; }
+
+.none { margin: 0; padding: 18px 20px; }
+
+/* What happens next, left to right */
+.after { display: grid; list-style: none; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; padding: 20px !important; }
+.after li { position: relative; padding-right: 20px; }
+.after li:not(:last-child)::before { position: absolute; top: 18px; right: 4px; left: 42px; height: 2px; background: #b9cec6; content: ""; }
+.after li > span { display: grid; width: 38px; height: 38px; place-items: center; border: 2px solid #02665e; border-radius: 50%; background: #fff; color: #02665e; }
+.after li > span svg { width: 17px; height: 17px; }
+.after b { display: block; margin-top: 10px; font-size: 14px; font-weight: 600; }
+.after p { margin-top: 2px; color: #566b65; }
+.after button { min-height: 32px; margin: 0; padding: 0; border: 0; background: none; color: #02665e; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+:is(.side, .after) button:focus-visible { outline: 2px solid #02665e !important; outline-offset: 2px; }
+
+@media (max-width: 1023px) {
+  .top { grid-template-columns: minmax(0, 1fr); }
+  .side { border-top: 1px solid #dde8e4; border-left: 0; }
+  .after { grid-auto-flow: row; }
+  .after li { display: grid; min-height: 62px; grid-template-columns: 38px minmax(0, 1fr); gap: 14px; padding: 0 0 16px; }
+  .after li:last-child { padding-bottom: 0; }
+  .after li:not(:last-child)::before { top: 38px; right: auto; bottom: 0; left: 18px; width: 2px; height: auto; }
+  .after b { margin-top: 0; }
+}
+@media (max-width: 640px) {
+  .listing { grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px; }
+  .photos { min-height: 0; grid-template-rows: auto auto; }
+  .cover { aspect-ratio: 3 / 2; }
+  .photos li { height: 54px; }
+  .about .price { margin-top: 4px; }
+  .side, .one, .lines { padding: 14px 16px; }
+  .terms .road { padding: 0 16px 16px; }
+  .one :global(.ap-lease-actions) { width: 100%; }
+  .one :global(.ap-lease-actions) > button { flex: 1; justify-content: center; }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .facts > div:nth-child(n) { grid-template-columns: 30px minmax(0, 1fr); gap: 0 9px; padding: 11px 10px 11px 16px; border-top: 1px solid #eaf1ee; border-left: 0; }
+  .facts > div:nth-child(-n + 2) { border-top: 0; }
+  .facts > div:nth-child(even) { border-left: 1px solid #eaf1ee; }
+  .facts > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .facts svg { width: 30px; height: 30px; padding: 7px; }
+  .facts dd { font-size: 13.5px; }
+  .lines > div { grid-template-columns: minmax(0, 1fr); }
+  .after { padding: 16px !important; }
+}

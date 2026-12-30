@@ -10,6 +10,8 @@
  */
 import { Prisma } from "@prisma/client";
 import { effectiveRoomSelectionCode, roomsSpecEntries, roomTypeNameFor } from "../roomSelectionCode.js";
+import { furnishingInventoryRefusal } from "./furnishing.js";
+export { furnishingInventoryRefusal };
 import { AVAILABILITY_BLOCKING_BOOKING_STATUSES } from "../bookingStatus.js";
 import { longStayUnitPhotoRefusal } from "../photoAreas.js";
 import { z } from "zod";
@@ -360,34 +362,6 @@ export function wholeHomeRefusal(spec: unknown): string | null {
     ? "Choose which rooms or units are available monthly." : null;
 }
 
-const SUPPLIED_FURNISHINGS = new Set([
-  "sofa set", "dining table", "freestanding wardrobe", "curtains", "washing machine", "tv", "mosquito nets",
-  "stove", "oven", "refrigerator", "freezer", "microwave", "wardrobes", "wardrobe", "table", "chair", "desk",
-  "couches", "blackout curtains", "bedside lamps", "flat screen tv", "mini fridge", "coffee maker", "electric kettle",
-  "iron", "ps station", "clothes rack", "cookware", "dishes and cutlery",
-]);
-
-/** The furnished label must agree with the beds the tenant will actually receive. */
-export function furnishingInventoryRefusal(spec: unknown, furnishing: LongStayTerms["furnished"], roomCodes?: Array<string | null>): string | null {
-  const selected = roomCodes && roomCodes.some(code => code != null)
-    ? roomsSpecEntries(spec).filter((room: any) => roomCodes.includes(effectiveRoomSelectionCode(room)))
-    : roomsSpecEntries(spec);
-  for (const room of selected as any[]) {
-    const bedrooms = Array.isArray(room?.bedrooms) && room.bedrooms.length ? room.bedrooms : [room];
-    const anyBeds = [room, ...bedrooms].some((bedroom: any) => ["twin", "full", "queen", "king"].some(key => Number(bedroom?.beds?.[key]) > 0));
-    if (furnishing === "UNFURNISHED" && anyBeds) return "An unfurnished monthly home cannot list supplied beds. Remove the beds or choose semi-furnished.";
-    for (const bedroom of bedrooms) {
-      const hasBed = ["twin", "full", "queen", "king"].some(key => Number(bedroom?.beds?.[key]) > 0);
-      if (furnishing === "FURNISHED" && !hasBed) return "A furnished monthly home needs a supplied bed in every bedroom.";
-    }
-    const items = [...(Array.isArray(room?.otherAmenities) ? room.otherAmenities : []), ...(Array.isArray(room?.amenities) ? room.amenities : [])];
-    if (!anyBeds && items.includes("Beds and mattresses")) return "Remove 'Beds and mattresses' from the amenities when no beds are supplied.";
-    if (furnishing === "SEMI" && !anyBeds && !items.some(item => typeof item === "string" && SUPPLIED_FURNISHINGS.has(item.trim().toLowerCase()))) return "A semi-furnished home needs at least one listed bed, piece of furniture or appliance. Otherwise choose unfurnished.";
-    if (furnishing === "UNFURNISHED" && items.some(item => ["Sofa set", "Dining table", "Table", "Chair", "Couches"].includes(item))) return "An unfurnished home cannot list supplied seating or tables. Remove those items or choose semi-furnished.";
-  }
-  return null;
-}
-
 type MonthlyLine = { roomCode: string; maxLeases: number; monthlyRent: number; maxOccupants?: number };
 
 function declaredUnitCapacity(room: { bookingMode?: string; bedrooms?: unknown; maxGuestsPerUnit?: unknown } | null): number | null {
@@ -569,5 +543,6 @@ export async function longStaySubmitRefusal(db: any, property: { id: number; own
   } catch {
     return "The monthly terms are incomplete. Open them and save again.";
   }
-  return null;
+  // The rooms can change after the terms were saved, so the furnishing promise is checked again.
+  return furnishingInventoryRefusal(rooms?.roomsSpec, row.furnished);
 }

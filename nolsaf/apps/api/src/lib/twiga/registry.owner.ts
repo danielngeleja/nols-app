@@ -5,7 +5,7 @@
  * complex part of the product had no support surface at all.
  *
  * Labels and paths here are taken from the live navigation
- * (apps/web/components/OwnerSidebar.tsx and app/(owner)/owner/nrms/layout.tsx)
+ * (apps/web/components/OwnerSidebar.tsx and app/(owner)/owner/nrms/_components/NrmsSidebar.tsx)
  * rather than invented, so the deep links match what the owner actually sees.
  *
  * Two things are deliberately not promised:

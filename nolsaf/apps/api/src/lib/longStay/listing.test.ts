@@ -48,7 +48,7 @@ describe("monthly furnishing inventory", () => {
   it("rejects supplied beds and a contradictory bed amenity for an unfurnished home", () => {
     expect(furnishingInventoryRefusal([{ beds: { queen: 1 } }], "UNFURNISHED")).toMatch(/cannot list supplied beds/);
     expect(furnishingInventoryRefusal([{ bedrooms: [emptyBedroom], otherAmenities: ["Beds and mattresses"] }], "UNFURNISHED")).toMatch(/Remove 'Beds and mattresses'/);
-    expect(furnishingInventoryRefusal([{ bedrooms: [emptyBedroom], otherAmenities: ["Sofa set"] }], "UNFURNISHED")).toMatch(/seating or tables/);
+    expect(furnishingInventoryRefusal([{ bedrooms: [emptyBedroom], otherAmenities: ["Sofa set"] }], "UNFURNISHED")).toMatch(/fixed fittings only. Remove Sofa set/);
   });
 });
 
@@ -104,7 +104,7 @@ function fakeDb(opts: { grant?: { pausedAt?: Date | null; pauseReason?: string |
     longStayAccessRequest: { findFirst: vi.fn(async () => (opts.pendingRequest ? { id: 1 } : null)) },
     tenancy: { findMany: vi.fn(async () => (opts.tenancies ?? []).map((status) => ({ status }))) },
     longStayListing: { upsert: vi.fn(), deleteMany: vi.fn(), findUnique: vi.fn(async () => opts.listing ?? null) },
-    property: { update: vi.fn(), findUnique: vi.fn(async () => ({ roomsSpec: opts.roomsSpec ?? [{ bookingMode: "ENTIRE_UNIT" }] })) },
+    property: { update: vi.fn(), findUnique: vi.fn(async () => ({ roomsSpec: opts.roomsSpec ?? [{ bookingMode: "ENTIRE_UNIT", beds: { queen: 1 }, otherAmenities: ["Sofa set"] }] })) },
     booking: { count: vi.fn(async () => opts.bookings ?? 0) },
   };
 }
@@ -253,6 +253,8 @@ describe("longStaySubmitRefusal and type changes", () => {
   it("re-checks the switch, the type and the saved terms", async () => {
     const row = termsToRow(parseLongStayTerms(terms, TODAY));
     expect(await longStaySubmitRefusal(fakeDb({ listing: row }), property)).toBeNull();
+    // Supplied items taken off after the terms were saved are caught here.
+    expect(await longStaySubmitRefusal(fakeDb({ listing: row, roomsSpec: [{ bookingMode: "ENTIRE_UNIT", beds: { queen: 1 } }] }), property)).toMatch(/somewhere to sit/);
     expect(await longStaySubmitRefusal(fakeDb({ grant: null, listing: row }), property)).toMatch(/not switched on/);
     expect(await longStaySubmitRefusal(fakeDb({ listing: row }), { ...property, type: "LODGE" })).toMatch(/houses, apartments/);
     expect(await longStaySubmitRefusal(fakeDb(), property)).toMatch(/monthly rent and terms/);

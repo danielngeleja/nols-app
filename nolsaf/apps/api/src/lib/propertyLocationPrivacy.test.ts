@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { APPROX_LOCATION_RADIUS_M, approximateCoordinates, hasPublicExactLocation } from "./propertyLocationPrivacy.js";
+import { APPROX_LOCATION_RADIUS_M, approximateCoordinates, hasPublicExactLocation, publicServices } from "./propertyLocationPrivacy.js";
 import { toPublicDetail } from "./publicPropertyDto.js";
 
 function metresBetween(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) {
@@ -43,6 +43,22 @@ describe("property location privacy", () => {
     vi.stubEnv("JWT_SECRET", "a-rotated-session-secret-0123456789abcdef");
     expect(approximateCoordinates(7, -6.7938, 39.2103)).toEqual(before);
     vi.unstubAllEnvs();
+  });
+
+  it("does not give a home away through its distances to named places", () => {
+    const services = { parking: "free", nearbyFacilities: [
+      { name: "Hospital", distanceKm: 3.2, lat: -6.8, lng: 39.2 }, { name: "Pharmacy", distanceKm: 0.1 },
+      { name: "Airport", distanceKm: 66.3 }, { name: "Road", distanceKm: "" },
+    ] };
+    const home = publicServices("APARTMENT", services) as any;
+    expect(home.parking).toBe("free");
+    expect(home.nearbyFacilities.map((p: any) => p.distanceKm)).toEqual([3, 0.5, 66, null]);
+    expect(home.nearbyFacilities[0]).not.toHaveProperty("lat");
+    expect((publicServices("VILLA", JSON.stringify(services)) as any).nearbyFacilities[0].distanceKm).toBe(3);
+    expect(publicServices("HOTEL", services)).toBe(services);
+    expect(publicServices("VILLA", ["Wi-Fi"])).toEqual(["Wi-Fi"]);
+    expect(publicServices("VILLA", null)).toBeNull();
+    expect((toPublicDetail({ id: 7, title: "Zion", type: "APARTMENT", services }).services as any).nearbyFacilities[0].distanceKm).toBe(3);
   });
 
   it("withholds street and exact point for homes in the public detail", () => {

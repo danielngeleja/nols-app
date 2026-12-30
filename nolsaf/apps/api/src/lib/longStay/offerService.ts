@@ -17,6 +17,7 @@ import { z } from "zod";
 import { LONG_STAY_MAX_TERM_MONTHS, LongStayQuoteError, longStayOpen } from "./fees.js";
 import { buildLease, rebuildLease, addMonths, leaseHash, leaseRulesFrom, LEASE_VERSION, type LeaseInput } from "./lease.js";
 import { currentLongStayRates, discountForTerm, landlordGate, landlordGateRefusal, quoteLongStayTerm, rowToTerms, todayInEat } from "./listing.js";
+import { suppliedItems } from "./furnishing.js";
 import { tenantPaymentRefusal } from "./tenantIdentity.js";
 import { CONFIRM_WITHIN_HOURS, logEvent, MAX_OPEN_REQUESTS_PER_TENANT, moveTenancy, newTenancyRef, TenancyError } from "./tenancyService.js";
 import { isTenancyStatus, RESERVATION_HOLD_STATUSES, TENANCY_DATE_HOLD_STATUSES } from "./tenancyState.js";
@@ -356,6 +357,7 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
     securityDepositAmount: terms.securityDepositAmount ?? null,
     noticePeriodDays: terms.noticePeriodDays,
     furnished: terms.furnished,
+    supplied: suppliedItems(property.roomsSpec, terms.furnished, tenancy.roomCode, terms.residencyRules?.monthlyAmenities),
     utilities: terms.utilities,
     balanceMethods: terms.balanceMethods,
     petsAllowed: terms.residencyRules?.petsAllowed ?? null,

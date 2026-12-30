@@ -4,11 +4,12 @@ import { useMemo, useRef, useState, useEffect, useCallback } from "react";
 import { twMerge } from "tailwind-merge";
 import { Check, Home, Building, Building2, TreePine, Hotel, HelpCircle, Car, Shield, Bus, Bed, BedDouble, BedSingle, CheckCircle2, AlertCircle, MapPin,
   Navigation, Crosshair, Users, X, ArrowRight, ImageIcon, Loader2, Hospital, Pill, Plane, Fuel, Route, Building as BuildingIcon, Lock, ExternalLink, Edit2, Clock, Bell, CalendarRange } from "lucide-react";
-import axios from "axios";import apiClient from "@/lib/apiClient";
+import axios from "axios";import { rememberSentListing } from "@/lib/sentListing";
+import apiClient from "@/lib/apiClient";
 import { ownerPropertyPath, resolveOwnerPropertyRef } from "@/lib/ownerPropertyRefs";
 import { REGIONS, REGION_BY_ID } from "@/lib/tzRegions";
 import { REGIONS_FULL_DATA } from "@/lib/tzRegionsFull";
-import { aggregateBedroomBeds, bedsRequired, countPropertyBedrooms, declaredGuestCapacity, hasCompleteBedrooms, leaseListingCapacity, leaseUnitCapacity, listsSuppliedFurnishing, monthlyBathroomItems, monthlyRoomAmenities, monthlyRoomInventory, NO_SUPPLIED_BEDS, sleepingCapacity, type BedKey, type BedroomLayout } from "@/lib/listingInventory";
+import { aggregateBedroomBeds, bedsRequired, countPropertyBedrooms, declaredGuestCapacity, hasCompleteBedrooms, leaseListingCapacity, leaseUnitCapacity, furnishingGap, suppliedItemsOf, monthlyBathroomItems, monthlyRoomAmenities, monthlyRoomInventory, NO_SUPPLIED_BEDS, sleepingCapacity, type BedKey, type BedroomLayout } from "@/lib/listingInventory";
 import { bookingModeOfEntries, defaultBookingModeForPropertyType, isRoomOnlyPropertyType, isSeparateUnitEntry } from "@/lib/propertyBookingMode";
 import { TotalsStep } from "./TotalsStep";
 import { PhotosStep } from "./PhotosStep";
@@ -20,7 +21,8 @@ import { LongStayApiBaseContext, OWNER_LONG_STAY_API } from "@/components/longSt
 import { MonthlyInventory } from "./MonthlyInventory";
 import payout from "@/components/owner-payouts/owner-payouts.module.css";
 import { SubmitIssueDialog } from "./SubmitIssueDialog";
-import { addUploadFailure, issueFrom, STEP, stepBlocker, todayEat, type ListingIssue, type MissingItem } from "./listingIssue";
+import Popup from "@/components/ui/Popup";
+import { addUploadFailure, issueFrom, STEP, photosWithoutRoomText, stepBlocker, todayEat, type ListingIssue, type MissingItem } from "./listingIssue";
 import { EMPTY_LONG_STAY_TERMS, LongStayTermsCard, RentalModeSwitch, longStayTermsComplete, longStayTermsForServer, longStayTermsForUnit, longStayTermsFromServer, longStayTermsWithOccupancy, type LongStayTermsDraft } from "./LongStayTermsCard";
 import { cleanFloorUses, parseFloorUses, type FloorUses } from "./floorUses";
 import { ServicesStep } from "./ServicesStep";
@@ -28,7 +30,7 @@ import { ReviewStep } from "./ReviewStep";
 import EventHireListingStep, { type EventListingHandle } from "@/components/events/EventHireListingStep";
 import type { EventTerms } from "@/components/events/eventHireTypes";
 import { AddPropertySection } from "./AddPropertySection";
-import { StepFooter } from "./StepFooter";
+import { StepFooter, StepNamesContext } from "./StepFooter";
 import { listingStepOrder } from "./listingFlow";
 import { ListingSetupStep, NightlyOffering } from "./ListingSetupStep";
 import { restoreListingStep } from "./listingFlow";
@@ -168,6 +170,8 @@ type NearbyFacility = {
   reachableBy: ReachMode[];
   url?: string;
   pointCode?: string;
+  lat?: number;
+  lng?: number;
   distanceKind?: "straight_line";
 };
 
@@ -267,11 +271,11 @@ export type ListingWizardAdapter = {
   /** Saves the whole listing and returns its id. */
   save: (propertyId: number | null, body: any) => Promise<number | null>;
   submit: (propertyId: number) => Promise<void>;
-  /** Where the success dialog goes next, and what its button says. */
+  /** Where a submitted listing leads. An owner goes there at once; a partner reads the success dialog first. */
   doneHref: () => string;
-  doneLabel: string;
-  doneNote: string;
-  /** The success dialog's words, so it speaks to whoever submitted. */
+  doneLabel?: string;
+  doneNote?: string;
+  /** The partner's success dialog. */
   successTitle?: string;
   successTimeline?: string;
   successSteps?: string[];
@@ -308,9 +312,8 @@ export const OWNER_LISTING_ADAPTER: ListingWizardAdapter = {
     const resp = await apiClient.post(`/api/owner/properties/${propertyId}/submit`);
     if (resp.status !== 200 && resp.status !== 204) throw new Error(`Unexpected response: ${resp.status}`);
   },
-  doneHref: () => `/owner/properties/pending?refresh=${Date.now()}`,
-  doneLabel: "View Pending Properties",
-  doneNote: "View your property status in the Pending Properties section.",
+  // Straight to Awaiting approval, where the listing just sent is marked.
+  doneHref: () => "/owner/properties/pending",
   draftStorageKey: "property_draft",
   allowResume: true,
 };
@@ -353,6 +356,8 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   const [serverDrafts, setServerDrafts] = useState<Array<{ id: number; title?: string; updatedAt?: string }>>([]);
   
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
   const [showSubmissionSuccess, setShowSubmissionSuccess] = useState(false);
   // Actionable card for the server-side pin↔address mismatch returned by /submit.
   const [submitMismatch, setSubmitMismatch] = useState<{ message: string; mismatches: string[]; detected: any } | null>(null);
@@ -804,12 +809,14 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
 
   // property photos (controlled here)
   const [photos, setPhotos] = useState<string[]>([]);
-  const [photosSaved, setPhotosSaved] = useState<boolean[]>([]);
   const [photosUploading, setPhotosUploading] = useState<boolean[]>([]);
   const photosRef = useRef<string[]>([]);
   useEffect(()=>{ photosRef.current = photos; }, [photos]);
   // Which area of the home each photo shows, keyed by photo URL (lib/photoAreas.ts).
   const [photoAreas, setPhotoAreas] = useState<Record<string, PhotoArea>>({});
+  const photosWithoutRoom = photos.filter((url) => !photoAreas[url]).length;
+  // Counts the times someone tried to go on; each one opens the photos that still have no room.
+  const [askRooms, setAskRooms] = useState(0);
   const setPhotoArea = useCallback((url: string, area: PhotoArea | null) => {
     setPhotoAreas((prev) => {
       const next = { ...prev };
@@ -879,6 +886,14 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     : savedRooms, [isLongStay, savedRooms, unfurnished]);
   const listedAmenities = isLongStay ? monthlyRoomAmenities(otherAmenities, unfurnished) : otherAmenities;
   const listedBathItems = isLongStay ? monthlyBathroomItems(bathItems, unfurnished) : bathItems;
+  // Saved layouts that do not yet hold what the chosen furnishing promises.
+  const furnishingIssues = isLongStay ? definedRooms.flatMap(room => {
+    const gap = furnishingGap(room, longStayTerms.furnished);
+    const bedless = longStayTerms.furnished === "FURNISHED" && (room.bookingMode === "ENTIRE_UNIT" && room.bedrooms?.length ? room.bedrooms : [room]).some(b => !Object.values(b.beds ?? {}).some(count => Number(count) > 0));
+    const needs = [bedless ? "a bed in every bedroom" : null, gap?.needs].filter(Boolean).join(" and ");
+    return needs ? [{ name: room.roomType || "Your home", needs }] : [];
+  }) : [];
+  const setAsideItems = unfurnished ? savedRooms.reduce((sum, room) => sum + suppliedItemsOf(room).length, 0) : 0;
   const furnishingMissing = isLongStay && longStayTerms.furnished == null;
   const splitMonthly = isLongStay && bookingMode !== "ENTIRE_UNIT";
   const [pickedMonthly, setPickedMonthly] = useState(0);
@@ -923,6 +938,11 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   };
   // Saved group loaded back into the room form for editing (null = a new group)
   const [editingRoomIndex, setEditingRoomIndex] = useState<number | null>(null);
+  // The question asked before saved work or typing is lost, in our own popup.
+  const [roomAsk, setRoomAsk] = useState<{ title: string; note: string; stay: string; go: string; danger?: boolean; act: () => void } | null>(null);
+  // The room form as it was when a saved group was opened: only a difference counts as a change.
+  const [roomFormLoads, setRoomFormLoads] = useState(0);
+  const roomFormOpened = useRef<string | null>(null);
 
   // One entire unit can contain multiple bedrooms; a hotel room is one bedroom.
   const autoTotalBedrooms = useMemo(() => {
@@ -1286,8 +1306,8 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     ? bookingMode === "ENTIRE_UNIT" ? "Complete the bedroom details, then save the entire unit before continuing." : bookingMode === "UNITS" ? "Save at least one unit type before continuing." : "Save at least one room type before continuing."
     : definedRooms.some((room) => room.bookingMode === "ENTIRE_UNIT" && !hasCompleteBedrooms(room.bedrooms, !isLongStay || bedsRequired(longStayTerms.furnished)))
       ? `Every bedroom in the saved unit needs a name, ${!isLongStay || bedsRequired(longStayTerms.furnished) ? "a bed, and " : "and "}declared capacity. Edit the unit to complete it.`
-      : isLongStay && longStayTerms.furnished === "SEMI" && definedRooms.some(room => Object.values(room.beds ?? {}).every(count => Number(count) === 0) && !listsSuppliedFurnishing(room.otherAmenities) && !listsSuppliedFurnishing(room.amenities))
-      ? "A semi-furnished home needs a listed bed, piece of furniture or appliance. Edit the saved amenities or choose unfurnished."
+      : furnishingIssues.length
+      ? `${furnishingIssues[0].name} needs ${furnishingIssues[0].needs}. Edit it, or change the furnishing in Listing setup.`
       : editingRoomIndex !== null ? (bookingMode === "UNITS" ? "Save or cancel your unit edits before continuing." : "Save or cancel your room edits before continuing.") : null;
   const roomStepError = baseRoomStepError ?? (isLongStay && definedRooms.some(room =>
     room.bookingMode === "ENTIRE_UNIT" && !unitPhotoCoverage(room.roomImages ?? [], readPhotoAreas(room.roomPhotoAreas)).ready)
@@ -1315,8 +1335,11 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       bathroomsMissing: !(Number(totalBathrooms) > 0),
       guestsMissing: !(Number(maxGuests) > 0),
       photoCount: photos.length,
+      photosWithoutRoom,
     });
-    if (issue) setSubmitIssue(issue);
+    // On the photos step itself, open the photos that need a room instead of a message about them.
+    if (issue?.kind === "step" && issue.step === STEP.photos && currentStep === STEP.photos) setAskRooms((n) => n + 1);
+    else if (issue) setSubmitIssue(issue);
     return issue !== null;
   };
 
@@ -1423,11 +1446,10 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
 
   const applyLoadedPropertyPhotos = useCallback((nextPhotos: string[]) => {
     setPhotos(nextPhotos);
-    setPhotosSaved(nextPhotos.map(() => true));
     setPhotosUploading(nextPhotos.map(() => false));
   }, []);
 
-  const onPickPropertyPhotos = async (files: FileList | null, area?: PhotoArea | null) => {
+  const onPickPropertyPhotos = async (files: FileList | File[] | null, area?: PhotoArea | null) => {
     if (!files) return;
     const chosen = Array.from(files);
     if (!chosen.length) return;
@@ -1444,7 +1466,6 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       delete next[from];
       return next;
     });
-    setPhotosSaved((prev) => [...prev, ...Array(localBlobs.length).fill(false)]);
     setPhotosUploading((prev) => [...prev, ...Array(localBlobs.length).fill(true)]);
 
     chosen.forEach((file, i) => {
@@ -1458,13 +1479,6 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           copy[idx] = url;
           return copy;
         });
-        setPhotosSaved((prev) => {
-          const idx = photosRef.current.indexOf(blobUrl);
-          if (idx === -1) return prev;
-          const copy = [...prev];
-          copy[idx] = true;
-          return copy;
-        });
         setPhotosUploading((prev) => {
           const idx = photosRef.current.indexOf(blobUrl);
           if (idx === -1) return prev;
@@ -1476,10 +1490,6 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         console.error("Property photo upload failed", err);
         moveArea(blobUrl, null);
         setPhotos((prev) => prev.filter((u) => u !== blobUrl));
-        setPhotosSaved((prev) => {
-          const idx = photosRef.current.indexOf(blobUrl);
-          return idx === -1 ? prev : prev.filter((_, j) => j !== idx);
-        });
         setPhotosUploading((prev) => {
           const idx = photosRef.current.indexOf(blobUrl);
           return idx === -1 ? prev : prev.filter((_, j) => j !== idx);
@@ -1565,7 +1575,8 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     const declaredUnitCapacity = whole ? declaredGuestCapacity(unitBedrooms) : 0;
     if (bookingMode === "ROOM" && requireBeds && Object.values(beds).every((n) => Number(n) <= 0)) errs.push("Add at least one bed.");
     const amenities = Array.from(new Set([...listedAmenities, ...splitComma(otherAmenitiesText)]));
-    if (isLongStay && longStayTerms.furnished === "SEMI" && (whole ? unitBedrooms.every(room => Object.values(room.beds).every(count => Number(count) === 0)) : Object.values(beds).every(count => Number(count) === 0)) && !listsSuppliedFurnishing(amenities)) errs.push("A semi-furnished home needs at least one listed bed, piece of furniture or appliance. Otherwise choose unfurnished.");
+    const furnishingNeed = isLongStay ? furnishingGap({ bookingMode: whole ? "ENTIRE_UNIT" : "ROOM", ...(whole ? { bedrooms: unfurnished ? [] : unitBedrooms } : { beds: unfurnished ? undefined : beds }), otherAmenities: amenities }, longStayTerms.furnished) : null;
+    if (furnishingNeed) errs.push(furnishingNeed.text);
     if (bookingMode === "ROOM" && (!Number.isInteger(Number(roomMaxGuests)) || Number(roomMaxGuests) < 1 || Number(roomMaxGuests) > 99)) errs.push("Declare how many guests can sleep in one room.");
     const sellableCapacity = whole ? declaredUnitCapacity : Number(roomMaxGuests);
     if (!isLongStay && unitPricingMode === "EXTRA_GUEST" &&
@@ -1645,14 +1656,32 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     setPricePerNight("");
   };
 
-  const roomFormHasContent = () =>
-    roomsCount !== "" || roomMaxGuests !== "" || roomImages.length > 0 || pricePerNight !== "" ||
-    unitPricingMode === "EXTRA_GUEST" || unitIncludedGuests !== "" || unitExtraGuestFee !== "" ||
-    Object.values(beds).some((n) => Number(n) > 0) ||
-    unitBedrooms.some((room) => Object.values(room.beds).some((n) => Number(n) > 0)) || roomDescription.trim() !== "";
+  const roomFormPrint = JSON.stringify([
+    bookingMode, roomType, roomsCount, beds, unitBedrooms, roomMaxGuests, unitPricingMode, unitIncludedGuests, unitExtraGuestFee,
+    smoking, bathPrivate, roomFloors, roomFloorDistribution, bathItems, towelColor, otherAmenities, otherAmenitiesText,
+    roomDescription, roomImages, roomPhotoAreas, pricePerNight,
+  ]);
+  const latestRoomFormPrint = useRef(roomFormPrint);
+  latestRoomFormPrint.current = roomFormPrint;
+  useEffect(() => { roomFormOpened.current = latestRoomFormPrint.current; }, [roomFormLoads]);
+
+  /** True only when leaving the room form would lose something. */
+  const roomFormHasUnsaved = () => {
+    if (editingRoomIndex !== null) return roomFormPrint !== roomFormOpened.current;
+    // A new group starts at one unit when whole units are let, and a name alone is quick to type again.
+    const startCount = bookingMode === "ROOM" ? roomsCount === "" : roomsCount === "" || Number(roomsCount) === 1;
+    // Beds sit in the room itself or in a unit's bedrooms: only the set on screen counts.
+    const sleeping = bookingMode === "ROOM"
+      ? roomMaxGuests !== "" || Object.values(beds).some((n) => Number(n) > 0)
+      : unitBedrooms.length > 1 || unitBedrooms.some((room) => Number(room.sleeps) > 0 || Object.values(room.beds).some((n) => Number(n) > 0));
+    return !startCount || sleeping || roomImages.length > 0 || pricePerNight !== "" ||
+      unitPricingMode === "EXTRA_GUEST" || unitIncludedGuests !== "" || unitExtraGuestFee !== "" ||
+      bathItems.length > 0 || otherAmenities.length > 0 || otherAmenitiesText.trim() !== "" || roomDescription.trim() !== "";
+  };
 
   /** Puts a saved group back into the room form, exactly as it was saved */
   const loadRoomIntoForm = (r: RoomEntry) => {
+    setRoomFormLoads((n) => n + 1);
     setBookingMode(isSeparateUnitEntry(r) ? "UNITS" : r.bookingMode === "ENTIRE_UNIT" ? "ENTIRE_UNIT" : "ROOM");
     setRoomType(r.roomType || (isSeparateUnitEntry(r) ? "" : r.bookingMode === "ENTIRE_UNIT" ? type : "Single"));
     setUnitBedrooms(Array.isArray(r.bedrooms) && r.bedrooms.length
@@ -1689,33 +1718,57 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     setRoomImageSaved(imgs.map(() => true));
     setRoomImageUploading(imgs.map(() => false));
     setPricePerNight(Number(r.pricePerNight) || "");
-    window.setTimeout(() => {
-      document.getElementById("rooms-step-start")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 0);
+    window.setTimeout(showRoomForm, 0);
   };
 
-  const confirmReplaceRoomForm = () =>
-    !roomFormHasContent() || window.confirm("Replace the room details you are typing with this group?");
+  const showRoomForm = () => document.getElementById("rooms-step-start")?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+  /** Opens a saved group in the form, asking first only when typing would be lost. */
+  const replaceRoomForm = (next: RoomEntry, open: () => void) => {
+    if (!roomFormHasUnsaved()) { open(); return; }
+    const current = roomType.trim();
+    const editing = editingRoomIndex !== null;
+    setRoomAsk({
+      title: editing ? `Leave ${current || "this one"} without saving?` : `Leave ${bookingMode === "UNITS" && current ? current : "the new one"} without saving?`,
+      note: editing ? "Your changes to it will be lost. It stays as you last saved it." : "What you filled in is not saved yet and will be lost.",
+      stay: "Keep editing", go: `Open ${next.roomType}`, act: open,
+    });
+  };
 
   const editRoom = (index: number) => {
     const r = definedRooms[index];
-    if (!r || !confirmReplaceRoomForm()) return;
-    loadRoomIntoForm(r);
-    setEditingRoomIndex(index);
-    if (splitMonthly) setPickedMonthly(index);
+    if (!r) return;
+    // Already open: go back to it, with everything typed so far.
+    if (editingRoomIndex === index) { showRoomForm(); return; }
+    replaceRoomForm(r, () => {
+      loadRoomIntoForm(r);
+      setEditingRoomIndex(index);
+      if (splitMonthly) setPickedMonthly(index);
+    });
   };
 
   const duplicateRoom = (index: number) => {
     const r = definedRooms[index];
-    if (!r || !confirmReplaceRoomForm()) return;
-    loadRoomIntoForm(r);
-    setEditingRoomIndex(null);
+    if (!r) return;
+    replaceRoomForm(r, () => {
+      loadRoomIntoForm(r);
+      setEditingRoomIndex(null);
+    });
   };
 
   const removeRoom = (index: number) => {
     const r = definedRooms[index];
     if (!r) return;
-    if (!window.confirm(`Remove the ${r.roomsCount} × ${r.roomType} group? This cannot be undone.`)) return;
+    const count = Number(r.roomsCount) || 1;
+    const noun = r.bookingMode === "ENTIRE_UNIT" ? "unit" : "room";
+    setRoomAsk({
+      title: `Remove ${r.roomType}?`,
+      note: `${count === 1 ? `This ${noun}` : `All ${count} ${noun}s`}, with the photos and price, will be taken off this listing. You cannot undo this.`,
+      stay: "Keep it", go: "Remove", danger: true, act: () => dropRoom(index),
+    });
+  };
+
+  const dropRoom = (index: number) => {
     setSavedRooms(list => list.filter((_, i) => i !== index));
     setPickedMonthly(current => current > index ? current - 1 : current);
     if (editingRoomIndex === index) {
@@ -1971,6 +2024,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     typeof latitude === 'number' &&
     typeof longitude === 'number' &&
     photos.length >= 3 &&
+    !photosWithoutRoom &&
     !furnishingMissing &&
     !roomStepError &&
     // if this is a Hotel, ensure a star rating was chosen
@@ -1994,6 +2048,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         furnishingMissing ? { label: "Furnishing", step: STEP.setup } : null,
         !furnishingMissing && roomStepError ? { label: roomStepError, step: STEP.rooms } : null,
         photos.length < 3 ? { label: `Photos: ${photos.length} of 3 added`, step: STEP.photos } : null,
+        photosWithoutRoom ? { label: photosWithoutRoomText(photosWithoutRoom), step: STEP.photos } : null,
       ];
       setSubmitIssue({ kind: "missing", items: items.filter((item): item is MissingItem => item !== null) });
       return;
@@ -2010,7 +2065,10 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   }
 
   async function executeSubmit() {
-    setShowSubmitConfirm(false);
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
+    let leaving = false;
     try {
       let id: number | null = await adapter.save(propertyId, payload());
       if (id && !propertyId) setPropertyId(id);
@@ -2022,12 +2080,19 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         setSubmitIssue({ kind: "retry", title: "NoLSAF could not save this", text: "Your work is still here. Try again in a moment." });
         return;
       }
+      let eventNote = "";
       if (includeEventStep) {
         const message = await eventListingRef.current?.submit();
-        setEventSubmissionNote(message ?? "Accommodation submitted. You can finish event hire from the property's event hire page.");
+        setEventSubmissionNote(eventNote = message ?? "Accommodation submitted. You can finish event hire from the property's event hire page.");
       }
       await adapter.submit(id);
       clearDraft();
+      if (adapter.mode === "owner") {
+        rememberSentListing({ id, note: eventNote });
+        leaving = true;
+        window.location.assign(adapter.doneHref());
+        return;
+      }
       setShowSubmissionSuccess(true);
     } catch (e:any) {
       const data = e?.response?.data;
@@ -2046,6 +2111,13 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       }
       console.warn(`[listing submit] ${status || "network error"} ${method} ${url}`, data);
       setSubmitIssue(issueFrom({ status, data, availableFrom: longStayTerms.availableFrom }));
+    } finally {
+      // While the page is leaving, the button keeps saying so.
+      if (!leaving) {
+        sendingRef.current = false;
+        setSending(false);
+        setShowSubmitConfirm(false);
+      }
     }
   }
 
@@ -2204,9 +2276,9 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     "Name the place and pin exactly where guests will find it.",
     "Choose how you offer the property and what each booking includes.",
     "Set up the rooms, beds and bathrooms guests can book.",
-    "Tell guests what you offer on the property and nearby.",
-    "Confirm capacity, pricing and how you describe the place.",
-    "Add the photos guests will judge this listing by.",
+    isLongStay ? "What the tenant gets with the home, and what is nearby." : "Tell guests what you offer on the property and nearby.",
+    isLongStay ? "What it holds, how you describe it, and the living rules." : "What it holds, how you describe it, and the house rules.",
+    isLongStay ? "Tenants look at the photos first. Show every room." : "Guests look at the photos first. Show every room.",
     "Add optional event details for this accommodation property, with a separate review.",
     "Check everything, then send it to NoLSAF for review.",
   ] as const;
@@ -2290,13 +2362,14 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
 
   const currentStepTitle = stepTitles[currentStep] || "Add property";
 
+  const hasHotelStar = !isHotel || (typeof hotelStar === "string" && hotelStar !== "");
   const stepsMeta = [
-    { index: 0, title: stepShortTitles[0], completed: title.trim().length >= 3 && !!regionId && !!district && typeof latitude === 'number' && typeof longitude === 'number' },
+    { index: 0, title: stepShortTitles[0], completed: title.trim().length >= 3 && !!regionId && !!district && typeof latitude === 'number' && typeof longitude === 'number' && hasHotelStar },
     { index: 1, title: stepShortTitles[1], completed: !isLongStay || (canOfferLongStay && !furnishingMissing) },
     { index: 2, title: stepShortTitles[2], completed: !roomStepError },
     { index: 3, title: stepShortTitles[3], completed: servicesCompleted },
     { index: 4, title: stepShortTitles[4], completed: totalsCompleted },
-    { index: 5, title: stepShortTitles[5], completed: photos.length >= 3 },
+    { index: 5, title: stepShortTitles[5], completed: photos.length >= 3 && !photosWithoutRoom },
     { index: 6, title: stepShortTitles[6], completed: visitedSteps.has(6) },
     { index: 7, title: stepShortTitles[7], completed: false },
   ].filter((step) => stepOrder.includes(step.index));
@@ -2308,11 +2381,11 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     return sum + perRoomBeds * (Number(room?.roomsCount) || 0);
   }, 0);
   const photosNeeded = Math.max(0, 5 - photos.length);
-  const hasHotelStar = !isHotel || (typeof hotelStar === "string" && hotelStar !== "");
 
 
   return (
     <LongStayApiBaseContext.Provider value={longStayApiBase ?? OWNER_LONG_STAY_API}>
+    <StepNamesContext.Provider value={{ prev: stepShortTitles[stepOrder[stepOrder.indexOf(currentStep) - 1]], next: stepShortTitles[stepOrder[stepOrder.indexOf(currentStep) + 1]] }}>
     <div id="addPropertyView" className={PAGE_WRAPPER_CLASS}>
       <div aria-live="polite" className="sr-only" role="status">{announcement}</div>
       <div className={PAGE_LAYOUT_CLASS}>
@@ -2320,14 +2393,13 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           <section className={STEPPER_WRAPPER_CLASS}>
             <div className="w-full relative space-y-4" ref={stepperContainerRef} data-progress={progressHeight}>
               <header className="ap-head">
-                <div className="ap-head-inner">
-                  {/* Where you are, and the save state */}
-                  <div className="ap-head-top">
-                    <span className="ap-kicker">
-                      Step {stepOrder.indexOf(currentStep) + 1} of {stepOrder.length}
-                      <span className="ap-kicker-sep" aria-hidden />
-                      {adapter.mode === "assisted" ? "Listing for the owner" : "New listing"}
-                    </span>
+                <div className="ap-head-top">
+                  <div className="min-w-0">
+                    <h1 className="ap-title">{currentStepTitle}</h1>
+                    <p className="ap-sub">{stepBlurbs[currentStep]}</p>
+                  </div>
+                  {/* What is on the listing so far, and whether it is saved */}
+                  <div className="ap-kicker">
                     {autoSaveStatus !== "idle" ? (
                       <span className={`ap-save${autoSaveStatus === "saved" ? " is-saved" : autoSaveStatus === "saving" ? "" : " is-error"}`}>
                         {autoSaveStatus === "saving" ? (<><span className="ap-save-spinner" />Saving</>)
@@ -2335,55 +2407,42 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
                           : (<><AlertCircle className="h-3.5 w-3.5" /> Save failed</>)}
                       </span>
                     ) : null}
+                    {totalDefinedRooms > 0 ? <span><Home className="h-3.5 w-3.5" aria-hidden /><strong>{totalDefinedRooms}</strong> {totalDefinedRooms === 1 ? "room" : "rooms"}</span> : null}
+                    {totalBedsAcrossRooms > 0 ? <span><Bed className="h-3.5 w-3.5" aria-hidden /><strong>{totalBedsAcrossRooms}</strong> {totalBedsAcrossRooms === 1 ? "bed" : "beds"}</span> : null}
+                    {photos.length > 0 ? <span><ImageIcon className="h-3.5 w-3.5" aria-hidden /><strong>{photos.length}</strong> {photos.length === 1 ? "photo" : "photos"}</span> : null}
+                    <span>{adapter.mode === "assisted" ? "Listing for the owner, step" : "Step"} <strong>{stepOrder.indexOf(currentStep) + 1}</strong> of {stepOrder.length}</span>
                   </div>
-
-                  <div className="ap-head-copy">
-                    <h1 className="ap-title">{currentStepTitle}</h1>
-                    <p className="ap-sub">{stepBlurbs[currentStep]}</p>
-                  </div>
-
-                  {/* One stepper carries the progress: the line fills as steps are
-                      done. Names show from tablet up; on a phone the title above
-                      already names the step. */}
-                  <nav className="ap-rail" aria-label={`Step ${stepOrder.indexOf(currentStep) + 1} of ${stepOrder.length}`}>
-                    <ol style={{ gridTemplateColumns: `repeat(${stepOrder.length}, minmax(0, 1fr))` }}>
-                      {stepsMeta.map((s) => {
-                        const isActive = currentStep === s.index;
-                        const isPast = currentStep > s.index;
-                        const isVisited = visitedSteps.has(s.index);
-                        const isCompleted = s.completed && isPast;
-                        const canJump = isVisited || s.index === currentStep;
-                        const state = isActive ? " is-active" : isCompleted ? " is-done" : isPast || isVisited ? " is-visited" : "";
-                        return (
-                          <li key={s.index} className={`ap-step${state}${isPast ? " is-past" : ""}`}>
-                            <button
-                              type="button"
-                              disabled={!canJump}
-                              onClick={() => scrollToStep(s.index)}
-                              className="ap-node"
-                              aria-current={isActive ? "step" : undefined}
-                              title={s.title}
-                            >
-                              <span className="ap-node-dot">
-                                {isCompleted ? <Check className="h-3.5 w-3.5" aria-hidden /> : stepOrder.indexOf(s.index) + 1}
-                              </span>
-                              <span className="ap-node-name">{s.title}</span>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ol>
-                  </nav>
-
-                  {/* A count only earns a chip once it has something to count. */}
-                  {totalDefinedRooms > 0 || totalBedsAcrossRooms > 0 || photos.length > 0 ? (
-                    <div className="ap-chips">
-                      {totalDefinedRooms > 0 ? <span className="ap-chip"><Home className="h-3.5 w-3.5" aria-hidden />{totalDefinedRooms} rooms set</span> : null}
-                      {totalBedsAcrossRooms > 0 ? <span className="ap-chip"><Bed className="h-3.5 w-3.5" aria-hidden />{totalBedsAcrossRooms} beds mapped</span> : null}
-                      {photos.length > 0 ? <span className="ap-chip"><ImageIcon className="h-3.5 w-3.5" aria-hidden />{photos.length} photos added</span> : null}
-                    </div>
-                  ) : null}
                 </div>
+
+                {/* One line of stops carries the progress. Names show from tablet
+                    up; on a phone the title above already names the step. */}
+                <nav className="ap-rail" aria-label={`Step ${stepOrder.indexOf(currentStep) + 1} of ${stepOrder.length}`}>
+                  <ol style={{ gridTemplateColumns: `repeat(${stepOrder.length}, minmax(0, 1fr))` }}>
+                    {stepsMeta.map((s) => {
+                      const isActive = currentStep === s.index;
+                      const isVisited = visitedSteps.has(s.index);
+                      const isDone = s.completed && isVisited;
+                      const state = `${isDone ? " is-done" : isVisited && !isActive ? " is-open" : ""}${isActive ? " is-active" : ""}`;
+                      return (
+                        <li key={s.index} className={`ap-step${state}`}>
+                          <button
+                            type="button"
+                            disabled={!isVisited && !isActive}
+                            onClick={() => scrollToStep(s.index)}
+                            className="ap-node"
+                            aria-current={isActive ? "step" : undefined}
+                            title={isActive || isDone || !isVisited ? s.title : `${s.title}: not finished yet`}
+                          >
+                            <span className="ap-node-dot">
+                              {isDone && !isActive ? <Check className="h-3.5 w-3.5" aria-hidden /> : stepOrder.indexOf(s.index) + 1}
+                            </span>
+                            <span className="ap-node-name">{s.title}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </nav>
               </header>
               <div className="min-w-0">
                 <main className="relative">
@@ -2445,9 +2504,11 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           monthly={isLongStay}
           furnishing={longStayTerms.furnished}
           onFurnishingChange={(furnished) => setLongStayTerms(current => ({ ...current, furnished }))}
+          furnishingIssues={furnishingIssues}
+          setAsideItems={setAsideItems}
           propertyType={type}
           bookingMode={bookingMode}
-          savedCount={definedRooms.length}
+          savedNames={definedRooms.map(room => room.roomType || "Unnamed")}
           onBookingModeChange={(mode) => {
             setBookingMode(mode);
             setRoomType(mode === "ENTIRE_UNIT" ? (type || "Villa") : mode === "UNITS" ? "" : "Single");
@@ -2482,15 +2543,13 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           monthly={isLongStay}
           furnishing={longStayTerms.furnished}
           longStaySlot={isLongStay ? (
-            <div className={selectedRoom ? `mt-4 ${payout.card} ap-rental-card ap-monthly-workspace` : "mt-4"}>
-              <div className={selectedRoom ? "ap-monthly-panels" : undefined}>
+            <div className="ap-step-ground ap-rent-sheet">
                 {selectedRoom && <MonthlyInventory rooms={definedRooms} selected={monthlyIndex} select={setPickedMonthly} change={setMonthlyPrice}
                   layoutActions={bookingMode === "UNITS" ? { edit: editRoom, remove: removeRoom, editingIndex: editingRoomIndex } : undefined} />}
-                {(!splitMonthly || selectedRoom) && <LongStayTermsCard value={rentEditorTerms} unitLabel={selectedRoom?.roomType} occupancy={{ capacity: bedroomCapacity, unitCapacity }} onChange={next => {
+                {(!splitMonthly || selectedRoom) && <LongStayTermsCard value={rentEditorTerms} unitLabel={selectedRoom?.roomType} layouts={selectedRoom ? definedRooms.map(room => room.roomType) : undefined} selected={monthlyIndex} onSelect={setPickedMonthly} occupancy={{ capacity: bedroomCapacity, unitCapacity }} onChange={next => {
                   if (selectedRoom) setMonthlyPrice(monthlyIndex, next.monthlyRent);
                   setLongStayTerms(next);
                 }} bookingsOpen={Boolean(longStayEligibility?.bookingsOpen)} onPreviewLease={() => setLeasePreviewOpen(true)} />}
-              </div>
             </div>
           ) : null}
           isVisible={showRooms}
@@ -2596,6 +2655,9 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           maxGuests={maxGuests}
           setMaxGuests={setMaxGuests}
           declaredInventoryGuests={hasDeclaredInventory ? autoMaxGuests : null}
+          privateBathrooms={definedRooms.reduce((sum, room) => sum + (room.bathPrivate === "yes" ? Number(room.roomsCount) || 0 : 0), 0)}
+          area={[ward, district].map((name) => name.trim().toLowerCase().replace(/(^|[\s-])\p{L}/gu, (c) => c.toUpperCase())).filter(Boolean).join(", ")}
+          nearby={nearbyFacilities.map((place) => place.name).filter(Boolean)}
           desc={desc}
           setDesc={setDesc}
           acceptGroupBooking={acceptGroupBooking}
@@ -2614,14 +2676,13 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           isVisible={showPhotos}
           sectionRef={(el) => { sectionRefs.current[5] = el; }}
           photos={photos}
-          photosSaved={photosSaved}
           photosUploading={photosUploading}
           pickPropertyPhotos={onPickPropertyPhotos}
           photoAreas={photoAreas}
           setPhotoArea={setPhotoArea}
           monthly={isLongStay}
+          askRooms={askRooms}
           setPhotos={setPhotos}
-          setPhotosSaved={setPhotosSaved}
           setPhotosUploading={setPhotosUploading}
           goToPreviousStep={goToPreviousStep}
           goToNextStep={goToNextStep}
@@ -2663,6 +2724,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
               bookingMode: r.bookingMode,
               unitStyle: r.unitStyle,
               bedrooms: r.bedrooms,
+              roomImages: r.roomImages,
               maxGuestsPerUnit: r.maxGuestsPerUnit,
               includedGuests: r.includedGuests,
               extraGuestFee: r.extraGuestFee,
@@ -2674,14 +2736,17 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
             totalFloors: totalFloors || "",
             floorUses: buildingType === "multi_storey" ? cleanFloorUses(floorUses, Number(totalFloors)) : {},
             currency: "TZS",
-            coverPhoto: photos[0],
-            photoCount: photos.length,
+            photos,
             description: desc,
             bedrooms: totalBedrooms,
             bathrooms: totalBathrooms,
             maxGuests: hasDeclaredInventory ? autoMaxGuests : maxGuests,
             longStay: isLongStay ? {
               terms: selectedTerms,
+              unitLabel: selectedRoom?.roomType,
+              // The listing card carries the lowest rent, like the public site does
+              cardRent: Number(listingTerms.monthlyRent) || 0,
+              severalRents: splitMonthly && new Set(definedRooms.map((r) => r.monthlyRent)).size > 1,
               inventory: splitMonthly ? <MonthlyInventory rooms={definedRooms} selected={monthlyIndex} select={setPickedMonthly} /> : undefined,
               parking: (() => {
                 const sv: any = services || {};
@@ -2706,7 +2771,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       </div>
 
       {/* The full lease, readable from the terms card, the living rules and the review (long stay only). */}
-      {isLongStay ? <LeasePreviewDialog open={leasePreviewOpen} onClose={() => setLeasePreviewOpen(false)} terms={longStayTermsForServer(selectedTerms)} roomLet={selectedRoom?.roomType} houseRules={leaseRulesPayload(houseRules)} homeTitle={title} /> : null}
+      {isLongStay ? <LeasePreviewDialog open={leasePreviewOpen} onClose={() => setLeasePreviewOpen(false)} terms={longStayTermsForServer(selectedTerms)} roomLet={selectedRoom?.roomType} supplied={suppliedItemsOf(selectedRoom ?? definedRooms[0])} houseRules={leaseRulesPayload(houseRules)} homeTitle={title} /> : null}
 
       {/* Submission Success Modal */}
       {showSubmissionSuccess && (
@@ -2721,48 +2786,44 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
             }
           }}
         >
-          <div className="bg-[#02665e] rounded-lg shadow-2xl max-w-sm w-full overflow-hidden animate-in zoom-in-95 slide-in-from-bottom-4 duration-300">
+          <div className="bg-white rounded-lg shadow-2xl max-w-sm w-full overflow-hidden animate-in zoom-in-95 slide-in-from-bottom-4 duration-300">
             {/* Header */}
             <div className="px-5 pt-5 pb-4 text-center">
-              <div className="flex items-center justify-center w-12 h-12 mx-auto mb-3 rounded-md bg-white/20">
-                <CheckCircle2 className="w-6 h-6 text-white" />
+              <div className="flex items-center justify-center w-12 h-12 mx-auto mb-3 rounded-md bg-[#e3f3ed]">
+                <CheckCircle2 className="w-6 h-6 text-[#02665e]" />
               </div>
-              <h2 className="text-base font-bold text-white">{adapter.successTitle ?? "Submitted for Review!"}</h2>
+              <h2 className="text-base font-bold text-[#063f3a]">{adapter.successTitle}</h2>
             </div>
 
             {/* Review Timeline */}
-            <div className="mx-5 rounded-lg bg-white/10 border border-solid border-white/20 p-3 mb-2">
+            <div className="mx-5 rounded-lg bg-[#f7fbf9] border border-solid border-[#c9d9d3] p-3 mb-2">
               <div className="flex items-start gap-2.5">
-                <Clock className="w-4 h-4 text-white/70 flex-shrink-0 mt-0.5" />
+                <Clock className="w-4 h-4 text-[#566b65] flex-shrink-0 mt-0.5" />
                 <div className="flex-1">
-                  <p className="text-xs font-bold text-white mb-0.5">Review Timeline</p>
-                  <p className="text-[11px] text-white/80 leading-relaxed">
-                    {adapter.successTimeline ?? <>Your property will be reviewed within <strong className="text-white">3-5 business days</strong>. You&apos;ll receive a notification once complete.</>}
+                  <p className="text-xs font-bold text-[#063f3a] mb-0.5">Review Timeline</p>
+                  <p className="text-[11px] text-[#304d46] leading-relaxed">
+                    {adapter.successTimeline}
                   </p>
                 </div>
               </div>
             </div>
 
             {/* What Happens Next */}
-            <div className="mx-5 rounded-lg bg-white/10 border border-solid border-white/20 p-3 mb-2">
+            <div className="mx-5 rounded-lg bg-[#f7fbf9] border border-solid border-[#c9d9d3] p-3 mb-2">
               <div className="flex items-start gap-2.5">
-                <Bell className="w-4 h-4 text-white/70 flex-shrink-0 mt-0.5" />
+                <Bell className="w-4 h-4 text-[#566b65] flex-shrink-0 mt-0.5" />
                 <div className="flex-1">
-                  <p className="text-xs font-bold text-white mb-1">What Happens Next?</p>
-                  <ul className="text-[11px] text-white/80 space-y-0.5 list-disc list-inside">
-                    {(adapter.successSteps ?? [
-                      "Our team will verify all property details",
-                      "We'll check photos and room specs",
-                      "You'll be notified via email when approved",
-                    ]).map((step) => <li key={step}>{step}</li>)}
+                  <p className="text-xs font-bold text-[#063f3a] mb-1">What Happens Next?</p>
+                  <ul className="text-[11px] text-[#304d46] space-y-0.5 list-disc list-inside">
+                    {(adapter.successSteps ?? []).map((step) => <li key={step}>{step}</li>)}
                   </ul>
                 </div>
               </div>
             </div>
 
             {/* Status note */}
-            <div className="mx-5 rounded-lg bg-white/5 border border-solid border-white/10 p-2.5 mb-4">
-              <p className="text-[10px] text-white/60 text-center">
+            <div className="mx-5 rounded-lg bg-[#f7fbf9] border border-solid border-[#c9d9d3] p-2.5 mb-4">
+              <p className="text-[10px] text-[#566b65] text-center">
                 {eventSubmissionNote ? <span className="mb-3 block">{eventSubmissionNote}</span> : null}
                 {adapter.doneNote}
               </p>
@@ -2777,7 +2838,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
                     window.location.href = adapter.doneHref();
                   }, 300);
                 }}
-                className="w-full h-10 rounded-lg bg-white text-sm font-bold text-[#02665e] shadow-sm hover:bg-white/90 transition"
+                className="border-0 w-full h-10 rounded-lg bg-[#02665e] text-sm font-bold text-white shadow-sm hover:bg-[#03786f] transition"
               >
                 {adapter.doneLabel}
               </button>
@@ -2793,7 +2854,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           onClick={() => setShowMismatchModal(false)}
         >
           <div
-            className="bg-[#02665e] rounded-lg shadow-2xl max-w-sm w-full p-5 animate-in zoom-in-95 slide-in-from-bottom-4 duration-300"
+            className="bg-white rounded-lg shadow-2xl max-w-sm w-full p-5 animate-in zoom-in-95 slide-in-from-bottom-4 duration-300"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
@@ -2802,59 +2863,59 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
             {/* Header */}
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2.5">
-                <div className="h-8 w-8 rounded-lg bg-white/20 flex items-center justify-center">
-                  <MapPin className="h-4 w-4 text-white" />
+                <div className="h-8 w-8 rounded-lg bg-[#e3f3ed] flex items-center justify-center">
+                  <MapPin className="h-4 w-4 text-[#02665e]" />
                 </div>
-                <h3 className="text-sm font-bold text-white">Location Mismatch</h3>
+                <h3 className="text-sm font-bold text-[#063f3a]">Location Mismatch</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowMismatchModal(false)}
-                className="p-1 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition"
+                className="p-1 rounded-lg text-[#566b65] hover:text-[#063f3a] hover:bg-[#eef6f3] transition"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             {/* Mismatch details */}
-            <div className="rounded-lg bg-white/10 border border-solid border-white/20 p-3 mb-3">
+            <div className="rounded-lg bg-[#f7fbf9] border border-solid border-[#c9d9d3] p-3 mb-3">
               <div className="flex items-start gap-2">
-                <AlertCircle className="w-3.5 h-3.5 text-amber-300 mt-0.5 flex-shrink-0" />
-                <p className="text-xs text-white/90 leading-relaxed">{pinRegionMismatch}</p>
+                <AlertCircle className="w-3.5 h-3.5 text-[#b4622a] mt-0.5 flex-shrink-0" />
+                <p className="text-xs text-[#304d46] leading-relaxed">{pinRegionMismatch}</p>
               </div>
             </div>
 
             {/* Manual coordinate entry */}
-            <div className="rounded-lg bg-white/10 border border-solid border-white/20 p-3 mb-3">
-              <h4 className="text-[11px] font-bold text-white mb-2 flex items-center gap-1.5">
-                <Crosshair className="w-3 h-3 text-white/70" />
+            <div className="rounded-lg bg-[#f7fbf9] border border-solid border-[#c9d9d3] p-3 mb-3">
+              <h4 className="text-[11px] font-bold text-[#063f3a] mb-2 flex items-center gap-1.5">
+                <Crosshair className="w-3 h-3 text-[#566b65]" />
                 Enter Coordinates Manually
               </h4>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[10px] font-semibold text-white/60 mb-1">Lat</label>
+                  <label className="block text-[10px] font-semibold text-[#566b65] mb-1">Lat</label>
                   <input
                     type="number"
                     step="any"
                     value={manualLat}
                     onChange={(e) => { setManualLat(e.target.value); setManualPinError(false); }}
-                    className="w-full h-8 rounded-lg border border-solid border-white/30 bg-white/10 px-2.5 text-xs text-white placeholder-white/40 focus:outline-none focus:ring-1 focus:ring-white/50 focus:border-white/50"
+                    className="w-full h-8 rounded-lg border border-solid border-[#9ab7ac] bg-white px-2.5 text-xs text-[#063f3a] placeholder-[#7d928b] focus:outline-none focus:ring-1 focus:ring-[#02665e] focus:border-[#02665e]"
                     placeholder="-6.7924"
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-semibold text-white/60 mb-1">Lng</label>
+                  <label className="block text-[10px] font-semibold text-[#566b65] mb-1">Lng</label>
                   <input
                     type="number"
                     step="any"
                     value={manualLng}
                     onChange={(e) => { setManualLng(e.target.value); setManualPinError(false); }}
-                    className="w-full h-8 rounded-lg border border-solid border-white/30 bg-white/10 px-2.5 text-xs text-white placeholder-white/40 focus:outline-none focus:ring-1 focus:ring-white/50 focus:border-white/50"
+                    className="w-full h-8 rounded-lg border border-solid border-[#9ab7ac] bg-white px-2.5 text-xs text-[#063f3a] placeholder-[#7d928b] focus:outline-none focus:ring-1 focus:ring-[#02665e] focus:border-[#02665e]"
                     placeholder="39.2083"
                   />
                 </div>
               </div>
-              {manualPinError ? <p role="alert" className="m-0 mt-2 text-xs font-medium text-amber-200">Use a Lat from -90 to 90 and a Lng from -180 to 180.</p> : null}
+              {manualPinError ? <p role="alert" className="m-0 mt-2 text-xs font-medium text-[#8a4526]">Use a Lat from -90 to 90 and a Lng from -180 to 180.</p> : null}
             </div>
 
             {/* Actions */}
@@ -2865,7 +2926,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
                   setShowMismatchModal(false);
                   scrollToStep(0);
                 }}
-                className="flex-1 h-9 rounded-lg border border-solid border-white/30 bg-white/10 text-xs font-semibold text-white hover:bg-white/20 transition"
+                className="flex-1 h-9 rounded-lg border border-solid border-[#9ab7ac] bg-white text-xs font-semibold text-[#063f3a] hover:bg-[#eef6f3] transition"
               >
                 Move Pin on Map
               </button>
@@ -2883,7 +2944,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
                     setManualPinError(true);
                   }
                 }}
-                className="flex-1 h-9 rounded-lg bg-white text-xs font-semibold text-[#02665e] hover:bg-white/90 transition shadow-sm"
+                className="flex-1 h-9 rounded-lg bg-[#02665e] text-xs font-semibold text-white hover:bg-[#03786f] transition shadow-sm"
               >
                 Apply Coordinates
               </button>
@@ -2893,29 +2954,29 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       )}
 
       {/* Custom submission confirmation modal */}
-      {showSubmitConfirm && (
+      {(showSubmitConfirm || sending) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-6">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowSubmitConfirm(false)} />
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => { if (!sending) setShowSubmitConfirm(false); }} />
           <div
-            className="relative w-full max-w-sm rounded-lg bg-[#02665e] shadow-2xl overflow-hidden animate-in zoom-in-95 slide-in-from-bottom-4 duration-300"
+            className="relative w-full max-w-sm rounded-lg bg-white shadow-2xl overflow-hidden animate-in zoom-in-95 slide-in-from-bottom-4 duration-300"
           >
             {/* Header */}
             <div className="px-5 pt-5 pb-4">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/20 mb-3">
-                <CheckCircle2 className="h-4 w-4 text-white" />
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#e3f3ed] mb-3">
+                <CheckCircle2 className="h-4 w-4 text-[#02665e]" />
               </div>
-              <h2 className="text-sm font-bold text-white leading-tight">Submit for review?</h2>
-              <p className="mt-1 text-xs text-white/70">You won&apos;t be able to edit while it&apos;s pending approval.</p>
+              <h2 className="text-sm font-bold text-[#063f3a] leading-tight">Submit for review?</h2>
+              <p className="mt-1 text-xs text-[#566b65]">You won&apos;t be able to edit while it&apos;s pending approval.</p>
             </div>
             {/* Body */}
-            <div className="mx-5 rounded-lg bg-white/10 border border-solid border-white/20 p-3 mb-4 space-y-2">
+            <div className="mx-5 rounded-lg bg-[#f7fbf9] border border-solid border-[#c9d9d3] p-3 mb-4 space-y-2">
               <div className="flex items-start gap-2">
-                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                <span className="text-xs text-white/90">Our team will verify your property details</span>
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#02665e]" />
+                <span className="text-xs text-[#304d46]">Our team will verify your property details</span>
               </div>
               <div className="flex items-start gap-2">
-                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                <span className="text-xs text-white/90">You&apos;ll be notified by email once approved</span>
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#02665e]" />
+                <span className="text-xs text-[#304d46]">You&apos;ll be notified by email once approved</span>
               </div>
             </div>
             {/* Actions */}
@@ -2923,16 +2984,19 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
               <button
                 type="button"
                 onClick={() => setShowSubmitConfirm(false)}
-                className="flex-1 h-9 rounded-lg border border-solid border-white/30 bg-white/10 text-xs font-semibold text-white hover:bg-white/20 transition"
+                disabled={sending}
+                className="disabled:opacity-50 flex-1 h-9 rounded-lg border border-solid border-[#9ab7ac] bg-white text-xs font-semibold text-[#063f3a] hover:bg-[#eef6f3] transition"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={executeSubmit}
-                className="flex-1 h-9 rounded-lg bg-white text-xs font-bold text-[#02665e] shadow-sm hover:bg-white/90 transition"
+                disabled={sending}
+                aria-live="polite"
+                className="disabled:opacity-70 border-0 flex-1 h-9 rounded-lg bg-[#02665e] text-xs font-bold text-white shadow-sm hover:bg-[#03786f] transition"
               >
-                Yes, submit
+                {sending ? "Sending..." : "Yes, submit"}
               </button>
             </div>
           </div>
@@ -2946,7 +3010,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           onClick={(e) => { if (e.target === e.currentTarget) setSubmitMismatch(null); }}
         >
           <div
-            className="relative w-full max-w-md rounded-lg bg-[#02665e] shadow-2xl overflow-hidden animate-in zoom-in-95 slide-in-from-bottom-4 duration-300"
+            className="relative w-full max-w-md rounded-lg bg-white shadow-2xl overflow-hidden animate-in zoom-in-95 slide-in-from-bottom-4 duration-300"
             role="dialog"
             aria-modal="true"
             aria-label="Location mismatch"
@@ -2954,15 +3018,15 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
             {/* Header */}
             <div className="flex items-center justify-between px-5 pt-5 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/20">
-                  <MapPin className="h-4 w-4 text-white" />
+                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#e3f3ed]">
+                  <MapPin className="h-4 w-4 text-[#02665e]" />
                 </div>
-                <h2 className="text-sm font-bold text-white">Location needs a quick fix</h2>
+                <h2 className="text-sm font-bold text-[#063f3a]">Location needs a quick fix</h2>
               </div>
               <button
                 type="button"
                 onClick={() => setSubmitMismatch(null)}
-                className="p-1 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition"
+                className="p-1 rounded-lg text-[#566b65] hover:text-[#063f3a] hover:bg-[#eef6f3] transition"
                 aria-label="Close"
               >
                 <X className="h-4 w-4" />
@@ -2970,33 +3034,33 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
             </div>
 
             <div className="px-5 pb-5 space-y-3">
-              <p className="text-xs leading-relaxed text-white/80">
+              <p className="text-xs leading-relaxed text-[#304d46]">
                 The map pin doesn&rsquo;t line up with the address you selected. Fix either the pin or the address fields, then submit again.
               </p>
 
               {/* Which fields are off */}
               {submitMismatch.mismatches.length > 0 ? (
-                <div className="rounded-lg bg-white/10 border border-solid border-white/20 p-3 space-y-2">
+                <div className="rounded-lg bg-[#f7fbf9] border border-solid border-[#c9d9d3] p-3 space-y-2">
                   {submitMismatch.mismatches.map((m, i) => (
                     <div key={i} className="flex items-start gap-2">
-                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
-                      <span className="text-[11px] leading-relaxed text-white/90">{m}</span>
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#b4622a]" />
+                      <span className="text-[11px] leading-relaxed text-[#304d46]">{m}</span>
                     </div>
                   ))}
                 </div>
               ) : (
-                <div className="rounded-lg bg-white/10 border border-solid border-white/20 p-3">
+                <div className="rounded-lg bg-[#f7fbf9] border border-solid border-[#c9d9d3] p-3">
                   <div className="flex items-start gap-2">
-                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
-                    <span className="text-[11px] leading-relaxed text-white/90">{submitMismatch.message}</span>
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#b4622a]" />
+                    <span className="text-[11px] leading-relaxed text-[#304d46]">{submitMismatch.message}</span>
                   </div>
                 </div>
               )}
 
               {/* Reassurance: nothing is lost */}
-              <div className="flex items-start gap-2 rounded-lg bg-white/5 border border-solid border-white/10 p-2.5">
-                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                <span className="text-[11px] leading-relaxed text-white/70">
+              <div className="flex items-start gap-2 rounded-lg bg-[#f7fbf9] border border-solid border-[#c9d9d3] p-2.5">
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#02665e]" />
+                <span className="text-[11px] leading-relaxed text-[#566b65]">
                   Everything you&rsquo;ve entered stays saved. You&rsquo;ll come straight back here to submit.
                 </span>
               </div>
@@ -3006,14 +3070,14 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
                 <button
                   type="button"
                   onClick={() => setSubmitMismatch(null)}
-                  className="flex-1 h-9 rounded-lg border border-solid border-white/30 bg-white/10 text-xs font-semibold text-white hover:bg-white/20 transition"
+                  className="flex-1 h-9 rounded-lg border border-solid border-[#9ab7ac] bg-white text-xs font-semibold text-[#063f3a] hover:bg-[#eef6f3] transition"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={() => { setSubmitMismatch(null); scrollToStep(0, true); }}
-                  className="flex-1 h-9 rounded-lg bg-white text-xs font-bold text-[#02665e] shadow-sm hover:bg-white/90 transition"
+                  className="border-0 flex-1 h-9 rounded-lg bg-[#02665e] text-xs font-bold text-white shadow-sm hover:bg-[#03786f] transition"
                 >
                   Edit location
                 </button>
@@ -3023,12 +3087,18 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         </div>
       )}
 
+      <Popup open={roomAsk !== null} onClose={() => setRoomAsk(null)} title={roomAsk?.title ?? ""} note={roomAsk?.note}
+        foot={<>
+          <button type="button" className="ap-btn" onClick={() => setRoomAsk(null)}>{roomAsk?.stay}</button>
+          <button type="button" className={`ap-btn ${roomAsk?.danger ? "is-danger" : "is-primary"}`} onClick={() => { roomAsk?.act(); setRoomAsk(null); }}>{roomAsk?.go}</button>
+        </>} />
+
       {/* ── Submit refused (anything other than a location mismatch) ── */}
       {submitIssue ? (
         <SubmitIssueDialog
           issue={submitIssue}
           onClose={() => setSubmitIssue(null)}
-          onStep={(step) => { setSubmitIssue(null); scrollToStep(step, true); }}
+          onStep={(step) => { setSubmitIssue(null); scrollToStep(step, true); if (step === STEP.photos) setAskRooms((n) => n + 1); }}
           onRetry={() => { setSubmitIssue(null); setResubmit(true); }}
           onDate={(day) => { setSubmitIssue(null); setLongStayTerms((terms) => ({ ...terms, availableFrom: day })); setResubmit(true); }}
           requestHref={adapter.longStayRequestHref}
@@ -3036,6 +3106,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         />
       ) : null}
     </div>
+    </StepNamesContext.Provider>
     </LongStayApiBaseContext.Provider>
   );
 }

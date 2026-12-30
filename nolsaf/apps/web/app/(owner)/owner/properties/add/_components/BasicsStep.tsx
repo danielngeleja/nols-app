@@ -8,6 +8,10 @@ import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "r
 import { AddPropertySection } from "./AddPropertySection";
 import { StepFooter } from "./StepFooter";
 
+// Park or reserve is hidden for now. Before turning it back on, the wizard must
+// pass and save tourismSiteId and parkPlacement: today it does neither.
+const SHOW_PARK_SECTION: boolean = false;
+
 type TouchedBasics = {
   title?: boolean;
   type?: boolean;
@@ -289,7 +293,7 @@ useEffect(() => {
   const controller = new AbortController();
 
   async function loadTourismSites() {
-    if (!tourismCountry) {
+    if (!SHOW_PARK_SECTION || !tourismCountry) {
       setTourismSites([]);
       setTourismSitesError(null);
       setTourismSitesLoading(false);
@@ -406,6 +410,10 @@ const handleSectionRef = useCallback(
     return [...parts, "Tanzania"].join(", ");
   }, [REGIONS, regionId, district, ward]);
 
+  // The building question only appears once a category is chosen, so count what is on screen.
+  const whereNo = typeOk ? 3 : 2;
+  const pinNo = whereNo + (SHOW_PARK_SECTION ? 2 : 1);
+
   return (
     <AddPropertySection
       as="section"
@@ -465,7 +473,7 @@ const handleSectionRef = useCallback(
                           <IconComponent className="h-4 w-4" />
                         </span>
                         <span className="ap-type-name">{pt}</span>
-                        {selected ? <Check className="h-4 w-4 flex-shrink-0 text-[#19b3a4]" aria-hidden /> : null}
+                        {selected ? <Check className="h-4 w-4 flex-shrink-0 text-[#02665e]" aria-hidden /> : null}
                       </label>
                     );
                   })}
@@ -480,10 +488,10 @@ const handleSectionRef = useCallback(
 
                 {/* The name, and only the extra field this category needs */}
                 {typeOk ? (
-                  <div className="ap-field-grid mt-3 border-0 border-t border-solid border-white/10 pt-3">
+                  <div className="ap-field-grid mt-4">
                     <div className={showTypeExtras ? "min-w-0" : "min-w-0 ap-field-wide"}>
                       <label htmlFor="propertyName" className="ap-label">
-                        Property name <span className="text-red-300">*</span>
+                        Property name <span className="text-[#9d4031]">*</span>
                       </label>
                       <input
                         id="propertyName"
@@ -512,7 +520,7 @@ const handleSectionRef = useCallback(
                     {type === "Other" ? (
                       <div className="min-w-0">
                         <label htmlFor="otherPropertyType" className="ap-label">
-                          Specify the type <span className="text-red-300">*</span>
+                          Specify the type <span className="text-[#9d4031]">*</span>
                         </label>
                         <input
                           id="otherPropertyType"
@@ -532,7 +540,7 @@ const handleSectionRef = useCallback(
                     {type === "Hotel" ? (
                       <div className="min-w-0">
                         <label htmlFor="hotelStarRating" className="ap-label">
-                          Hotel star rating <span className="text-red-300">*</span>
+                          Hotel star rating <span className="text-[#9d4031]">*</span>
                         </label>
                         <div className="relative">
                           <select
@@ -553,7 +561,7 @@ const handleSectionRef = useCallback(
                               </option>
                             ))}
                           </select>
-                          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40" aria-hidden />
+                          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#566b65]" aria-hidden />
                         </div>
                       </div>
                     ) : null}
@@ -660,12 +668,12 @@ const handleSectionRef = useCallback(
                         }}
                         onBlur={() => setTouchedBasics((tb) => ({ ...tb, totalFloors: true }))}
                         placeholder="2"
-                        className={touchedBasics.totalFloors && (!Number(totalFloors) || Number(totalFloors) < 2) ? "border-red-400/70" : ""}
+                        className={touchedBasics.totalFloors && (!Number(totalFloors) || Number(totalFloors) < 2) ? "border-[#d99b8f]" : ""}
                       />
                       {touchedBasics.totalFloors && (!Number(totalFloors) || Number(totalFloors) < 2) ? (
-                        <span className="text-[12px] font-medium text-red-300">Enter 2 or more</span>
+                        <span className="text-[12px] font-medium text-[#9d4031]">Enter 2 or more</span>
                       ) : (
-                        <span className="text-[12px] text-white/55">
+                        <span className="text-[12px] text-[#566b65]">
                           Count every floor, ground included, even ones with only a reception, restaurant, offices or parking.
                         </span>
                       )}
@@ -681,7 +689,7 @@ const handleSectionRef = useCallback(
                --------------------------------------------------------------- */}
             <section className="ap-card">
               <header className="ap-card-head">
-                <span className="ap-card-head-no">3</span>
+                <span className="ap-card-head-no">{whereNo}</span>
                 <div className="ap-card-copy ap-card-head-copy">
                   <h3 className="ap-card-title">Where it is</h3>
                   <p className="ap-card-sub">Pick each level in turn. Not listed? Choose the last option and type it.</p>
@@ -699,9 +707,9 @@ const handleSectionRef = useCallback(
               <div className="ap-card-body">
                 <div className="space-y-4">
                 {/* Region, District, Ward, Street: one path, each level opens the next */}
-                <div className="ap-loc-grid">
+                <div className="ap-loc-grid ap-loc-path">
                   <div className="space-y-1.5">
-                    <label className="ap-label">Region <span className="text-red-300">*</span></label>
+                    <label className="ap-label">Region <span className="text-[#9d4031]">*</span></label>
                     <div className="relative">
                       <select
                         title="Region"
@@ -715,12 +723,12 @@ const handleSectionRef = useCallback(
                           <option key={r.id} value={r.id}>{r.name}</option>
                         ))}
                       </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" aria-hidden />
+                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#647a73]" aria-hidden />
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="ap-label">District <span className="text-red-300">*</span></label>
+                    <label className="ap-label">District <span className="text-[#9d4031]">*</span></label>
                     <div className="relative">
                       <select
                         title="District"
@@ -738,14 +746,14 @@ const handleSectionRef = useCallback(
                         ))}
                         <option value="__manual__">My district is not listed</option>
                       </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" aria-hidden />
+                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#647a73]" aria-hidden />
                     </div>
                     {districtNeedsInput ? <input type="text" value={district} onChange={(e) => { setDistrict(e.target.value); setWard(""); setStreet(""); setZip(""); setManualWard(false); setManualStreet(false); }} onBlur={() => setTouchedBasics((t) => ({ ...t, district: true }))} maxLength={120} className="ap-input" placeholder="Enter district name" aria-label="District name" aria-required={true} /> : null}
                     {touchedBasics.district && !district ? <p id="districtError" className="ap-field-error"><AlertCircle className="h-3.5 w-3.5" />Required</p> : null}
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="ap-label">Ward <span className="text-red-300">*</span></label>
+                    <label className="ap-label">Ward <span className="text-[#9d4031]">*</span></label>
                     <div className="relative">
                       <select
                         title="Ward"
@@ -763,14 +771,14 @@ const handleSectionRef = useCallback(
                         ))}
                         <option value="__manual__">My ward is not listed</option>
                       </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" aria-hidden />
+                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#647a73]" aria-hidden />
                     </div>
                     {wardNeedsInput ? <input type="text" value={ward} onChange={(e) => { setWard(e.target.value); setStreet(""); setZip(""); setManualStreet(false); }} onBlur={() => setTouchedBasics((t) => ({ ...t, ward: true }))} maxLength={120} className="ap-input" placeholder="Enter ward name" aria-label="Ward name" aria-required={true} /> : null}
                     {touchedBasics.ward && !ward ? <p id="wardError" className="ap-field-error"><AlertCircle className="h-3.5 w-3.5" />Required</p> : null}
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="ap-label">Street <span className="text-red-300">*</span></label>
+                    <label className="ap-label">Street <span className="text-[#9d4031]">*</span></label>
                     <div className="relative">
                       <select
                         title="Street"
@@ -787,7 +795,7 @@ const handleSectionRef = useCallback(
                         ))}
                         <option value="__manual__">My street is not listed</option>
                       </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" aria-hidden />
+                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#647a73]" aria-hidden />
                     </div>
                     {streetNeedsInput ? <input type="text" value={street} onChange={(e) => setStreet(e.target.value)} onBlur={() => setTouchedBasics((t) => ({ ...t, street: true }))} maxLength={200} className="ap-input" placeholder="Enter street or village name" aria-label="Street or village name" aria-required={true} /> : null}
                     {touchedBasics.street && !street ? <p id="streetErrorAdmin" className="ap-field-error"><AlertCircle className="h-3.5 w-3.5" />Required</p> : null}
@@ -809,7 +817,7 @@ const handleSectionRef = useCallback(
                   </div>
 
                   <div className="space-y-1.5">
-                    <label htmlFor="zip" className="ap-label">Postcode {selectedWardPostcode ? <span className="text-red-300">*</span> : <span className="ap-label-opt">optional</span>}</label>
+                    <label htmlFor="zip" className="ap-label">Postcode {selectedWardPostcode ? <span className="text-[#9d4031]">*</span> : <span className="ap-label-opt">optional</span>}</label>
                     <input
                       id="zip"
                       type="text"
@@ -829,12 +837,11 @@ const handleSectionRef = useCallback(
               </div>
             </section>
 
-            {/* Park and pin sit side by side on a wide screen. Opening the map
-                makes the pair a single column so the map gets the full width. */}
+            {/* The park question (hidden for now) and the pin close the sheet */}
             <div className="ap-pair">
-              <section className="ap-card ap-card-fill">
+              {SHOW_PARK_SECTION ? <section className="ap-card ap-card-fill">
                 <header className="ap-card-head">
-                  <span className="ap-card-head-no">4</span>
+                  <span className="ap-card-head-no">{whereNo + 1}</span>
                   <div className="ap-card-copy ap-card-head-copy">
                     <h3 className="ap-card-title">Park or reserve</h3>
                     <p className="ap-card-sub">Only if it sits inside or near one.</p>
@@ -904,7 +911,7 @@ const handleSectionRef = useCallback(
                             setIsEditingPlacement(false);
                             window.setTimeout(() => parkInputRef.current?.focus(), 0);
                           }}
-                          className="absolute right-8 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md border border-solid border-white/20 bg-white/10 text-white/70 transition-colors hover:bg-white/20 hover:text-white focus:outline-none focus:ring-2 focus:ring-[#02665e]/40"
+                          className="absolute right-8 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md border border-solid border-[#9ab7ac] bg-[#eef6f3] text-[#304d46] transition-colors hover:bg-[#eef6f3] hover:text-[#063f3a] focus:outline-none focus:ring-2 focus:ring-[#02665e]/40"
                           title="Clear park"
                           aria-label="Clear park"
                         >
@@ -912,12 +919,12 @@ const handleSectionRef = useCallback(
                         </button>
                       ) : null}
 
-                      <div className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-white/40 z-10">
+                      <div className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-[#566b65] z-10">
                         <ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${parkPickerOpen ? "rotate-180" : ""}`} />
                       </div>
 
                       {parkPickerOpen ? (
-                        <div className="absolute z-30 mt-1 w-full overflow-hidden rounded-lg border border-solid border-white/20 bg-[#1d2427] shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)]">
+                        <div className="absolute z-30 mt-1 w-full overflow-hidden rounded-lg border border-solid border-[#9ab7ac] bg-white shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)]">
                           <div id="parkListbox" role="listbox" className="max-h-60 overflow-auto py-1">
                             <button
                               type="button"
@@ -931,7 +938,7 @@ const handleSectionRef = useCallback(
                                 setIsEditingPark(false);
                                 setIsEditingPlacement(false);
                               }}
-                              className="w-full text-left px-3 py-2 text-[13px] text-white/80 hover:bg-white/10"
+                              className="w-full text-left px-3 py-2 text-[13px] text-[#304d46] hover:bg-[#eef6f3]"
                               role="option"
                               aria-selected={effectiveTourismSiteIdValue === ""}
                             >
@@ -939,11 +946,11 @@ const handleSectionRef = useCallback(
                             </button>
 
                             {tourismSitesLoading ? (
-                              <div className="px-3 py-2 text-[13px] text-white/60">Loading parks{"\u2026"}</div>
+                              <div className="px-3 py-2 text-[13px] text-[#566b65]">Loading parks{"\u2026"}</div>
                             ) : null}
 
                             {!tourismSitesLoading && filteredTourismSites.length === 0 ? (
-                              <div className="px-3 py-2 text-[13px] text-white/60">No parks found.</div>
+                              <div className="px-3 py-2 text-[13px] text-[#566b65]">No parks found.</div>
                             ) : null}
 
                             {!tourismSitesLoading
@@ -965,19 +972,19 @@ const handleSectionRef = useCallback(
                                         setIsEditingPark(false);
                                         setIsEditingPlacement(false);
                                       }}
-                                      className={`w-full text-left px-3 py-2 text-[13px] transition-colors hover:bg-white/10 ${selected ? "bg-[#02665e]/35" : ""}`}
+                                      className={`w-full text-left px-3 py-2 text-[13px] transition-colors hover:bg-[#eef6f3] ${selected ? "bg-[#e3f3ed]" : ""}`}
                                       role="option"
                                       aria-selected={selected}
                                     >
                                       <div className="flex items-center justify-between gap-2">
                                         <div className="min-w-0">
-                                          <div className="truncate text-white">
+                                          <div className="truncate text-[#063f3a]">
                                             {s.name}{" "}
                                             {isMajor ? (
                                               <span className="ml-1 text-[10px] font-semibold text-[#02665e]">Major</span>
                                             ) : null}
                                           </div>
-                                          <div className="truncate text-[10px] text-white/60">{s.country}</div>
+                                          <div className="truncate text-[10px] text-[#566b65]">{s.country}</div>
                                         </div>
                                         {selected ? (
                                           <span className="text-[10px] font-semibold text-[#02665e]">Selected</span>
@@ -991,7 +998,7 @@ const handleSectionRef = useCallback(
                         </div>
                       ) : null}
                     </div>
-                    {tourismSitesError ? <p className="text-[10px] text-red-300 mt-1">{tourismSitesError}</p> : null}
+                    {tourismSitesError ? <p className="text-[10px] text-[#9d4031] mt-1">{tourismSitesError}</p> : null}
                   </div>
 
                   {/* Placement */}
@@ -1014,30 +1021,41 @@ const handleSectionRef = useCallback(
                         <option value="INSIDE">Inside the park</option>
                         <option value="NEARBY">Nearby the park</option>
                       </select>
-                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/35" aria-hidden />
+                      <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#647a73]" aria-hidden />
                     </div>
                   </div>
                   </div>
                 </div>
-              </section>
+              </section> : null}
 
               {locationLocked ? (
                 // NoLSAF verified this pin: it is locked (the server refuses any change).
-                <section className="flex items-start gap-3 rounded-xl border border-solid border-[#02665e]/30 bg-[#02665e]/[0.04] p-4">
-                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#02665e] text-white"><Lock className="h-4 w-4" aria-hidden /></span>
-                  <div className="min-w-0">
-                    <p className="m-0 text-[14px] font-bold text-slate-900">Location verified by NoLSAF</p>
-                    <p className="m-0 mt-0.5 font-mono text-[12.5px] text-slate-600">
-                      {typeof latitude === "number" ? latitude.toFixed(6) : "-"}, {typeof longitude === "number" ? longitude.toFixed(6) : "-"}
-                    </p>
-                    <p className="m-0 mt-1 text-[12.5px] text-slate-500">The pin is locked. If the property has really moved, contact NoLSAF support.</p>
+                <section className="ap-card">
+                  <header className="ap-card-head">
+                    <span className="ap-card-head-no">{pinNo}</span>
+                    <div className="ap-card-copy ap-card-head-copy">
+                      <h3 className="ap-card-title">Exact pin</h3>
+                      <p className="ap-card-sub">Where guests should arrive.</p>
+                    </div>
+                    <span className="ap-card-tag"><Lock className="h-3.5 w-3.5" aria-hidden />Verified</span>
+                  </header>
+                  <div className="ap-card-body">
+                    <div className="ap-pin-row">
+                      <span className="ap-pin-row-ico" aria-hidden><Lock className="h-4 w-4" /></span>
+                      <span className="ap-pin-row-copy">
+                        <span className="ap-pin-row-main tabular-nums">
+                          {typeof latitude === "number" ? latitude.toFixed(6) : "-"}, {typeof longitude === "number" ? longitude.toFixed(6) : "-"}
+                        </span>
+                        <span className="ap-pin-acc">Verified by NoLSAF and locked. If the property has really moved, contact NoLSAF support.</span>
+                      </span>
+                    </div>
                   </div>
                 </section>
               ) : (() => {
                 const locationDetected = typeof latitude === "number" && Number.isFinite(latitude) && typeof longitude === "number" && Number.isFinite(longitude) && locationAccuracy !== null && locationAccuracy <= 100;
                 return (
                   <PropertyLocationMap
-                    stepNo={5}
+                    stepNo={pinNo}
                     latitude={typeof latitude === "number" && Number.isFinite(latitude) ? latitude : NaN}
                     longitude={typeof longitude === "number" && Number.isFinite(longitude) ? longitude : NaN}
                     onLocationDetected={handleLocationDetected}

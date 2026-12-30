@@ -148,9 +148,9 @@ export function FloorPlanner({
                   <div className="ap-fl-name">
                     <span className="ap-floor-no">{f === 0 ? "G" : f}</span>
                     <span className="min-w-0">
-                      <span className="block text-[13px] font-semibold text-white">{floorName(f)} floor</span>
+                      <span className="block text-[13px] font-semibold text-[#063f3a]">{floorName(f)} floor</span>
                       {saved > 0 ? (
-                        <span className="block truncate text-[11.5px] text-white/50">
+                        <span className="block truncate text-[11.5px] text-[#566b65]">
                           +{saved} from saved groups
                         </span>
                       ) : null}
@@ -217,7 +217,7 @@ export function FloorPlanner({
                       </>
                     ) : (
                       <>
-                        {empty ? <span className="text-[12px] text-white/45">What is here?</span> : null}
+                        {empty ? <span className="text-[12px] text-[#566b65]">What is here?</span> : null}
                         <button type="button" onClick={() => setOpenFloor(f)} className="ap-use is-add">
                           <Plus className="h-3 w-3" aria-hidden />
                           {uses.length ? "Add" : "Add use"}

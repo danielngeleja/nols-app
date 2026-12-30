@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aggregateBedroomBeds, bedsRequired, countPropertyBedrooms, declaredGuestCapacity, firstIncompleteBedroomIndex, hasCompleteBedrooms, leaseListingCapacity, leaseUnitCapacity, listsSuppliedFurnishing, monthlyRoomInventory, sleepingCapacity } from "./listingInventory.ts";
+import { aggregateBedroomBeds, bedsRequired, countPropertyBedrooms, declaredGuestCapacity, firstIncompleteBedroomIndex, furnishingGap, hasCompleteBedrooms, leaseListingCapacity, leaseUnitCapacity, listsSuppliedFurnishing, monthlyRoomInventory, sleepingCapacity, suppliedItemsOf } from "./listingInventory.ts";
 
 test("one villa is one bookable unit with three bedrooms", () => {
   const bedrooms = [
@@ -100,4 +100,15 @@ test("whole-unit bedrooms need a name, bed, and declared guest capacity", () => 
   bedrooms[1].name = "";
   assert.equal(hasCompleteBedrooms(bedrooms), false);
   assert.equal(hasCompleteBedrooms([]), false);
+});
+
+test("the furnishing label asks for the same items as the API, and the lease list names them", () => {
+  const home = (...otherAmenities) => ({ bookingMode: "ENTIRE_UNIT", bedrooms: [{ beds: { queen: 1 } }, { beds: { twin: 2 } }], otherAmenities });
+  assert.match(furnishingGap(home(), "FURNISHED").needs, /sofa set or chairs/);
+  assert.equal(furnishingGap(home("Sofa set", "Private kitchen"), "FURNISHED").needs, "a stove or oven");
+  assert.equal(furnishingGap(home("3 seater sofa", "Kitchenette", "Gas cooker"), "FURNISHED"), null);
+  assert.equal(furnishingGap({ bookingMode: "ROOM", beds: { queen: 1 } }, "FURNISHED"), null);
+  assert.ok(furnishingGap({ bookingMode: "ROOM", beds: {} }, "SEMI"));
+  assert.equal(furnishingGap(home(), "UNFURNISHED"), null);
+  assert.deepEqual(suppliedItemsOf(home("Sofa set", "Balcony", "Stove")), ["1 queen bed", "2 twin beds", "Sofa set", "Stove"]);
 });

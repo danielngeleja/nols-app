@@ -396,7 +396,7 @@ export function RoomsStep({
 
   const roomOnly = isRoomOnlyPropertyType(propertyType);
   const hasSavedWholeUnit = definedRooms.some((room) => room.bookingMode === "ENTIRE_UNIT");
-  const modePicker = roomOnly && hasSavedWholeUnit ? <div className="mb-3 rounded-lg border border-solid border-amber-400/40 bg-amber-400/10 px-3 py-2 text-sm text-amber-100" role="alert">
+  const modePicker = roomOnly && hasSavedWholeUnit ? <div className="mb-3 rounded-lg border border-solid border-[#e8c39b] bg-[#fdf2ea] px-3 py-2 text-sm text-[#8a4526]" role="alert">
     {propertyType} listings use individually bookable rooms. Remove the saved whole-place unit below, then add its room types.
   </div> : null;
 
@@ -461,9 +461,9 @@ export function RoomsStep({
                 <span className="ap-floor-no">
                   <Pencil className="h-3.5 w-3.5" aria-hidden />
                 </span>
-                <p className="m-0 min-w-0 flex-1 text-[13px] text-white/75">
+                <p className="m-0 min-w-0 flex-1 text-[13px] text-[#304d46]">
                   Editing{" "}
-                  <strong className="text-white">
+                  <strong className="text-[#063f3a]">
                     {definedRooms[editingRoomIndex].roomsCount} × {definedRooms[editingRoomIndex].roomType}
                   </strong>
                   . Change anything below, then press Update.
@@ -500,14 +500,14 @@ export function RoomsStep({
                   <div>
                     <div className="ap-label-row">
                       <label htmlFor="room-type" className="ap-label">
-                        Room type <span className="text-red-300">*</span>
+                        Room type <span className="text-[#9d4031]">*</span>
                       </label>
                       <details className="group relative shrink-0">
-                        <summary className="flex cursor-pointer list-none items-center gap-1 text-[11.5px] font-semibold text-white/60 hover:text-white [&::-webkit-details-marker]:hidden">
+                        <summary className="flex cursor-pointer list-none items-center gap-1 text-[11.5px] font-semibold text-[#566b65] hover:text-[#063f3a] [&::-webkit-details-marker]:hidden">
                           <Info className="h-3.5 w-3.5" />
                           Guide
                         </summary>
-                        <div className="ap-room-type-guide absolute right-0 z-20 mt-2 w-80 max-w-[calc(100vw-3rem)] rounded-md border border-solid border-white/15 bg-[#1d2427] p-3.5 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)]">
+                        <div className="ap-room-type-guide absolute right-0 z-20 mt-2 w-80 max-w-[calc(100vw-3rem)] rounded-md border border-solid border-[#c9d9d3] bg-white p-3.5 shadow-[0_20px_50px_-20px_rgba(0,0,0,0.9)]">
                           <dl className="m-0 space-y-2 text-[12px]">
                             {[
                               ["Room class", "Standard, Deluxe and Executive describe the level or style of a room."],
@@ -516,8 +516,8 @@ export function RoomsStep({
                               ["Custom", "Enter your own guest-facing name, such as Deluxe Twin Room with Sea View."],
                             ].map(([name, meaning]) => (
                               <div key={name} className="flex gap-2">
-                                <dt className="w-20 shrink-0 font-bold text-white">{name}</dt>
-                                <dd className="m-0 leading-relaxed text-white/65">{meaning}</dd>
+                                <dt className="w-20 shrink-0 font-bold text-[#063f3a]">{name}</dt>
+                                <dd className="m-0 leading-relaxed text-[#566b65]">{meaning}</dd>
                               </div>
                             ))}
                           </dl>
@@ -547,7 +547,7 @@ export function RoomsStep({
                   {isMultiStorey && floorOptions.length > 0 ? (
                     <div>
                       <span className="ap-label">
-                        Rooms in this group <span className="text-red-300">*</span>
+                        Rooms in this group <span className="text-[#9d4031]">*</span>
                       </span>
                       <div className={`ap-sum${roomsCountOk ? " is-set" : ""}`} aria-live="polite">
                         <span className="ap-sum-value">{roomCountNum}</span>
@@ -565,7 +565,7 @@ export function RoomsStep({
                   ) : (
                   <div>
                     <label htmlFor="rooms-count" className="ap-label">
-                      Rooms in this group <span className="text-red-300">*</span>
+                      Rooms in this group <span className="text-[#9d4031]">*</span>
                     </label>
                     <div className="ap-stepper">
                       <button
@@ -716,7 +716,7 @@ export function RoomsStep({
                 <div className="ap-bedroom-capacity ap-room-capacity">
                   <div className="ap-bedroom-capacity-copy">
                     <div className="ap-room-capacity-heading">
-                      <label className="ap-label" htmlFor="room-max-guests">{unfurnished ? "People per room" : "Guests per room"} <span className="text-red-300">*</span></label>
+                      <label className="ap-label" htmlFor="room-max-guests">{unfurnished ? "People per room" : "Guests per room"} <span className="text-[#9d4031]">*</span></label>
                       <span className={`ap-room-capacity-status${capacityOk ? " is-set" : ""}`} aria-live="polite">{capacityOk ? <><Check className="h-3 w-3" aria-hidden />Set</> : "Required"}</span>
                     </div>
                     <p id="room-max-guests-help" className="ap-note">Applies to each room in this group.</p>
@@ -842,7 +842,7 @@ export function RoomsStep({
                   {amenityChecks(LONG_STAY_BATHROOM_SUPPLIES, bathItems, setBathItems, MONTHLY_BATHROOM_ICONS)}
                 </div>}
                 <label htmlFor="room-extra-amenities" className="ap-label mt-3">
-                  Something missing? <span className="font-normal text-white/40">separate with commas</span>
+                  Something missing? <span className="font-normal text-[#566b65]">separate with commas</span>
                 </label>
                 <input
                   id="room-extra-amenities"
@@ -909,7 +909,7 @@ export function RoomsStep({
                       ? `All ${roomCountNum} rooms for one night: TZS ${(Number(pricePerNight) * roomCountNum).toLocaleString("en-US")} before the NoLSAF fee.`
                       : null;
                     return <>
-                      <span className="ap-label">Nightly rate, one {roomName} <span className="text-red-300">*</span></span>
+                      <span className="ap-label">Nightly rate, one {roomName} <span className="text-[#9d4031]">*</span></span>
                       <div className={`ap-np-summary${priceOk && guestPricingOk ? " is-set" : ""}`}>
                         <span className="ap-np-summary-ico" aria-hidden><Banknote className="h-4 w-4" /></span>
                         <div className="min-w-0 flex-1">
@@ -1052,12 +1052,12 @@ export function RoomsStep({
                             )}
                             <span className="min-w-0 flex-1">
                               <span className="flex min-w-0 items-center gap-2">
-                                <span className="truncate text-[13.5px] font-semibold text-white">
+                                <span className="truncate text-[13.5px] font-semibold text-[#063f3a]">
                                   {r.roomsCount} × {r.roomType}
                                 </span>
                                 {isEditing ? <span className="ap-card-tag is-todo">Editing</span> : null}
                               </span>
-                              <span className="block truncate text-[11.5px] text-white/55">{meta}</span>
+                              <span className="block truncate text-[11.5px] text-[#566b65]">{meta}</span>
                             </span>
                             {!monthly && Number(r.pricePerNight) > 0 ? (
                               <span className="ap-saved-price">
@@ -1065,7 +1065,7 @@ export function RoomsStep({
                                 <span>per night</span>
                               </span>
                             ) : null}
-                            <ChevronDown className={`h-4 w-4 shrink-0 text-white/45 transition-transform ${isCollapsed ? "" : "rotate-180"}`} />
+                            <ChevronDown className={`h-4 w-4 shrink-0 text-[#566b65] transition-transform ${isCollapsed ? "" : "rotate-180"}`} />
                           </button>
 
                           <div className="ap-saved-actions">
@@ -1128,7 +1128,7 @@ export function RoomsStep({
                             <div className="ap-sheet-info">
                               {r.roomDescription ? (
                                 <div>
-                                  <p className={`m-0 text-[13px] leading-5 text-white/75 ${openDescriptions.has(idx) ? "" : "ap-clamp-2"}`}>
+                                  <p className={`m-0 text-[13px] leading-5 text-[#304d46] ${openDescriptions.has(idx) ? "" : "ap-clamp-2"}`}>
                                     {r.roomDescription}
                                   </p>
                                   {String(r.roomDescription).length > 160 ? (
@@ -1159,7 +1159,7 @@ export function RoomsStep({
                                 items.length ? (
                                   <div key={label}>
                                     <span className="ap-label">
-                                      {label} <span className="font-normal text-white/40">{items.length}</span>
+                                      {label} <span className="font-normal text-[#566b65]">{items.length}</span>
                                     </span>
                                     <div className="flex flex-wrap gap-1">
                                       {(openAmenities.has(`${idx}-${label}`) ? items : items.slice(0, 6)).map((item: string) => {

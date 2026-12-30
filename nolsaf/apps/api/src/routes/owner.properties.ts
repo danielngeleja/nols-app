@@ -494,6 +494,8 @@ router.get("/mine", (async (req: AuthedRequest, res) => {
       services: true,
       rejectionReasons: true,
       lastSubmittedAt: true,
+      latitude: true,
+      longitude: true,
       createdAt: true,
       updatedAt: true,
       _count: { select: { bookings: true } },
@@ -689,6 +691,28 @@ router.get("/mine", (async (req: AuthedRequest, res) => {
       }
     }
 
+    // What NoLSAF asked the owner to change, from the latest rejection.
+    const rejectedIds = items.filter((item) => item.status === "REJECTED" && item.id).map((item) => item.id as number);
+    const rejectionReasonMap = new Map<number, string[]>();
+    if (rejectedIds.length > 0) {
+      try {
+        const logs = await prisma.auditLog.findMany({
+          where: { entity: "PROPERTY", entityId: { in: rejectedIds }, action: "PROPERTY_REJECT" },
+          orderBy: { id: "desc" },
+          select: { entityId: true, afterJson: true },
+        });
+        for (const log of logs) {
+          if (rejectionReasonMap.has(log.entityId)) continue;
+          let after: any = log.afterJson;
+          if (typeof after === "string") try { after = JSON.parse(after); } catch { after = null; }
+          const reasons = Array.isArray(after?.reasons) ? after.reasons : [];
+          rejectionReasonMap.set(log.entityId, reasons.filter((reason: unknown): reason is string => typeof reason === "string" && reason.trim() !== ""));
+        }
+      } catch (err) {
+        console.error("Error batch-fetching rejection reasons:", err);
+      }
+    }
+
     // Prisma select returns plain objects - no custom serializer needed.
     // Attach suspension reason where applicable.
     const processedItems = items.map((item) => {
@@ -704,6 +728,7 @@ router.get("/mine", (async (req: AuthedRequest, res) => {
         out.suspensionReason = suspensionReasonMap.get(item.id) ?? null;
         out.suspensionReference = suspensionReferenceMap.get(item.id) ?? null;
       }
+      if (item.status === "REJECTED") out.rejectionReasons = rejectionReasonMap.get(item.id) ?? [];
       return out;
     });
 
@@ -1512,7 +1537,7 @@ export const submitListingProperty = (async (req: AuthedRequest, res) => {
 
     const updated = await prisma.property.update({
       where: { id },
-      data: { status: "PENDING" },
+      data: { status: "PENDING", lastSubmittedAt: new Date() },
     });
 
     // Invalidate cache for this property and property lists

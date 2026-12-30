@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ComponentType } from "react";
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import {
   Ban,
   Bandage,
@@ -28,6 +28,7 @@ import {
 import { AddPropertySection } from "./AddPropertySection";
 import { NearbyPlacesCard } from "./NearbyPlacesCard";
 import { StepFooter } from "./StepFooter";
+import css from "./ServicesStep.module.css";
 
 type Icon = ComponentType<{ className?: string }>;
 
@@ -123,6 +124,62 @@ const HOME_FACILITY_GROUPS: typeof SERVICE_GROUPS = [
   },
 ];
 
+/** A question on the left, its choices on the right. */
+export function AskRow({ name, note, children }: { name: string; note?: string; children: ReactNode }) {
+  return <div className={css.row}><div className={css.name}>{name}{note ? <small>{note}</small> : null}</div><div className="min-w-0">{children}</div></div>;
+}
+
+/** Questions side by side where there is room, one under another where there is not. */
+export function Columns({ count, children }: { count: number; children: ReactNode }) {
+  return <div className={css.columns} data-count={count > 4 ? 3 : count}>{children}</div>;
+}
+
+/** One choice out of a few. */
+export function Choices<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: ReadonlyArray<{ v: T; label: string; Icon: Icon; /** A "no": its icon is red and stays when picked */ no?: boolean }>; onChange: (v: T) => void }) {
+  return (
+    <div className={css.taps} role="radiogroup" aria-label={label}>
+      {options.map(({ v, label: text, Icon, no }) => (
+        <button key={v} type="button" role="radio" aria-checked={value === v} className={css.tap} data-no={no || undefined} onClick={() => onChange(v)}>
+          {value === v && !no ? <Check aria-hidden /> : <Icon aria-hidden />}{text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A sheet-metal roof seen from the front: ridge, ribs running down, and the eave over the cars. */
+function CarportRoof() {
+  const ribs = 30, top = (n: number) => 26 + (548 / ribs) * n, foot = (n: number) => (600 / ribs) * n;
+  return (
+    <svg className={css.roof} viewBox="0 0 600 50" preserveAspectRatio="none" aria-hidden>
+      <polygon points="26,5 574,5 600,42 0,42" fill="#02665e" />
+      {Array.from({ length: ribs }, (_, n) => (
+        <g key={n}>
+          <polygon points={`${top(n)},5 ${top(n + 0.42)},5 ${foot(n + 0.42)},42 ${foot(n)},42`} fill="#14897d" />
+          <polygon points={`${top(n + 0.42)},5 ${top(n + 0.56)},5 ${foot(n + 0.56)},42 ${foot(n + 0.42)},42`} fill="#014a44" />
+        </g>
+      ))}
+      <rect x="22" y="0" width="556" height="7" rx="2" fill="#063f3a" />
+      <rect x="22" y="0" width="556" height="2.5" rx="1.2" fill="#3a9c90" />
+      <rect x="0" y="41" width="600" height="8" fill="#063f3a" />
+      <rect x="0" y="41" width="600" height="2" fill="#3a9c90" />
+    </svg>
+  );
+}
+
+function ParkedCar() {
+  return (
+    <svg viewBox="0 0 40 78" aria-hidden focusable="false">
+      <rect x="1" y="15" width="4" height="13" rx="2" fill="#063f3a" /><rect x="35" y="15" width="4" height="13" rx="2" fill="#063f3a" />
+      <rect x="1" y="50" width="4" height="13" rx="2" fill="#063f3a" /><rect x="35" y="50" width="4" height="13" rx="2" fill="#063f3a" />
+      <rect x="3" y="3" width="34" height="72" rx="11" fill="#02665e" />
+      <path d="M9 25q11-7 22 0l-2.5 9q-8.500-3-17 0z" fill="#cfe6de" /><path d="M10 62q10 5 20 0l-2-7q-8 2.500-16 0z" fill="#cfe6de" />
+      <rect x="11" y="35" width="18" height="19" rx="4" fill="#03786f" />
+      <path d="M8 9.500q2-3 6-3.500M32 9.500q-2-3-6-3.500" fill="none" stroke="#f5d58a" strokeWidth="2.500" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function ServicesStep({
   isVisible,
   sectionRef,
@@ -178,46 +235,30 @@ export function ServicesStep({
   }, [services?.breakfastIncluded, services?.breakfastAvailable, setServices]);
 
   const breakfastPicker = (
-    <fieldset className="ap-breakfast-choice">
-      <legend>Breakfast</legend>
-      <div className="ap-breakfast-options">
-        {([{"value": "none", "label": "Not offered"}, {"value": "included", "label": "Included in the nightly price"}, {"value": "extra", "label": "Available for an extra charge"}] as const).map(({ value, label }) => (
-          <label key={value} className={`ap-breakfast-option${breakfastChoice === value ? " is-on" : ""}`}>
-            <input type="radio" name="breakfast-service" checked={breakfastChoice === value} onChange={() => setServices((previous: any) => ({ ...previous, breakfastIncluded: value === "included", breakfastAvailable: value === "extra" }))} />
-            <Coffee className="h-4 w-4" aria-hidden="true" />
-            <span>{label}</span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
+    <AskRow name="Breakfast">
+      <Choices label="Breakfast" value={breakfastChoice} onChange={(value) => setServices((previous: any) => ({ ...previous, breakfastIncluded: value === "included", breakfastAvailable: value === "extra" }))}
+        options={[{ v: "none", label: "Not offered", Icon: Ban }, { v: "included", label: "In the nightly price", Icon: Coffee }, { v: "extra", label: "For an extra charge", Icon: Wallet }]} />
+    </AskRow>
   );
 
-  const renderGroups = (groups: typeof SERVICE_GROUPS) => {
-    const columnCount = Math.min(3, groups.length);
-    return <div className="ap-svc-cols">{Array.from({ length: columnCount }, (_, column) => (
-      <div key={column} className="ap-svc-col">
-        {groups.filter((_, index) => index % columnCount === column).map((group) => {
-          const picked = group.items.filter((item) => !!services?.[item.key]).length;
-          return <div key={group.label} className="ap-svc-group">
-            <div className="ap-svc-head"><span>{group.label}</span>{picked > 0 ? <span className="ap-svc-count">{picked}</span> : null}</div>
-            {group.items.map(({ key, label, hint, Icon }) => {
-              const on = !!services?.[key];
-              return <label key={key} className={`ap-svc-item${on ? " is-on" : ""}`} title={hint}>
-                <input type="checkbox" className="sr-only" checked={on} onChange={(event) => setServices((previous: any) => ({ ...previous, [key]: event.target.checked }))} />
-                <span className="ap-svc-ico"><Icon className="h-3.5 w-3.5" /></span>
-                <span className="min-w-0 flex-1 truncate">{label}</span>
-                <span className="ap-checklist-dot">{on ? <Check className="h-3 w-3" /> : null}</span>
-              </label>;
-            })}
-          </div>;
+  const renderGroups = (groups: typeof SERVICE_GROUPS) => <Columns count={groups.length}>{groups.map((group) => (
+    <AskRow key={group.label} name={group.label}>
+      <div className={css.taps} role="group" aria-label={group.label}>
+        {group.items.map(({ key, label, hint, Icon }) => {
+          const on = !!services?.[key];
+          return <label key={key} className={css.tap} data-on={on || undefined} title={hint}>
+            <input type="checkbox" checked={on} onChange={(event) => setServices((previous: any) => ({ ...previous, [key]: event.target.checked }))} />
+            {on ? <Check aria-hidden /> : <Icon aria-hidden />}{label}
+          </label>;
         })}
       </div>
-    ))}</div>;
-  };
+    </AskRow>
+  ))}</Columns>;
 
   const parking = services?.parking || "no";
   const parkingPrice = services?.parkingPrice;
   const parkingSpaces = Number(services?.parkingSpaces) || 1;
+  const needsPrice = parking === "paid" && !(Number(parkingPrice) > 0);
   const parkingOptions = monthly ? PARKING_MONTHLY : PARKING;
   // Monthly listings price parking per month; the period is saved so it is shown right everywhere.
   const setParking = (patch: Record<string, unknown>) => setServices((s: any) => ({ ...s, ...patch, ...(monthly ? { parkingPeriod: "month" } : { parkingPeriod: undefined }) }));
@@ -238,10 +279,10 @@ export function ServicesStep({
                   <h3 className="ap-card-title">{monthly ? "Parking for the tenant" : "Parking"}</h3>
                   <p className="ap-card-sub">{monthly ? "Can the tenant park a car at the home every day?" : "Can guests park at the property?"}</p>
                 </div>
-                <span className={`ap-card-tag${parking === "no" ? " is-todo" : ""}`}>
+                <span className={`ap-card-tag${parking === "no" || needsPrice ? " is-todo" : ""}`}>
                   {parking === "no" ? (
                     "None"
-                  ) : (
+                  ) : needsPrice ? "Price needed" : (
                     <>
                       <Check className="h-3.5 w-3.5" aria-hidden />
                       {parking === "free"
@@ -253,139 +294,52 @@ export function ServicesStep({
                   )}
                 </span>
               </header>
-              {monthly ? (
-                <div className="ap-card-body space-y-5">
-                  {/* 1. Is there parking, and who pays */}
-                  <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Parking for the tenant">
-                    {([
-                      { v: "no", title: "No parking", detail: "The tenant parks on the street or nearby", Icon: Ban },
-                      { v: "free", title: "Included in the rent", detail: "No extra cost to the tenant", Icon: Car },
-                      { v: "paid", title: "Extra each month", detail: "You set a monthly price", Icon: Wallet },
-                    ] as const).map(({ v, title, detail, Icon: TileIcon }) => {
-                      const on = parking === v;
-                      return (
-                        <button key={v} type="button" role="radio" aria-checked={on} onClick={() => setParking({ parking: v })}
-                          className={`relative flex cursor-pointer items-start gap-3 rounded-xl border border-solid p-3.5 text-left [font-family:inherit] transition-colors ${on ? "border-teal-400/70 bg-teal-400/[0.08]" : "border-white/10 bg-white/[0.02] hover:border-white/25"}`}>
-                          <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${on ? "bg-teal-400/20 text-teal-200" : "bg-white/[0.06] text-white/50"}`}><TileIcon className="h-[18px] w-[18px]" /></span>
-                          <span className="min-w-0 flex-1">
-                            <span className={`block text-[14px] font-semibold ${on ? "text-white" : "text-white/80"}`}>{title}</span>
-                            <span className="mt-0.5 block text-[12px] leading-4 text-white/45">{detail}</span>
-                          </span>
-                          <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border border-solid ${on ? "border-teal-300 bg-teal-400 text-[#0b2420]" : "border-white/25"}`}>{on ? <Check className="h-3 w-3" /> : null}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {parking !== "no" ? (
-                    <div className="grid gap-4 rounded-xl border border-solid border-white/10 bg-white/[0.02] p-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-                      {/* 2. How many cars: tap a space */}
-                      <div>
-                        <p className="m-0 text-[13px] font-semibold text-white">Parking spaces for the tenant</p>
-                        <p className="m-0 mt-0.5 text-[12px] text-white/45">Tap how many cars fit.</p>
-                        <div className="mt-2.5 grid grid-cols-6 gap-1.5" role="radiogroup" aria-label="Parking spaces">
-                          {[1, 2, 3, 4, 5, 6].map((count) => {
-                            const filled = count <= parkingSpaces;
-                            return (
-                              <button key={count} type="button" role="radio" aria-checked={parkingSpaces === count} aria-label={`${count} car${count === 1 ? "" : "s"}`} onClick={() => setParking({ parkingSpaces: count })}
-                                className={`flex h-14 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed [font-family:inherit] transition-colors ${filled ? "border-teal-300/70 bg-teal-400/15 text-teal-200" : "border-white/15 bg-transparent text-white/25 hover:border-white/35 hover:text-white/50"}`}>
-                                <Car className="h-5 w-5" />
-                                <span className="text-[11px] font-semibold">{count}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* 3. Open or covered */}
-                      <div>
-                        <p className="m-0 text-[13px] font-semibold text-white">Kind of parking</p>
-                        <p className="m-0 mt-0.5 text-[12px] text-white/45">Covered protects the car from sun and rain.</p>
-                        <div className="mt-2.5 grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Kind of parking">
-                          {([[false, "Open", "In the compound", Sun], [true, "Covered", "Shade or garage", Warehouse]] as const).map(([v, l, d, KindIcon]) => {
-                            const on = Boolean(services?.parkingCovered) === v;
-                            return (
-                              <button key={l} type="button" role="radio" aria-checked={on} onClick={() => setParking({ parkingCovered: v })}
-                                className={`flex h-14 cursor-pointer items-center gap-2.5 rounded-lg border border-solid px-3 text-left [font-family:inherit] transition-colors ${on ? "border-teal-400/70 bg-teal-400/[0.08]" : "border-white/10 bg-transparent hover:border-white/25"}`}>
-                                <KindIcon className={`h-5 w-5 shrink-0 ${on ? "text-teal-200" : "text-white/40"}`} />
-                                <span className="min-w-0">
-                                  <span className={`block text-[13px] font-semibold ${on ? "text-white" : "text-white/75"}`}>{l}</span>
-                                  <span className="block truncate text-[11.5px] text-white/40">{d}</span>
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* 4. Monthly price, only when it is extra */}
-                      {parking === "paid" ? (
-                        <div className="lg:col-span-2">
-                          <label htmlFor="parking-price" className="m-0 block text-[13px] font-semibold text-white">Price each month{parkingSpaces > 1 ? ", for all spaces" : ""}</label>
-                          <div className={`ap-price mt-2 max-w-[320px]${Number(parkingPrice) > 0 ? " is-set" : ""}`}>
-                            <span className="ap-price-unit">TZS</span>
-                            <input id="parking-price" type="text" inputMode="numeric" autoFocus placeholder="30,000"
-                              value={parkingPrice === "" || parkingPrice == null ? "" : Number(parkingPrice).toLocaleString("en-US")}
-                              onChange={(e) => setParking({ parkingPrice: numOrEmpty(e.target.value.replace(/[^0-9]/g, "")) })} />
-                            <span className="ap-price-unit">/ month</span>
-                          </div>
-                          <p className="m-0 mt-1.5 text-[12px] text-white/45">Paid by the tenant to you with the rent. It is not part of what NoLSAF collects.</p>
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
-
-                  {/* What tenants will read */}
-                  <p className="m-0 flex items-center gap-2 rounded-lg bg-white/[0.04] px-3 py-2.5 text-[12.5px] text-white/60">
-                    <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wide text-white/50">Tenants see</span>
-                    <span className="min-w-0 text-white/85">
-                      {parking === "no"
-                        ? "No parking at the home."
-                        : `${services?.parkingCovered ? "Covered parking" : "Open parking"} for ${parkingSpaces} car${parkingSpaces === 1 ? "" : "s"}, ${parking === "free" ? "included in the rent" : Number(parkingPrice) > 0 ? `TZS ${Number(parkingPrice).toLocaleString("en-US")} a month` : "extra each month"}.`}
-                    </span>
-                  </p>
-                </div>
-              ) : (
-              <div className="ap-card-body">
-                <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
-                  <div className="ap-toggles lg:max-w-[560px] lg:flex-1" role="radiogroup" aria-label="Parking">
-                    {parkingOptions.map(({ v, label, Icon }) => (
-                      <button
-                        key={v}
-                        type="button"
-                        role="radio"
-                        aria-checked={parking === v}
-                        onClick={() => setParking({ parking: v })}
-                        className={`ap-toggle${parking === v ? " is-on" : ""}`}
-                      >
-                        <Icon className="h-4 w-4" />
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  {parking === "paid" ? (
-                    <div className="lg:w-[280px]">
-                      <label htmlFor="parking-price" className="ap-label">
-                        {monthly ? "Price each month" : "Daily price"}
-                      </label>
+              <div className={css.rows}>
+               <div className={monthly && parking !== "no" ? css.split : undefined}>
+                <div className={!monthly && parking === "paid" ? css.columns : undefined} data-count={2}>
+                <AskRow name={monthly ? "Who pays for it" : "Can guests park?"}>
+                  <Choices label="Parking" value={parking} options={parkingOptions} onChange={(v) => setParking({ parking: v })} />
+                </AskRow>
+                {parking === "paid" ? (
+                  <AskRow name={monthly ? "Price each month" : "Price a day"} note={monthly && parkingSpaces > 1 ? "For all spaces" : undefined}>
+                    <div className={css.price}>
                       <div className={`ap-price${Number(parkingPrice) > 0 ? " is-set" : ""}`}>
                         <span className="ap-price-unit">TZS</span>
-                        <input
-                          id="parking-price"
-                          type="text"
-                          inputMode="numeric"
+                        <input type="text" inputMode="numeric" autoFocus data-field-focus="" aria-label={monthly ? "Parking price each month in TZS" : "Parking price a day in TZS"} placeholder={monthly ? "30,000" : "5,000"}
                           value={parkingPrice === "" || parkingPrice == null ? "" : Number(parkingPrice).toLocaleString("en-US")}
-                          onChange={(e) => setParking({ parkingPrice: numOrEmpty(e.target.value.replace(/[^0-9]/g, "")) })}
-                          placeholder={monthly ? "30,000" : "5,000"}
-                          autoFocus
-                        />
-                        <span className="ap-price-unit">/ {monthly ? "month" : "day"}</span>
+                          onChange={(e) => setParking({ parkingPrice: numOrEmpty(e.target.value.replace(/[^0-9]/g, "")) })} />
                       </div>
                     </div>
-                  ) : null}
+                    {monthly ? <p className={css.hint}>The tenant pays you, with the rent. NoLSAF does not collect it.</p> : null}
+                  </AskRow>
+                ) : null}
+                {monthly && parking !== "no" ? (
+                    <AskRow name="Kind of parking">
+                      <Choices label="Kind of parking" value={services?.parkingCovered ? "covered" : "open"} onChange={(v) => setParking({ parkingCovered: v === "covered" })}
+                        options={[{ v: "open", label: "Open", Icon: Sun }, { v: "covered", label: "Under a roof", Icon: Warehouse }]} />
+                    </AskRow>
+                ) : null}
                 </div>
+                {monthly && parking !== "no" ? (
+                  <div className={css.picture}>
+                    <AskRow name="Spaces for the tenant" note="Tap the last space they get">
+                      <div className={css.lot} data-covered={services?.parkingCovered || undefined}>
+                        {services?.parkingCovered ? <CarportRoof /> : null}
+                        <div className={css.bays} role="radiogroup" aria-label="Parking spaces">
+                          {[1, 2, 3, 4, 5, 6].map((count) => (
+                            <button key={count} type="button" role="radio" aria-checked={parkingSpaces === count} aria-label={`${count} car${count === 1 ? "" : "s"}`} className={css.bay} onClick={() => setParking({ parkingSpaces: count })}>
+                              {count <= parkingSpaces ? <ParkedCar /> : count}
+                            </button>
+                          ))}
+                        </div>
+                        <div className={css.lane} aria-hidden />
+                      </div>
+                      <p className={css.said}>Tenants read: <b>{`${services?.parkingCovered ? "Covered parking" : "Open parking"} for ${parkingSpaces} car${parkingSpaces === 1 ? "" : "s"}, ${parking === "free" ? "included in the rent" : Number(parkingPrice) > 0 ? `TZS ${Number(parkingPrice).toLocaleString("en-US")} a month` : "extra each month"}.`}</b></p>
+                    </AskRow>
+                  </div>
+                ) : null}
+               </div>
               </div>
-              )}
             </section>
 
             {/* On-site services suggested for this property type; every other service remains available. */}
@@ -394,7 +348,7 @@ export function ServicesStep({
                 <span className="ap-card-head-no">2</span>
                 <div className="ap-card-head-copy">
                   <h3 className="ap-card-title">{monthly ? "Shared facilities" : "On-site services"}</h3>
-                  <p className="ap-card-sub">{monthly ? "What the tenant can use in the compound or building, beyond the home itself." : `Select services guests can use at this ${propertyType ? propertyType.toLowerCase() : "property"}.`}</p>
+                  <p className="ap-card-sub">{monthly ? "What the tenant can use in the compound. The home itself is set in Rooms." : `Select services guests can use at this ${propertyType ? propertyType.toLowerCase() : "property"}.`}</p>
                 </div>
                 {(monthly ? homeFacilityCount : onSiteCount) > 0 ? (
                   <span className="ap-card-tag">
@@ -406,14 +360,9 @@ export function ServicesStep({
                 )}
               </header>
 
-              {monthly ? (
-                <>
-                  <div className="ap-service-context">The kitchen, furniture, water, power and security of the home itself are set in Rooms. Meals and room service are for nightly stays, so they are not offered here.</div>
-                  {renderGroups(HOME_FACILITY_GROUPS)}
-                </>
-              ) : <>
-              <div className="ap-service-context">{hotelStyle ? "Common hotel services appear first. Add any other service guests can actually use." : "Kitchen, cooking and amenities inside the booked space are set in Rooms and beds. Add property services here."}</div>
-              {hotelStyle ? <div className="ap-service-breakfast-wrap">{breakfastPicker}</div> : null}
+              <div className={css.rows}>
+              {monthly ? renderGroups(HOME_FACILITY_GROUPS) : <>
+              {hotelStyle ? breakfastPicker : null}
               {renderGroups(priorityGroups)}
               <div className="ap-service-more">
                 <button type="button" className={`ap-service-more-toggle${showMoreServices ? " is-open" : ""}`} aria-expanded={showMoreServices} onClick={() => setShowMoreServices((value) => !value)}>
@@ -428,13 +377,14 @@ export function ServicesStep({
                 {showMoreServices ? <div className="ap-service-more-content">{!hotelStyle ? breakfastPicker : null}{renderGroups(moreGroups)}</div> : null}
               </div>
               </>}
+              </div>
               {services?.nearbyMall ? <div className="ap-service-legacy-mall"><span>“Mall nearby” was saved in the old service list. Add the named mall under Nearby places, then clear this old flag.</span><button type="button" onClick={() => setServices((previous: any) => ({ ...previous, nearbyMall: false }))}>Clear old flag</button></div> : null}
             </section>
 
             {/* ---------------------------------------------------------------
                 3. Nearby places
                --------------------------------------------------------------- */}
-            <NearbyPlacesCard places={nearbyFacilities as any} setPlaces={setNearbyFacilities as any} propertyLatitude={propertyLatitude} propertyLongitude={propertyLongitude} />
+            <NearbyPlacesCard places={nearbyFacilities as any} setPlaces={setNearbyFacilities as any} propertyLatitude={propertyLatitude} propertyLongitude={propertyLongitude} monthly={monthly} />
           </div>
         </div>
       )}

@@ -1,15 +1,19 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { ArrowRight, Bath, BadgeCheck, BedDouble, CalendarCheck, Check, ClipboardCheck, FileSignature, FileText, ImageIcon, KeyRound, MapPin, Pencil, Users, Wallet } from "lucide-react";
-import type { LongStayTermsDraft } from "./LongStayTermsCard";
+import {
+  ArrowRight, Ban, Bath, BedDouble, BellRing, CalendarCheck, CalendarRange, CarFront, Check, ClipboardCheck, FileSignature, FileText, ImageIcon, KeyRound, LogOut, MapPin, Moon,
+  PawPrint, Pencil, ShieldCheck, Sofa, Users, Wallet,
+} from "lucide-react";
 import Image from "next/image";
+import { longStayDepositLabel } from "@nolsaf/shared";
+import { FURNISHING_LABELS } from "@/lib/listingInventory";
 import { AddPropertySection } from "./AddPropertySection";
+import { LeaseBills, LeaseRoad, longStayTermsComplete, type LongStayTermsDraft } from "./LongStayTermsCard";
 import { StepFooter } from "./StepFooter";
 import { PropertyVisualizationPreview } from "./PropertyVisualizationPreview";
 import { floorName, type FloorUses } from "./floorUses";
-import { longStayDepositLabel } from "@nolsaf/shared";
-import { FURNISHING_LABELS } from "@/lib/listingInventory";
+import css from "./ReviewStep.module.css";
 
 type StepMeta = {
   index: number;
@@ -31,6 +35,7 @@ interface ReviewData {
     bookingMode?: "ROOM" | "ENTIRE_UNIT";
     unitStyle?: "UNIT";
     bedrooms?: Array<{ name: string; beds: object }>;
+    roomImages?: string[];
     maxGuestsPerUnit?: number;
     includedGuests?: number;
     extraGuestFee?: number;
@@ -42,9 +47,7 @@ interface ReviewData {
   totalFloors: number | "";
   floorUses?: FloorUses;
   currency?: string | null;
-  /** First property photo, shown as the listing cover */
-  coverPhoto?: string;
-  photoCount?: number;
+  photos: string[];
   description?: string;
   bedrooms?: number | "";
   bathrooms?: number | "";
@@ -52,7 +55,12 @@ interface ReviewData {
   /** Long stay: the monthly terms replace the nightly rates in the review. */
   longStay?: {
     inventory?: React.ReactNode;
+    /** Terms of the layout picked in the table */
     terms: LongStayTermsDraft;
+    unitLabel?: string;
+    /** Lowest rent on the listing: the one its public card shows */
+    cardRent: number;
+    severalRents: boolean;
     parking: string;
     rules: string[];
     onPreviewLease: () => void;
@@ -115,400 +123,239 @@ export function ReviewStep(props: ReviewStepProps) {
   );
 }
 
+/** The review step itself is not something to complete, so it is not counted. */
+const REVIEW_STEP = 7;
+const isWebPhoto = (src: unknown): src is string => typeof src === "string" && /^https?:\/\//i.test(src);
+
+function Photo({ src, sizes }: { src: string; sizes: string }) {
+  return isWebPhoto(src)
+    ? <Image src={src} alt="" fill sizes={sizes} />
+    // eslint-disable-next-line @next/next/no-img-element
+    : <img src={src} alt="" />;
+}
+
+function Section({ no, title, sub, done, todo, children }: { no: number; title: string; sub: string; done?: ReactNode; todo?: string | null; children: ReactNode }) {
+  return (
+    <section className="ap-card">
+      <header className="ap-card-head">
+        <span className="ap-card-head-no">{no}</span>
+        <div className="ap-card-head-copy">
+          <h3 className="ap-card-title">{title}</h3>
+          <p className="ap-card-sub">{sub}</p>
+        </div>
+        {todo ? <span className="ap-card-tag is-todo">{todo}</span> : done ? <span className="ap-card-tag"><Check className="h-3.5 w-3.5" aria-hidden />{done}</span> : null}
+      </header>
+      {children}
+    </section>
+  );
+}
+
 function ReviewBody({ stepsMeta, completeEnough, onStepClick, reviewData }: ReviewStepFullProps) {
   const currency = reviewData.currency || "TZS";
-
-  // The review step itself is not something to complete, so it is not counted
-  const workSteps = stepsMeta.filter((s) => s.index < stepsMeta.length - 1);
-  const doneCount = workSteps.filter((s) => s.completed).length;
-  const goTo = (index: number) => {
-    if (onStepClick && index >= 0 && index < stepsMeta.length) onStepClick(index);
-  };
-
+  const steps = stepsMeta.filter((s) => s.index !== REVIEW_STEP);
+  const left = steps.filter((s) => !s.completed).length;
   const rooms = reviewData.rooms || [];
   // Separate units are whole places with a count; the entire place is exactly one.
-  const separateUnits = rooms.some((room) => room.bookingMode === "ENTIRE_UNIT" && room.unitStyle === "UNIT");
-  const entireUnit = !separateUnits && rooms.some((room) => room.bookingMode === "ENTIRE_UNIT");
-  const totalRooms = rooms.reduce((sum, r) => sum + (Number(r.roomsCount) || 0), 0);
-  const prices = rooms.map((r) => Number(r.pricePerNight) || 0).filter((n) => n > 0);
-  const minPrice = prices.length ? Math.min(...prices) : 0;
-  const maxPrice = prices.length ? Math.max(...prices) : 0;
-  const fullNight = rooms.reduce((sum, r) => sum + (Number(r.pricePerNight) || 0) * (Number(r.roomsCount) || 0), 0);
-
+  const whole = rooms.some((room) => room.bookingMode === "ENTIRE_UNIT");
+  const ls = reviewData.longStay ?? null;
   const place = [reviewData.location.street, reviewData.location.city, reviewData.location.district, reviewData.location.regionName]
     .map((p) => (p || "").trim())
     .filter(Boolean)
     .filter((p, i, all) => all.findIndex((q) => q.toLowerCase() === p.toLowerCase()) === i)
     .join(", ");
-
-  const isMulti = reviewData.buildingType === "multi_storey" && Number(reviewData.totalFloors) >= 2;
-  const floorCount = isMulti ? Number(reviewData.totalFloors) : 0;
-
-  const cover = reviewData.coverPhoto;
-  const ls = reviewData.longStay ?? null;
+  const prices = rooms.map((r) => Number(r.pricePerNight) || 0).filter((n) => n > 0);
+  const price = ls ? ls.cardRent : prices.length ? Math.min(...prices) : 0;
+  const from = ls ? ls.severalRents : new Set(prices).size > 1;
   const stats = [
-    { Icon: BedDouble, value: Number(reviewData.bedrooms) || totalRooms, label: "bedrooms" },
+    { Icon: BedDouble, value: Number(reviewData.bedrooms) || rooms.reduce((sum, r) => sum + (Number(r.roomsCount) || 0), 0), label: "bedrooms" },
     { Icon: Bath, value: Number(reviewData.bathrooms) || 0, label: "bathrooms" },
     { Icon: Users, value: Number(reviewData.maxGuests) || 0, label: ls ? "people" : "guests" },
   ].filter((s) => s.value > 0);
-  const lsRent = ls ? Number(ls.terms.monthlyRent) || 0 : 0;
+  const [cover, ...others] = reviewData.photos;
+  const strip = others.slice(0, 4);
+  const isMulti = reviewData.buildingType === "multi_storey" && Number(reviewData.totalFloors) >= 2;
+  // Whole units have no floors to draw, so they get no building section.
+  const building = rooms.length > 0 && !whole;
 
   return (
     <>
-      {/* ---------------------------------------------------------------
-          1. How guests will see it, and what is left before submitting
-         --------------------------------------------------------------- */}
-      <section className="ap-card">
-        <header className="ap-card-head">
-          <span className="ap-card-head-no">1</span>
-          <div className="ap-card-head-copy">
-            <h3 className="ap-card-title">{ls ? "How tenants will see it" : "How guests will see it"}</h3>
-            <p className="ap-card-sub">A preview of your listing card and page.</p>
-          </div>
-          {completeEnough ? (
-            <span className="ap-card-tag">
-              <Check className="h-3.5 w-3.5" aria-hidden />
-              Ready to submit
-            </span>
-          ) : (
-            <span className="ap-card-tag is-todo">
-              {workSteps.length - doneCount} {workSteps.length - doneCount === 1 ? "step" : "steps"} left
-            </span>
-          )}
-        </header>
-
-        <div className="ap-split">
-          <div className="ap-split-main">
-            <article className="ap-listing">
-              <div className="ap-listing-cover">
-                {cover ? (
-                  /^https?:\/\//i.test(cover) ? (
-                    <Image src={cover} alt="Listing cover" fill sizes="(min-width: 1024px) 360px, 100vw" className="object-cover" />
-                  ) : (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={cover} alt="Listing cover" className="absolute inset-0 h-full w-full object-cover" />
-                  )
-                ) : (
-                  <span className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-[12px] text-white/45">
-                    <ImageIcon className="h-6 w-6" aria-hidden />
-                    No cover photo yet
-                  </span>
-                )}
-                {reviewData.photoCount ? (
-                  <span className="ap-photo-tag">
-                    <ImageIcon className="h-3 w-3" aria-hidden />
-                    {reviewData.photoCount} photos
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="ap-listing-body">
-                {reviewData.type ? <span className="ap-listing-type">{reviewData.type}</span> : null}
-                <h4 className="ap-listing-title">{reviewData.title || "Your property name"}</h4>
-                <p className="ap-listing-place">
-                  <MapPin className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />
-                  <span className="truncate">{place || "Location not set"}</span>
-                </p>
-
-                {stats.length ? (
-                  <ul className="ap-listing-stats">
-                    {stats.map(({ Icon, value, label }) => (
-                      <li key={label}>
-                        <Icon className="h-3.5 w-3.5" aria-hidden />
-                        <strong>{value}</strong> {label}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-
-                {reviewData.description ? (
-                  <p className="m-0 ap-clamp-2 text-[12.5px] leading-5 text-white/65">{reviewData.description}</p>
-                ) : null}
-
-                <div className="ap-listing-price">
-                  {ls ? (
-                    lsRent > 0 ? (
-                      <>
-                        <strong>{money(lsRent, ls.terms.currency)}</strong>
-                        <span className="text-[11.5px] text-white/50">a month · {ls.terms.minTermMonths}+ months</span>
-                      </>
-                    ) : <span className="text-[12px] text-white/50">No monthly rent yet</span>
-                  ) : minPrice > 0 ? (
-                    <>
-                      <span className="text-[11.5px] text-white/50">From</span>
-                      <strong>{money(minPrice, currency)}</strong>
-                      <span className="text-[11.5px] text-white/50">per night</span>
-                    </>
-                  ) : (
-                    <span className="text-[12px] text-white/50">No rates yet</span>
-                  )}
-                </div>
-              </div>
-            </article>
-          </div>
-
-          <aside className="ap-split-side">
-            <div>
-              <span className="ap-stat-label">Ready</span>
-              <div className="mt-1 flex items-baseline gap-2">
-                <span className="font-mono text-[30px] font-bold leading-none tabular-nums text-white">{doneCount}</span>
-                <span className="text-[12.5px] text-white/50">of {workSteps.length} steps</span>
-              </div>
-              <span className="ap-photo-meter is-wide mt-2.5" aria-hidden>
-                {workSteps.map((s) => (
-                  <span key={s.index} className={s.completed ? "is-done" : ""} />
-                ))}
-              </span>
+      <Section no={1} title="Your listing" sub={`As ${ls ? "tenants" : "guests"} will see it.`} done="Ready to submit"
+        todo={left ? `${left} ${left === 1 ? "step" : "steps"} left` : completeEnough ? null : "Not ready"}>
+        <div className={css.top}>
+          <article className={css.listing}>
+            <div className={css.photos}>
+              <div className={css.cover}>{cover ? <Photo src={cover} sizes="(min-width: 1024px) 560px, 100vw" /> : <span><ImageIcon aria-hidden />No cover photo yet</span>}</div>
+              {strip.length ? (
+                <ul aria-label={`${reviewData.photos.length} photos`}>
+                  {strip.map((src, i) => {
+                    const more = i === 3 ? others.length - 4 : 0;
+                    return <li key={`${src.slice(-24)}-${i}`}><Photo src={src} sizes="140px" />{more > 0 ? <b>+{more}</b> : null}</li>;
+                  })}
+                </ul>
+              ) : null}
             </div>
+            <div className={css.about}>
+              {reviewData.type ? <span className={css.kind}>{reviewData.type}</span> : null}
+              <h4>{reviewData.title || "Your property name"}</h4>
+              <p className={css.where}><MapPin aria-hidden />{place || "Location not set"}</p>
+              {stats.length ? <ul className={css.stats}>{stats.map(({ Icon, value, label }) => <li key={label}><Icon aria-hidden /><strong>{value}</strong><small>{label}</small></li>)}</ul> : null}
+              {reviewData.description ? <p className={css.words}>{reviewData.description}</p> : null}
+              <p className={css.price}>
+                {price > 0 ? <>{from ? <small>From</small> : null}<strong>{money(price, ls ? ls.terms.currency : currency)}</strong><small>{ls ? `a month, ${ls.terms.minTermMonths} months or more` : "a night"}</small></> : <small data-need>{ls ? "No monthly rent yet" : "No rates yet"}</small>}
+              </p>
+            </div>
+          </article>
 
-            <ul className="ap-review-steps">
-              {workSteps.map((s) => (
-                <li key={s.index} className={s.completed ? "is-done" : ""}>
-                  <span className="ap-checklist-dot">{s.completed ? <Check className="h-3 w-3" /> : null}</span>
-                  <span className="min-w-0 flex-1 truncate">{s.title}</span>
-                  {onStepClick ? (
-                    <button type="button" onClick={() => goTo(s.index)} className="ap-sum-link" aria-label={`Go to ${s.title}`}>
-                      {s.completed ? "Edit" : "Fix"}
-                      <ArrowRight className="h-3 w-3" aria-hidden />
-                    </button>
-                  ) : null}
+          <aside className={css.side}>
+            <p><strong>{steps.length - left}</strong> of {steps.length} steps ready</p>
+            <ol>
+              {steps.map((s) => (
+                <li key={s.index} data-done={s.completed || undefined}>
+                  <span aria-hidden>{s.completed ? <Check /> : null}</span><b>{s.title}</b>
+                  {onStepClick ? <button type="button" onClick={() => onStepClick(s.index)} aria-label={`${s.completed ? "Edit" : "Fix"} ${s.title}`}>{s.completed ? "Edit" : "Fix"}<ArrowRight aria-hidden /></button> : null}
                 </li>
               ))}
-            </ul>
-
-            <p className="m-0 mt-auto ap-note">
-              {ls
-                ? (completeEnough
-                  ? "After you submit, NoLSAF reviews the listing and a Sales Partner inspects the home before it takes tenants."
-                  : "Finish the steps marked Fix, then submit. A Sales Partner inspects every monthly home before it goes live.")
-                : completeEnough
-                  ? "Our team reviews every listing before it goes live. You will be notified when the review is complete."
-                  : "Finish the steps marked Fix, then submit. Our team reviews every listing before it goes live."}
-            </p>
+            </ol>
           </aside>
         </div>
-      </section>
+      </Section>
 
-      {ls?.inventory}
-      {ls ? <MonthlyReview ls={ls} /> : null}
+      {ls ? <MonthlyReview ls={ls} /> : <NightlyRooms rooms={rooms} whole={whole} floors={isMulti} currency={currency} onAdd={onStepClick ? () => onStepClick(2) : undefined} />}
 
-      {/* ---------------------------------------------------------------
-          2. Room groups, as a table with totals
-         --------------------------------------------------------------- */}
-      {ls ? null : <section className="ap-card">
-        <header className="ap-card-head">
-          <span className="ap-card-head-no">2</span>
-          <div className="ap-card-head-copy">
-            <h3 className="ap-card-title">{separateUnits ? "Unit types" : "Room groups"}</h3>
-            <p className="ap-card-sub">What guests can book, and at what rate.</p>
-          </div>
-          {rooms.length ? (
-            <span className="ap-card-tag">
-              <Check className="h-3.5 w-3.5" aria-hidden />
-              {totalRooms} {entireUnit ? "entire place" : separateUnits ? (totalRooms === 1 ? "unit" : "units") : totalRooms === 1 ? "room" : "rooms"}
-            </span>
-          ) : (
-            <span className="ap-card-tag is-todo">None yet</span>
-          )}
-        </header>
-
-        {rooms.length === 0 ? (
-          <div className="ap-card-body">
-            <p className="m-0 ap-note">No room groups saved. Add at least one in the Rooms step.</p>
-          </div>
-        ) : (
-          <div className="ap-table-wrap">
-            <table className="ap-table">
-              <thead>
-                <tr>
-                  <th>{entireUnit || separateUnits ? "Unit type" : "Room type"}</th>
-                  <th className="is-num">{entireUnit || separateUnits ? "Units" : "Rooms"}</th>
-                  {isMulti ? <th>Floors</th> : null}
-                  <th className="is-num">Per night</th>
-                  <th className="is-num">{entireUnit ? "Whole unit, one night" : separateUnits ? "All units, one night" : "All rooms, one night"}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rooms.map((r, i) => {
-                  const floorsLabel = Object.entries(r.floorDistribution || {})
-                    .filter(([, v]) => Number(v) > 0)
-                    .map(([k, v]) => `${floorName(Number(k))} ${v}`)
-                    .join(" · ");
-                  return (
-                    <tr key={i}>
-                      <td>
-                        <span className="ap-table-type">
-                          <span className="ap-floor-no">{String(r.roomType || "R").charAt(0)}</span>
-                          {r.bookingMode === "ENTIRE_UNIT" ? `${r.unitStyle === "UNIT" ? r.roomType : `Entire ${r.roomType}`} · ${r.bedrooms?.length ?? 0} bedrooms` : r.roomType}
-                        </span>
-                        {r.maxGuestsPerUnit && <small className="block pl-8 text-white/55">Sleeps {r.maxGuestsPerUnit}{r.bookingMode === "ROOM" ? " per room" : ""} · {Number(r.extraGuestFee) > 0 ? `Base rate includes ${r.includedGuests}; +${money(Number(r.extraGuestFee), currency)} per extra guest/night` : "Same rate for all guests"}</small>}
-                      </td>
-                      <td className="is-num">{r.roomsCount}</td>
-                      {isMulti ? <td className="text-white/60">{floorsLabel || "Not placed"}</td> : null}
-                      <td className="is-num">{money(Number(r.pricePerNight) || 0, currency)}</td>
-                      <td className="is-num text-white/70">{money((Number(r.pricePerNight) || 0) * (Number(r.roomsCount) || 0), currency)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td>Total</td>
-                  <td className="is-num">{totalRooms}</td>
-                  {isMulti ? <td /> : null}
-                  <td className="is-num">
-                    {prices.length ? (minPrice === maxPrice ? money(minPrice, currency) : `${money(minPrice, currency)} to ${maxPrice.toLocaleString("en-US")}`) : "Not set"}
-                  </td>
-                  <td className="is-num">{money(fullNight, currency)}</td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        )}
-      </section>}
-
-      {/* ---------------------------------------------------------------
-          3. The building, floor by floor
-         --------------------------------------------------------------- */}
-      <section className="ap-card">
-        <header className="ap-card-head">
-          <span className="ap-card-head-no">{ls ? 4 : 3}</span>
-          <div className="ap-card-head-copy">
-            <h3 className="ap-card-title">Building</h3>
-            <p className="ap-card-sub">
-              {isMulti ? "Rooms and uses on every floor, top floor first." : "How the rooms are laid out."}
-            </p>
-          </div>
-          <span className="ap-card-tag is-todo">
-            {isMulti ? `${floorCount} floors` : reviewData.buildingType === "separate_units" ? "Separate units" : "Single storey"}
-          </span>
-        </header>
-
-        {rooms.length > 0 && !entireUnit && !separateUnits ? (
+      {building ? (
+        <Section no={3} title="Building" sub={isMulti ? "Rooms and uses on every floor, top floor first." : "How the rooms are laid out."} done={isMulti ? `${Number(reviewData.totalFloors)} floors` : "One floor"}>
           <div className="ap-card-body">
             <PropertyVisualizationPreview
-              tone="dark"
               showHeader={false}
               title={reviewData.title}
               buildingType={reviewData.buildingType}
               totalFloors={reviewData.totalFloors}
               floorUses={reviewData.floorUses}
-              rooms={rooms.map((r) => ({
-                roomType: r.roomType,
-                roomsCount: r.roomsCount,
-                floorDistribution: r.floorDistribution,
-              }))}
+              rooms={rooms.map((r) => ({ roomType: r.roomType, roomsCount: r.roomsCount, floorDistribution: r.floorDistribution }))}
             />
           </div>
-        ) : entireUnit ? <div className="ap-card-body"><p className="m-0 ap-note">{ls ? "The whole home is rented to one tenant. The listing shows each bedroom and its beds." : "The entire place is one bookable unit. The guest listing will show each bedroom and its beds."}</p></div> : separateUnits ? <div className="ap-card-body"><p className="m-0 ap-note">Separate units at one address. Each booking takes one whole unit, and each unit type is sold up to its count.</p></div> : (
-          <div className="ap-card-body">
-            <p className="m-0 ap-note">The building appears here once a room group is saved.</p>
-          </div>
-        )}
-      </section>
+        </Section>
+      ) : null}
+
+      <AfterSubmit no={building ? 4 : 3} onPreviewLease={ls?.onPreviewLease} />
     </>
   );
 }
 
-/** Long stay: the monthly terms, the lease, and what happens after submitting. */
+/** Nightly: what guests can book and at what rate, in the same table the monthly rents use. */
+function NightlyRooms({ rooms, whole, floors, currency, onAdd }: { rooms: ReviewData["rooms"]; whole: boolean; floors: boolean; currency: string; onAdd?: () => void }) {
+  const count = rooms.reduce((sum, r) => sum + (Number(r.roomsCount) || 0), 0);
+  const night = rooms.reduce((sum, r) => sum + (Number(r.pricePerNight) || 0) * (Number(r.roomsCount) || 0), 0);
+  const one = whole ? "unit" : "room";
+  const counted = `${count} ${count === 1 ? one : `${one}s`}`;
+  return (
+    <Section no={2} title={whole ? "Units and rates" : "Rooms and rates"} sub="What guests can book, and the rate." done={counted} todo={rooms.length ? null : "None yet"}>
+      {rooms.length ? <div className="ap-rental-card ap-rent">
+        <div className="ap-rent-row is-head" aria-hidden><span>{whole ? "Unit" : "Room type"}</span><span>{whole ? "Units" : "Rooms"}</span><span>Rate, one {one}</span><span>All, one night</span></div>
+        <ul>
+          {rooms.map((r, i) => {
+            const photo = r.roomImages?.find(isWebPhoto), rate = Number(r.pricePerNight) || 0, units = Number(r.roomsCount) || 0;
+            const placed = Object.entries(r.floorDistribution || {}).filter(([, n]) => Number(n) > 0).map(([floor, n]) => `${floorName(Number(floor))}: ${n}`).join(", ");
+            const about = [
+              r.bookingMode === "ENTIRE_UNIT" && r.bedrooms?.length ? `${r.bedrooms.length} ${r.bedrooms.length === 1 ? "bedroom" : "bedrooms"}` : null,
+              r.maxGuestsPerUnit ? `Sleeps ${r.maxGuestsPerUnit}` : null,
+              Number(r.extraGuestFee) > 0 ? `${r.includedGuests} in the rate, then ${money(Number(r.extraGuestFee), currency)} a guest` : null,
+              floors ? placed || "Not placed on a floor" : null,
+            ].filter(Boolean).join(" · ");
+            return (
+              <li key={i} className="ap-rent-row">
+                <div className="ap-rent-id">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <span className="ap-rent-thumb" aria-hidden>{photo ? <img src={photo} alt="" loading="lazy" /> : <BedDouble />}</span>
+                  <span className="ap-rent-name"><strong>{r.bookingMode === "ENTIRE_UNIT" && r.unitStyle !== "UNIT" ? `Entire ${r.roomType}` : r.roomType}</strong><small>{about}</small></span>
+                </div>
+                <div className="ap-rent-cell"><span className="ap-rent-label">{whole ? "Units" : "Rooms"}</span><strong className="ap-rent-fixed">{units}</strong></div>
+                <div className="ap-rent-cell"><span className="ap-rent-label">Rate, one {one}</span><strong className="ap-rent-fixed">{rate ? money(rate, currency) : "Not set"}</strong></div>
+                <div className="ap-rent-cell ap-rent-sum"><span className="ap-rent-label">All, one night</span><strong data-missing={!rate || undefined}>{rate ? money(rate * units, currency) : "Rate needed"}</strong></div>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="ap-rent-total"><p><strong>{counted}</strong><small>When every {one} is booked, before fees</small></p><b>{money(night, currency)}<small>a night</small></b></div>
+      </div> : <p className={css.none}>{onAdd ? <button type="button" className="ap-btn" onClick={onAdd}><BedDouble className="h-4 w-4" aria-hidden />Add rooms and rates</button> : "Nothing saved yet"}</p>}
+    </Section>
+  );
+}
+
+/** Long stay: the rents, when the money moves, and what the lease says for the layout picked in the table. */
 function MonthlyReview({ ls }: { ls: NonNullable<ReviewData["longStay"]> }) {
   const t = ls.terms;
-  const c = t.currency;
   const rent = Number(t.monthlyRent) || 0;
-  const fmt = (n: number) => `${c} ${n.toLocaleString("en-US", { minimumFractionDigits: c === "TZS" ? 0 : 2, maximumFractionDigits: c === "TZS" ? 0 : 2 })}`;
-  const d6 = Number(t.discounts.m6) || 0;
-  const d12 = Number(t.discounts.m12) || 0;
-  const depositDiscount = t.minTermMonths >= 12 ? d12 || d6 : t.minTermMonths >= 6 ? d6 : 0;
-  const depositRent = Math.round(rent * (100 - depositDiscount) / 100);
-  const BILL: Record<string, string> = { water: "Water", electricity: "Electricity", internet: "Internet", security: "Security guard", serviceCharge: "Service charge" };
-  const inRent = Object.entries(t.utilities).filter(([, v]) => v === "INCLUDED").map(([k]) => BILL[k]);
-  const tenantPays = Object.entries(t.utilities).filter(([, v]) => v === "TENANT").map(([k]) => `${BILL[k]}${Number((t.billEstimates as any)[k]) ? ` ~${fmt(Number((t.billEstimates as any)[k]))}` : ""}`);
-  const facts: Array<[string, React.ReactNode]> = [
-    ["Rent", rent ? <>{fmt(rent)} a month{d6 || d12 ? <span className="block text-[12px] text-teal-300">{[d6 ? `${d6}% off 6+ months` : null, d12 ? `${d12}% off 12 months` : null].filter(Boolean).join(" · ")}</span> : null}</> : <span className="text-amber-300">Not set</span>],
-    ["Lease", `${t.minTermMonths} ${t.maxTermMonths ? `to ${t.maxTermMonths}` : "or more"} months`],
-    ["Furnishing", t.furnished ? FURNISHING_LABELS[t.furnished] : <span className="text-amber-300">Choose in Listing setup</span>],
-    ["Paid before move-in", `${t.upfrontMonths} month${t.upfrontMonths === 1 ? "" : "s"} (1 through NoLSAF)`],
-    ["Available from", t.availableFrom ? new Date(`${t.availableFrom}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : <span className="text-amber-300">Not set</span>],
-    ["Deposit, to you", t.securityDepositMonths == null ? <span className="text-amber-300">Not chosen</span> : t.securityDepositCustom ? `Custom amount, ${fmt(Number(t.securityDepositAmount))}` : t.securityDepositMonths ? `${longStayDepositLabel(t.securityDepositMonths)}${rent ? `, ${fmt(Math.round(depositRent * t.securityDepositMonths))}` : ""}` : "None"],
-    ["Notice to leave", t.noticePeriodDays == null ? <span className="text-amber-300">Not chosen</span> : `${t.noticePeriodDays} days`],
-    ["In the rent", inRent.length ? inRent.join(", ") : "No bills"],
-    ["Tenant pays", tenantPays.length ? tenantPays.join(", ") : "Nothing extra"],
-    ["Parking", ls.parking],
-    ["People and pets", `Up to ${Number(t.maxOccupants) || "?"} people, pets ${t.petsAllowed == null ? "not chosen" : t.petsAllowed ? "allowed" : "not allowed"}`],
-  ];
-  const steps: Array<{ Icon: typeof Check; title: string; text: string; lease?: boolean }> = [
-    { Icon: ClipboardCheck, title: "NoLSAF reviews, a Sales Partner inspects", text: "A partner visits the home and checks it against the listing. It goes live once it passes." },
-    { Icon: CalendarCheck, title: "A verified tenant reserves", text: "At these terms. You confirm or decline within 24 hours in Long stays." },
-    { Icon: FileSignature, title: "You both read and sign the lease", text: "In Long stays, open the reservation: the full lease with the tenant's name and dates. Each of you accepts the exact text.", lease: true },
-    { Icon: Wallet, title: "The tenant pays the first month", text: "By card through NoLSAF, within 48 hours. The home is reserved." },
-    { Icon: KeyRound, title: "Move-in day", text: "Walk-through, the tenant pays you the balance, keys handed over. NoLSAF then pays you month 1 less commission." },
+  const discounts = [Number(t.discounts.m6) ? `${t.discounts.m6}% off for 6+ months` : null, Number(t.discounts.m12) ? `${t.discounts.m12}% off for 12+ months` : null].filter(Boolean).join(" · ");
+  const facts: Array<{ Icon: typeof Check; label: string; value: string | null; no?: boolean }> = [
+    { Icon: CalendarRange, label: "Lease", value: t.maxTermMonths ? `${t.minTermMonths} to ${t.maxTermMonths} months` : `${t.minTermMonths} months or more` },
+    { Icon: CalendarCheck, label: "Available from", value: t.availableFrom ? new Date(`${t.availableFrom}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : null },
+    { Icon: Wallet, label: "Paid up front", value: `${t.upfrontMonths} ${t.upfrontMonths === 1 ? "month" : "months"}` },
+    { Icon: ShieldCheck, label: "Deposit, held by you", value: t.securityDepositMonths == null ? null : t.securityDepositCustom ? money(Number(t.securityDepositAmount) || 0, t.currency) : t.securityDepositMonths ? longStayDepositLabel(t.securityDepositMonths) : "None" },
+    { Icon: LogOut, label: "Notice to leave", value: t.noticePeriodDays == null ? null : `${t.noticePeriodDays} days` },
+    { Icon: Sofa, label: "Furnishing", value: t.furnished ? FURNISHING_LABELS[t.furnished] : null },
+    { Icon: Users, label: "People in one home", value: Number(t.maxOccupants) ? `Up to ${t.maxOccupants}` : null },
+    { Icon: CarFront, label: "Parking", value: ls.parking },
+    { Icon: PawPrint, label: "Pets", value: t.petsAllowed == null ? null : t.petsAllowed ? "Allowed" : "Not allowed", no: t.petsAllowed === false },
   ];
 
   return (
-    <>
-      <section className="ap-card">
-        <header className="ap-card-head">
-          <span className="ap-card-head-no">2</span>
-          <div className="ap-card-head-copy">
-            <h3 className="ap-card-title">Monthly terms</h3>
-            <p className="ap-card-sub">What the tenant pays and agrees to. All of it goes into the lease.</p>
+    <Section no={2} title="Rent and terms" sub="What the tenant pays and agrees to." done="Complete" todo={longStayTermsComplete(t) ? null : "Not finished"}>
+      {ls.inventory}
+      <div className={css.terms}>
+        <div className={css.one}>
+          <p><span>{ls.unitLabel ? `One ${ls.unitLabel}` : "The whole home"}</span><strong>{rent ? money(rent, t.currency) : "Rent not set"}</strong>{rent ? <small>a month{discounts ? ` · ${discounts}` : ""}</small> : null}</p>
+          <div className="ap-lease-actions">
+            <button type="button" onClick={ls.onPreviewLease} className="ap-btn"><FileText className="h-4 w-4" aria-hidden />Read the lease</button>
+            <button type="button" onClick={ls.onEditTerms} className="ap-btn"><Pencil className="h-4 w-4" aria-hidden />Edit terms</button>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={ls.onPreviewLease} className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-teal-400/15 px-3 text-[12.5px] font-semibold text-teal-200 hover:bg-teal-400/25 [font-family:inherit]"><FileText className="h-3.5 w-3.5" />Read the lease</button>
-            <button type="button" onClick={ls.onEditTerms} className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-white/15 bg-white/[0.05] px-3 text-[12.5px] font-semibold text-white/80 hover:bg-white/[0.1] [font-family:inherit]"><Pencil className="h-3.5 w-3.5" />Edit</button>
-          </div>
-        </header>
-        <div className="ap-card-body space-y-4">
-          <dl className="m-0 grid gap-px overflow-hidden rounded-lg border border-solid border-white/10 bg-white/10 sm:grid-cols-2 lg:grid-cols-5">
-            {facts.map(([label, value]) => (
-              <div key={label} className="min-w-0 bg-[#12191b] px-3.5 py-2.5">
-                <dt className="text-[10.5px] font-bold uppercase tracking-wide text-white/40">{label}</dt>
-                <dd className="m-0 mt-0.5 text-[13px] text-white/90">{value}</dd>
-              </div>
-            ))}
-          </dl>
+        </div>
+        {rent ? <div className={`ap-rental-card ap-terms ${css.road}`}><LeaseRoad value={t} /></div> : null}
+        <dl className={css.facts}>
+          {facts.map(({ Icon, label, value, no }) => <div key={label} data-no={no || undefined}><Icon aria-hidden /><dt>{label}</dt><dd data-need={value === null || undefined}>{value ?? "Not chosen"}</dd></div>)}
+        </dl>
+        <div className={css.lines}>
+          <LeaseBills value={t} />
           {ls.rules.length ? (
-            <div className="rounded-lg bg-white/[0.03] px-3.5 py-2.5">
-              <p className="m-0 text-[10.5px] font-bold uppercase tracking-wide text-white/40">Your living rules, in the lease</p>
-              <ul className="m-0 mt-1 list-none space-y-0.5 p-0 text-[13px] text-white/80">
-                {ls.rules.map((r) => <li key={r} className="flex items-start gap-2"><Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-300" />{r}</li>)}
+            <div className={css.rules}>
+              <span>Living rules</span>
+              <ul>
+                {ls.rules.map((rule) => {
+                  const no = /^No /.test(rule), Icon = no ? Ban : /^Quiet hours/.test(rule) ? Moon : Check;
+                  return <li key={rule} data-no={no || undefined}><Icon aria-hidden />{rule}</li>;
+                })}
               </ul>
             </div>
           ) : null}
         </div>
-      </section>
+      </div>
+    </Section>
+  );
+}
 
-      <section className="ap-card">
-        <header className="ap-card-head">
-          <span className="ap-card-head-no">3</span>
-          <div className="ap-card-head-copy">
-            <h3 className="ap-card-title">After you submit</h3>
-            <p className="ap-card-sub">From review to the tenant moving in, and where the lease is signed.</p>
-          </div>
-        </header>
-        <div className="ap-card-body">
-          <ol className="m-0 list-none p-0">
-            {steps.map(({ Icon, title, text, lease }, i) => (
-              <li key={title} className="relative flex gap-3.5 pb-4 last:pb-0">
-                {i < steps.length - 1 ? <span className="absolute bottom-0 left-[17px] top-9 w-px bg-white/10" aria-hidden /> : null}
-                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${lease ? "bg-teal-400 text-[#0b2420]" : "bg-white/[0.06] text-white/60"}`}><Icon className="h-4 w-4" /></span>
-                <div className="min-w-0 flex-1 pt-1">
-                  <p className="m-0 flex flex-wrap items-center gap-2 text-[13.5px] font-semibold text-white">
-                    {title}
-                    {lease ? <span className="rounded bg-teal-400/15 px-1.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wide text-teal-200">The lease</span> : null}
-                  </p>
-                  <p className="m-0 mt-0.5 text-[12.5px] leading-5 text-white/55">{text}</p>
-                  {lease ? (
-                    <button type="button" onClick={ls.onPreviewLease} className="mt-1.5 inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[12.5px] font-semibold text-teal-300 hover:underline [font-family:inherit]">
-                      <BadgeCheck className="h-3.5 w-3.5" />Read it now, with sample names
-                    </button>
-                  ) : null}
-                </div>
-              </li>
-            ))}
-          </ol>
-        </div>
-      </section>
-    </>
+/** What happens once the listing is sent, in order. */
+function AfterSubmit({ no, onPreviewLease }: { no: number; onPreviewLease?: () => void }) {
+  const steps: Array<{ Icon: typeof Check; title: string; text: string; lease?: boolean }> = onPreviewLease ? [
+    { Icon: ClipboardCheck, title: "NoLSAF checks it", text: "A Sales Partner visits the home. It goes live once it passes." },
+    { Icon: CalendarCheck, title: "A tenant reserves", text: "You confirm or decline within 24 hours in Long stays." },
+    { Icon: FileSignature, title: "You both sign the lease", text: "Each of you reads and accepts the exact text.", lease: true },
+    { Icon: Wallet, title: "First month is paid", text: "By card through NoLSAF, within 48 hours." },
+    { Icon: KeyRound, title: "Move-in day", text: "You walk through, get the balance and hand over the keys. NoLSAF then pays you month 1, less commission." },
+  ] : [
+    { Icon: ClipboardCheck, title: "NoLSAF checks it", text: "Our team reviews every listing before it goes live." },
+    { Icon: BellRing, title: "You hear from us", text: "We tell you when the review is complete." },
+    { Icon: CalendarCheck, title: "Guests can book", text: "Once it is approved, your listing is live." },
+  ];
+  return (
+    <Section no={no} title="After you submit" sub={onPreviewLease ? "From review to the tenant moving in." : "From review to the first booking."}>
+      <ol className={css.after}>
+        {steps.map(({ Icon, title, text, lease }) => (
+          <li key={title}>
+            <span aria-hidden><Icon /></span>
+            <div><b>{title}</b><p>{text}</p>{lease ? <button type="button" onClick={onPreviewLease}>Read it now</button> : null}</div>
+          </li>
+        ))}
+      </ol>
+    </Section>
   );
 }

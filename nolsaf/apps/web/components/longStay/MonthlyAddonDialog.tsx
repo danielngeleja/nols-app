@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowRight, CalendarRange, Check, CigaretteOff, FileText, Home, Info, Loader2, Lock, Undo2, Minus, Moon, MoonStar, Pencil, Plus, Power, Send, ShieldAlert, Sparkles, Tag, Users, X } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import { isLongStaySuppliedFurnishing } from "@/lib/listingInventory";
 import LeasePreviewDialog from "@/components/longStay/LeasePreviewDialog";
 import {
   EMPTY_LONG_STAY_TERMS,
@@ -39,7 +40,7 @@ type Addon = {
   rooms?: Array<{ roomCode: string; maxLeases: number; monthlyRent: number | null }> | null;
 };
 type Extra = { roomCode: string | null; items: string[] };
-type RoomOption = { inherited?: string[]; code: string; label: string; rooms: number };
+type RoomOption = { inherited?: string[]; supplied?: string[]; code: string; label: string; rooms: number };
 /** One unit type's monthly line, as the owner edits it. rent "" = the main rent. */
 type Line = { on: boolean; max: number; rent: string };
 
@@ -180,6 +181,12 @@ export default function MonthlyAddonDialog({ propertyKey, propertyTitle, onClose
     : roomChoices.filter(room => lines[room.code]?.on);
   const activeExtras = extras.filter(entry => targets.some(target => target.code === entry.roomCode));
   const monthlyTerms = termsPayload(terms, rules, activeExtras);
+  // What the previewed tenant receives: the layout's own beds and items, plus the ones added for monthly tenants.
+  const previewed = first ? rooms.find(room => room.code === first.roomCode) : rooms[0];
+  const leaseSupplied = terms.furnished === "UNFURNISHED" ? [] : Array.from(new Set([
+    ...(previewed?.supplied ?? []),
+    ...activeExtras.filter(entry => entry.roomCode === (first?.roomCode ?? null)).flatMap(entry => entry.items.filter(isLongStaySuppliedFurnishing)),
+  ]));
   function toggleExtra(roomCode: string | null, item: string) {
     setExtras(previous => {
       const items = previous.find(entry => entry.roomCode === roomCode)?.items ?? [];
@@ -667,6 +674,7 @@ export default function MonthlyAddonDialog({ propertyKey, propertyTitle, onClose
         houseRules={rulesForServer(rules)}
         homeTitle={propertyTitle}
         roomLet={first?.label ?? null}
+        supplied={leaseSupplied}
       />
     </div>,
     document.body,

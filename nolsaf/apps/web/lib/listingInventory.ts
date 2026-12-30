@@ -40,12 +40,56 @@ const longStayFurnishings = new Set([
   "Cookware", "Dishes and cutlery",
 ].map(item => item.toLowerCase()));
 
+const SEATING = /\b(sofas?|couch(es)?|(arm)?chairs?)\b/i;
+const COOKING = /\b(stove|oven|cooker|hob|hot ?plate)\b/i;
+
 export function isLongStaySuppliedFurnishing(item: unknown): boolean {
-  return typeof item === "string" && longStayFurnishings.has(item.trim().toLowerCase());
+  return typeof item === "string" && (longStayFurnishings.has(item.trim().toLowerCase()) || SEATING.test(item));
 }
 
 export function listsSuppliedFurnishing(items: unknown): boolean {
   return Array.isArray(items) && items.some(isLongStaySuppliedFurnishing);
+}
+
+type SuppliedLayout = {
+  bookingMode?: string;
+  roomType?: string;
+  beds?: Partial<Record<BedKey, number>>;
+  bedrooms?: Array<{ beds?: Partial<Record<BedKey, number>> }>;
+  otherAmenities?: string[];
+  amenities?: string[];
+};
+const BED_ORDER: BedKey[] = ["king", "queen", "full", "twin"];
+const layoutItems = (room: SuppliedLayout) => [...(room.otherAmenities ?? []), ...(room.amenities ?? [])].filter(item => typeof item === "string" && item.trim());
+
+/** Beds, furniture and appliances one tenant receives, worded as the lease lists them. */
+export function suppliedItemsOf(room: SuppliedLayout | null | undefined): string[] {
+  if (!room) return [];
+  const holders = Array.isArray(room.bedrooms) && room.bedrooms.length ? room.bedrooms : [room];
+  const beds = BED_ORDER.flatMap(key => {
+    const count = holders.reduce((sum, holder) => sum + Math.max(0, Number(holder.beds?.[key]) || 0), 0);
+    return count ? [`${count} ${key} ${count === 1 ? "bed" : "beds"}`] : [];
+  });
+  const items = new Map(layoutItems(room).filter(item => isLongStaySuppliedFurnishing(item) || COOKING.test(item)).map(item => [item.trim().toLowerCase(), item.trim()]));
+  return [...beds, ...items.values()];
+}
+
+/**
+ * What a saved layout still lacks for its furnishing label, or null. Beds are
+ * checked with the bedrooms. The API applies the same rule
+ * (apps/api/src/lib/longStay/furnishing.ts); change both together.
+ */
+export function furnishingGap(room: SuppliedLayout, furnishing: Furnishing | null | undefined): { needs: string; text: string } | null {
+  const items = layoutItems(room);
+  if (furnishing === "SEMI" && !suppliedItemsOf(room).length) {
+    return { needs: "one bed, piece of furniture or appliance", text: "Semi-furnished needs at least one supplied bed, piece of furniture or appliance. List what stays, or choose unfurnished." };
+  }
+  if (furnishing !== "FURNISHED" || room.bookingMode !== "ENTIRE_UNIT") return null;
+  const seat = !items.some(item => SEATING.test(item));
+  const cook = items.some(item => ["private kitchen", "kitchenette"].includes(item.trim().toLowerCase())) && !items.some(item => COOKING.test(item));
+  if (!seat && !cook) return null;
+  const needs = [seat ? "a sofa set or chairs" : null, cook ? "a stove or oven" : null].filter(Boolean).join(" and ");
+  return { needs, text: `Furnished needs ${needs}. List what you supply, or choose semi-furnished.` };
 }
 
 export const NO_SUPPLIED_BEDS = { twin: 0, full: 0, queen: 0, king: 0 } as const;

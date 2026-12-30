@@ -1,13 +1,10 @@
 "use client";
 import { whileVisible } from "@/lib/whileVisible";
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import React from "react";
-import { Home, LayoutDashboard, Users, Truck, Building2, Calendar, FileText, Wallet, Settings, ChevronRight, ShieldCheck, Receipt, ListFilter, Award, Megaphone, Trophy, Bell, BarChart3, Activity, Eye, Briefcase, MessageSquare, Ban, Bot, Gift, KeyRound, Play, Calculator, AlertTriangle, TrendingUp, Coins, MapPin, Hotel, Send, Handshake, BadgeCheck, Smartphone, ClipboardCheck, MessageCircleQuestion, CalendarRange, PartyPopper, Target } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Home, LayoutDashboard, Users, Truck, Building2, Calendar, FileText, Wallet, Settings, ShieldCheck, Receipt, ListFilter, Award, Megaphone, Trophy, Bell, BarChart3, Activity, Eye, Briefcase, MessageSquare, Ban, Bot, Gift, KeyRound, Play, Calculator, AlertTriangle, TrendingUp, Coins, MapPin, Hotel, Send, Handshake, BadgeCheck, Smartphone, ClipboardCheck, MessageCircleQuestion, CalendarRange, PartyPopper, Target } from "lucide-react";
+import { useEffect, useState } from "react";
 import apiClient from "@/lib/apiClient";
 import { useAdminNavCounts } from "@/lib/useAdminNavCounts";
-import styles from "./admin-menu.module.css";
+import SideMenu, { type SideItem, type SideSection } from "./SideMenu";
 
 /**
  * Twiga conversations waiting on a person. Refreshed when a visitor hands off
@@ -42,13 +39,7 @@ function useTwigaQueueCount() {
   return count;
 }
 
-type Item = {
-  href: string;
-  label: string;
-  Icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
-  /** Other pages this row stands for, e.g. the tabs of one workspace. */
-  also?: string[];
-};
+type Item = SideItem;
 
 const adminDetails: Item[] = [
   { href: "/admin", label: "Dashboard", Icon: LayoutDashboard },
@@ -210,25 +201,12 @@ export const ADMIN_NAV_PAGES: Array<{ href: string; label: string; section: stri
   ] as const).flatMap(([section, items]) => items.map((i) => ({ href: i.href, label: i.label, section }))),
 ];
 
-type Entry = Item & {
-  /** Only the exact path is active, not pages below it. */
-  exact?: boolean;
-  waiting?: number;
-  pages?: Item[];
-};
-
-/** "/admin" is a page of its own, not the parent of every admin page. */
-const under = (path: string, href: string) => path === href || (href !== "/admin" && path.startsWith(href + "/"));
-const rowActive = (path: string, row: Entry) => (row.exact ? path === row.href : under(path, row.href)) || Boolean(row.also?.some((href) => under(path, href)));
-
 /**
  * The admin side menu. `slim` shows icons only. `floating` is the slim menu
  * opened by the pointer: groups start closed there, so rows do not move away
  * from the pointer.
  */
 export default function AdminNav({ slim = false, floating = false }: { slim?: boolean; floating?: boolean }) {
-  const path = usePathname() ?? "";
-  const router = useRouter();
   const twigaWaiting = useTwigaQueueCount();
   const nav = useAdminNavCounts();
   const longStayWaiting = (nav?.tenantIds ?? 0) + (nav?.longStays ?? 0) + (nav?.inspections ?? 0) + (nav?.enquiries ?? 0) + (nav?.longStayRequests ?? 0) + (nav?.longStayAddons ?? 0);
@@ -245,7 +223,7 @@ export default function AdminNav({ slim = false, floating = false }: { slim?: bo
     "/admin/group-stays/requests": nav?.groupStays ?? 0,
   };
 
-  const sections: Array<{ title: string | null; rows: Entry[] }> = [
+  const sections: SideSection[] = [
     {
       title: null,
       rows: [
@@ -283,66 +261,5 @@ export default function AdminNav({ slim = false, floating = false }: { slim?: bo
     },
   ];
 
-  // One group is open at a time: the one you are in, until you open another.
-  const here = sections.flatMap((section) => section.rows).find((row) => row.pages && rowActive(path, row))?.label ?? null;
-  const [openGroup, setOpenGroup] = useState<string | null>(here);
-  useEffect(() => setOpenGroup((group) => (slim ? null : floating ? group : here)), [here, slim, floating]);
-
-  // A long group can open below the edge: once open, bring the page you are on into view.
-  const menuRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (slim || floating) return;
-    const timer = window.setTimeout(() => {
-      const menu = menuRef.current;
-      const page = menu?.querySelector('a[aria-current="page"]');
-      if (!menu || !page) return;
-      const box = menu.getBoundingClientRect();
-      const row = page.getBoundingClientRect();
-      if (row.bottom > box.bottom - 40) menu.scrollBy({ top: row.bottom - box.bottom + 90, behavior: "smooth" });
-      else if (row.top < box.top) menu.scrollBy({ top: row.top - box.top - 40, behavior: "smooth" });
-    }, 320);
-    return () => window.clearTimeout(timer);
-  }, [path, slim, floating]);
-
-  const count = (n: number | undefined) => (n ? <span className={styles.count} aria-label={`${n} waiting`}>{n > 99 ? "99+" : n}</span> : null);
-
-  return (
-    <nav ref={menuRef} className={styles.menu} data-slim={slim || undefined} aria-label="Admin pages">
-      {sections.map((section) => (
-        <div key={section.title ?? "pages"}>
-          {section.title && <p className={styles.title}><span>{section.title}</span></p>}
-          {section.rows.map((row) => {
-            const active = rowActive(path, row);
-            const { pages } = row;
-            if (!pages) {
-              return (
-                <Link key={row.href} href={row.href} className={styles.row} data-active={active || undefined} aria-current={active ? "page" : undefined} title={slim ? row.label : undefined}>
-                  <row.Icon aria-hidden /><span className={styles.name}>{row.label}</span>{count(row.waiting)}
-                </Link>
-              );
-            }
-            const open = !slim && openGroup === row.label;
-            // The longest page path that contains this one, so a page and its parent are never both marked.
-            const current = pages.filter((page) => under(path, page.href) || page.also?.some((href) => under(path, href))).sort((a, b) => b.href.length - a.href.length)[0];
-            return (
-              <div key={row.href}>
-                <button type="button" className={styles.row} data-active={active || undefined} aria-expanded={open} title={slim ? row.label : undefined} onClick={() => (slim ? router.push(row.href) : setOpenGroup(open ? null : row.label))}>
-                  <row.Icon aria-hidden /><span className={styles.name}>{row.label}</span>{!open && count(row.waiting)}<ChevronRight className={styles.turn} aria-hidden />
-                </button>
-                <div className={styles.sub} data-open={open || undefined}>
-                  <div>
-                    {pages.map((page) => (
-                      <Link key={page.href} href={page.href} data-active={page === current || undefined} aria-current={page === current ? "page" : undefined}>
-                        <span className={styles.name}>{page.label}</span>{count(waitingAt[page.href])}
-                      </Link>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ))}
-    </nav>
-  );
+  return <SideMenu sections={sections} waitingAt={waitingAt} root="/admin" label="Admin pages" slim={slim} floating={floating} />;
 }

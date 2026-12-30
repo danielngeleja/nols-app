@@ -1,0 +1,18 @@
+/* Appears after a moment, so a fast page never flashes it. */
+.card { box-sizing: border-box; overflow: hidden; border: 1px solid #d3e4de; border-radius: 8px; background: #fff; opacity: 0; animation: show .25s ease-out .15s forwards; }
+.card * { box-sizing: border-box; }
+.card i { display: block; border-radius: 6px; background: #e6efec; animation: breathe 1.6s ease-in-out infinite; }
+.top { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; }
+.top i { width: 210px; max-width: 50%; height: 20px; }
+.top i + i { width: 120px; height: 38px; }
+.line { position: relative; display: flex; padding: 18px 12px; border-top: 1px solid #dfebe7; background: #f4f9f7; }
+.line::before { position: absolute; top: 50%; right: 14%; left: 14%; height: 2px; background: #d3e0dc; content: ""; }
+.line i { position: relative; width: 42px; height: 42px; margin: 0 auto; border: 2px solid #c3d5ce; border-radius: 50%; background: #fff; animation: none; }
+.rows > div { display: grid; grid-template-columns: 56px minmax(0, 1fr) 110px; align-items: center; gap: 18px; padding: 13px 20px; border-top: 1px solid #edf3f1; }
+.rows i { height: 40px; }
+.rows i:nth-child(2) { max-width: 420px; height: 16px; }
+.rows i:nth-child(3) { height: 32px; }
+@keyframes show { to { opacity: 1; } }
+@keyframes breathe { 50% { opacity: .55; } }
+@media (max-width: 720px) { .rows > div { grid-template-columns: 48px minmax(0, 1fr) 70px; gap: 12px; padding: 12px 14px; } .top { padding: 16px 14px; } }
+@media (prefers-reduced-motion: reduce) { .card, .card i { animation: none; } .card { opacity: 1; } }

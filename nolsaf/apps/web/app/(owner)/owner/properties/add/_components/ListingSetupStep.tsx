@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
-import { ArrowRight, Check, ChevronLeft, Clock, Lock, Moon, PartyPopper } from "lucide-react";
+import { AlertCircle, BedDouble, Check, ClipboardCheck, Clock, CookingPot, FileSignature, ListChecks, Lock, Moon, PartyPopper, Route, ShowerHead, Sofa } from "lucide-react";
 import { FURNISHING_LABELS, type Furnishing } from "@/lib/listingInventory";
 import { bookingModesForPropertyType, isRoomOnlyPropertyType, type PropertyBookingMode } from "@/lib/propertyBookingMode";
 import { AddPropertySection } from "./AddPropertySection";
+import { StepFooter } from "./StepFooter";
 import { EventTip, journeyOf, ModeTip, PlaceArt, StyleTip, styleCopy } from "./SetupGuide";
 
 export function NightlyOffering() {
@@ -13,13 +14,35 @@ export function NightlyOffering() {
   </div>;
 }
 
-const FURNISHING_CHOICES: Array<[Furnishing, string]> = [
-  ["FURNISHED", "Beds and furniture are supplied."],
-  ["SEMI", "List the furniture and appliances you supply. Tenants bring the rest."],
-  ["UNFURNISHED", "Tenants bring their furniture and beds. List any fixed fittings."],
+/** What each level puts in the home: "yes" supplied, "some" up to the owner, "no" the tenant brings it. */
+type Supply = "yes" | "some" | "no";
+const FURNISHING_CHOICES: Array<{ value: Furnishing; detail: string; supply: [Supply, Supply, Supply]; list: string }> = [
+  { value: "FURNISHED", detail: "Ready to live in", supply: ["yes", "yes", "yes"], list: "A bed in every bedroom, seating, and a stove if there is a kitchen" },
+  { value: "SEMI", detail: "Only what you list stays", supply: ["some", "some", "some"], list: "At least one bed, piece of furniture or appliance" },
+  { value: "UNFURNISHED", detail: "The tenant brings the rest", supply: ["no", "no", "no"], list: "Fixed fittings only, such as built-in wardrobes" },
 ];
+const ROOM_LIST: Partial<Record<Furnishing, string>> = { FURNISHED: "A bed in every room" };
 
-export function ListingSetupStep({ isVisible, sectionRef, rentalModeSlot, eventHire, onEventHireChange, monthly, furnishing, onFurnishingChange, propertyType, bookingMode, savedCount, onBookingModeChange, onPrev, onNext }: {
+/** Bed, seating, cooking, and the fixed fittings that stay at every level. */
+function SupplyArt({ supply }: { supply: [Supply, Supply, Supply] }) {
+  return <span className="ap-supply" aria-hidden>
+    {[BedDouble, Sofa, CookingPot].map((Icon, i) => <i key={i} className={`is-${supply[i]}`}><Icon /></i>)}
+    <i className="is-yes"><ShowerHead /></i>
+  </span>;
+}
+
+function Head({ no, title, sub, tip, tag, todo }: { no: ReactNode; title: string; sub: string; tip?: ReactNode; tag?: string | null; todo?: string }) {
+  return <header className="ap-card-head">
+    <span className="ap-card-head-no">{no}</span>
+    <div className="ap-card-copy ap-card-head-copy">
+      <h3 className="ap-card-title">{title}{tip}</h3>
+      <p className="ap-card-sub">{sub}</p>
+    </div>
+    {tag ? <span className="ap-card-tag"><Check className="h-3.5 w-3.5" aria-hidden />{tag}</span> : todo ? <span className="ap-card-tag is-todo">{todo}</span> : null}
+  </header>;
+}
+
+export function ListingSetupStep({ isVisible, sectionRef, rentalModeSlot, eventHire, onEventHireChange, monthly, furnishing, onFurnishingChange, furnishingIssues = [], setAsideItems = 0, propertyType, bookingMode, savedNames, onBookingModeChange, onPrev, onNext }: {
   isVisible: boolean;
   sectionRef: (el: HTMLElement | null) => void;
   rentalModeSlot: ReactNode;
@@ -29,9 +52,14 @@ export function ListingSetupStep({ isVisible, sectionRef, rentalModeSlot, eventH
   monthly: boolean;
   furnishing: Furnishing | null;
   onFurnishingChange: (value: Furnishing) => void;
+  /** Saved layouts that do not yet hold what the chosen level promises. */
+  furnishingIssues?: Array<{ name: string; needs: string }>;
+  /** Beds and items saved earlier that an unfurnished listing leaves out. */
+  setAsideItems?: number;
   propertyType: string;
   bookingMode: PropertyBookingMode;
-  savedCount: number;
+  /** Room or unit types already saved; they fix the choice until removed. */
+  savedNames: string[];
   onBookingModeChange: (mode: PropertyBookingMode) => void;
   onPrev: () => void;
   onNext: () => void;
@@ -40,111 +68,123 @@ export function ListingSetupStep({ isVisible, sectionRef, rentalModeSlot, eventH
   const modes = allowed.includes(bookingMode) ? allowed : [...allowed, bookingMode];
   const roomOnly = isRoomOnlyPropertyType(propertyType);
   const chosen = styleCopy(bookingMode, monthly);
+  const savedCount = savedNames.length;
   const locked = savedCount > 0;
   const person = monthly ? "lease" : "booking";
-  const next = bookingMode === "ENTIRE_UNIT"
-    ? monthly ? "Describe the home, then its rent and lease terms" : "Add bedrooms, bathrooms and one nightly price"
-    : bookingMode === "UNITS" ? `Add each type of unit, how many, and its ${monthly ? "rent" : "price"}` : `Add each type of room, how many, and its ${monthly ? "rent" : "price"}`;
+  const level = FURNISHING_CHOICES.find(({ value }) => value === furnishing);
+  const styleNo = monthly ? 3 : 2;
   return (
     <AddPropertySection as="section" sectionRef={sectionRef} isVisible={isVisible} className="add-property-step-surface">
-      {isVisible ? <div className="ap-setup ap-setup-v2">
-        <header className="ap-setup-head">
-          <h2>How you rent this place</h2>
-          <p>Tap <span className="ap-setup-i" aria-hidden>i</span> to see what your choice means.</p>
-        </header>
-        <div className="ap-setup-body">
-        <div className="ap-setup-grid">
-          <div className="ap-setup-row">
-            <div className="ap-setup-heading"><h2>How long do people stay?</h2><ModeTip monthly={monthly} /></div>
-            <div className="ap-setup-control"><div className="ap-setup-offerings">{rentalModeSlot || <NightlyOffering />}</div></div>
-          </div>
-          {monthly ? (
-            <div className="ap-setup-row">
-              <div className="ap-setup-heading"><h2 id="listing-furnishing">Furnishing</h2></div>
-              <div className="ap-setup-control">
-                <p id="listing-furnishing-hint" className="mb-2 mt-0 text-sm text-white/75">Choose what comes with the rental. This appears on the listing and in the lease.</p>
-                <div className="ap-setup-booking-options" role="radiogroup" aria-labelledby="listing-furnishing" aria-describedby="listing-furnishing-hint" aria-required="true">
-                  {FURNISHING_CHOICES.map(([choice, detail]) => {
-                    const selected = furnishing === choice;
-                    return (
-                      <label key={choice} className={`ap-setup-booking-choice focus-within:outline focus-within:outline-2 focus-within:outline-teal-300${selected ? " is-selected" : ""}`}>
-                        <input type="radio" name="monthly-furnishing" value={choice} checked={selected} onChange={() => onFurnishingChange(choice)} className="sr-only" />
-                        <span className="ap-setup-copy"><strong>{FURNISHING_LABELS[choice]}</strong><small>{detail}</small></span>
-                        <span className="ap-setup-radio" aria-hidden>{selected ? <Check /> : null}</span>
-                      </label>
-                    );
+      {isVisible ? <div className="w-full"><div className="ap-step-ground ap-setup-v2 ap-setup-sheet">
+        <section className="ap-card">
+          <Head no={1} title="How long do people stay?" sub="Sets how you price it." tip={<ModeTip monthly={monthly} />} tag={monthly ? "Monthly rental" : "Nightly stays"} />
+          <div className="ap-card-body"><div className="ap-setup-offerings">{rentalModeSlot || <NightlyOffering />}</div></div>
+        </section>
+
+        {monthly ? (
+          <section className="ap-card">
+            <Head no={2} title="Furnishing" sub="What the tenant finds inside." tag={furnishing ? FURNISHING_LABELS[furnishing] : null} todo="Required" />
+            <div className="ap-card-body">
+              <div className="ap-setup-booking-options" role="radiogroup" aria-label="Furnishing" aria-required="true">
+                {FURNISHING_CHOICES.map(({ value, detail, supply }) => {
+                  const selected = furnishing === value;
+                  return (
+                    <label key={value} className={`ap-setup-booking-choice ap-supply-choice${selected ? " is-selected" : ""}`}>
+                      <input type="radio" name="monthly-furnishing" value={value} checked={selected} onChange={() => onFurnishingChange(value)} className="sr-only" />
+                      <span className="ap-setup-copy"><strong>{FURNISHING_LABELS[value]}</strong><small>{detail}</small></span>
+                      <span className="ap-setup-radio" aria-hidden>{selected ? <Check /> : null}</span>
+                      <SupplyArt supply={supply} />
+                    </label>
+                  );
+                })}
+              </div>
+              {level ? (
+                <ol className="ap-setup-path" aria-live="polite">
+                  <li><span><ListChecks aria-hidden /></span><p><strong>You list it in Rooms</strong><small>{(bookingMode === "ROOM" && ROOM_LIST[level.value]) || level.list}</small></p></li>
+                  <li><span><ClipboardCheck aria-hidden /></span><p><strong>NoLSAF checks it</strong><small>The inspection compares the home with your list</small></p></li>
+                  <li><span><FileSignature aria-hidden /></span><p><strong>It goes in the lease</strong><small>{level.value === "UNFURNISHED" ? "The lease says the tenant brings the rest" : "Each supplied bed and item is named"}</small></p></li>
+                </ol>
+              ) : null}
+              {furnishingIssues.length ? (
+                <div className="ap-setup-gap" role="status">
+                  <AlertCircle aria-hidden />
+                  <ul>{furnishingIssues.map(({ name, needs }, i) => <li key={`${name}-${i}`}><strong>{name}</strong> needs {needs}</li>)}</ul>
+                  <button type="button" className="ap-btn" onClick={onNext}>Fix in Rooms</button>
+                </div>
+              ) : null}
+              {setAsideItems ? <p className="ap-setup-note"><BedDouble aria-hidden /><span>{setAsideItems === 1 ? "1 bed or item you listed is" : `${setAsideItems} beds and items you listed are`} left out while this is unfurnished. Switch back and {setAsideItems === 1 ? "it returns" : "they return"}.</span></p> : null}
+            </div>
+          </section>
+        ) : null}
+
+        <section className="ap-card">
+          <Head no={styleNo} title={`What does one ${person} take?`} sub="The rest stays open to others." tip={<StyleTip mode={bookingMode} monthly={monthly} />} tag={chosen.label} />
+          <div className="ap-card-body">
+            {modes.length === 1 ? (
+              <div className="ap-setup-booking-options">
+                <div className="ap-setup-booking-choice ap-place-choice is-selected is-static">
+                  <PlaceArt mode={bookingMode} />
+                  <span className="ap-setup-copy"><strong>{chosen.label}</strong><small>{roomOnly ? "Set by this property type" : chosen.detail}</small></span>
+                  <span className="ap-setup-radio" aria-hidden><Check /></span>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="ap-setup-booking-options" role="radiogroup" aria-label={`What one ${person} takes`}>
+                  {modes.map((mode) => {
+                    const { label, detail } = styleCopy(mode, monthly);
+                    const on = bookingMode === mode;
+                    return <button key={mode} type="button" role="radio" aria-checked={on} disabled={locked && !on} className={`ap-setup-booking-choice ap-place-choice${on ? " is-selected" : ""}`} onClick={() => onBookingModeChange(mode)}>
+                      <PlaceArt mode={mode} />
+                      <span className="ap-setup-copy"><strong>{label}</strong><small>{detail}</small></span>
+                      <span className="ap-setup-radio" aria-hidden>{on ? <Check /> : locked ? <Lock /> : null}</span>
+                    </button>;
                   })}
                 </div>
-              </div>
-            </div>
-          ) : null}
-          <div className="ap-setup-row ap-setup-booking">
-            <div className="ap-setup-heading"><h2>What does one {person} take?</h2><StyleTip mode={bookingMode} monthly={monthly} /></div>
-            <div className="ap-setup-control">
-              {modes.length === 1 ? (
-                <div className="ap-setup-booking-options">
-                  <div className="ap-setup-booking-choice is-selected is-static">
-                    <PlaceArt mode={bookingMode} />
-                    <span className="ap-setup-copy"><strong>{chosen.label}</strong><small>{roomOnly ? "Set by this property type" : chosen.detail}</small></span>
-                    <span className="ap-setup-radio" aria-hidden><Check /></span>
+                <p className="ap-place-key" aria-hidden><i className="is-taken" />One {person}<i />Still open to others</p>
+                {locked ? (
+                  <div className="ap-place-held">
+                    <Lock aria-hidden />
+                    <p><strong>Fixed by what you saved</strong><small>Remove {savedCount === 1 ? "it" : "them"} in Rooms to choose another</small></p>
+                    <ul>{savedNames.map((name, i) => <li key={`${name}-${i}`}>{name}</li>)}</ul>
+                    <button type="button" className="ap-btn" onClick={onNext}>Open Rooms</button>
                   </div>
-                </div>
-              ) : (
-                <>
-                  <div className="ap-setup-booking-options" role="radiogroup" aria-label={`What one ${person} takes`}>
-                    {modes.map((mode) => {
-                      const { label, detail } = styleCopy(mode, monthly);
-                      const on = bookingMode === mode;
-                      return <button key={mode} type="button" role="radio" aria-checked={on} disabled={locked && !on} className={`ap-setup-booking-choice${on ? " is-selected" : ""}`} onClick={() => onBookingModeChange(mode)}>
-                        <PlaceArt mode={mode} />
-                        <span className="ap-setup-copy"><strong>{label}</strong><small>{detail}</small></span>
-                        <span className="ap-setup-radio" aria-hidden>{on ? <Check /> : locked ? <Lock /> : null}</span>
-                      </button>;
-                    })}
-                  </div>
-                  {locked ? <p className="ap-setup-note"><Lock aria-hidden /><span>You saved {savedCount} {bookingMode === "ROOM" ? "room" : "unit"} {savedCount === 1 ? "type" : "types"}. To switch, <button type="button" className="ap-setup-link" onClick={onNext}>remove {savedCount === 1 ? "it" : "them"} in the next step</button>.</span></p> : null}
-                </>
-              )}
-            </div>
+                ) : null}
+              </>
+            )}
           </div>
-          {eventHire !== undefined ? (
-            <div className="ap-setup-row ap-setup-booking">
-              <div className="ap-setup-heading"><h2>Hire it out for events too?</h2><EventTip included={eventHire} monthly={monthly} /><span className="ap-setup-optional">Optional</span></div>
-              <div className="ap-setup-control">
-                {monthly ? <p className="ap-setup-off"><PartyPopper aria-hidden />Not for monthly homes. It comes with nightly stays.</p> : (
-                  <div className="ap-setup-booking-options" role="radiogroup" aria-label="Include event hire">
-                    {([[false, "Not now", "No venue, or add it after approval", Clock], [true, "Include event hire", "For weddings, meetings or parties", PartyPopper]] as const).map(([value, label, detail, Icon]) => (
-                      <button key={label} type="button" role="radio" aria-checked={eventHire === value} className={`ap-setup-booking-choice${eventHire === value ? " is-selected" : ""}`} onClick={() => onEventHireChange?.(value)}>
-                        <Icon className="ap-setup-booking-icon" aria-hidden />
-                        <span className="ap-setup-copy"><strong>{label}</strong><small>{detail}</small></span>
-                        <span className="ap-setup-radio" aria-hidden>{eventHire === value ? <Check /> : null}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+        </section>
+
+        {/* A monthly home belongs to its tenant during the lease, so event hire is only asked for nightly places. */}
+        {eventHire !== undefined && !monthly ? (
+          <section className="ap-card">
+            <Head no={3} title="Hire it out for events too?" sub="Optional" tip={<EventTip included={eventHire} monthly={monthly} />} tag={eventHire ? "Event hire" : "Not now"} />
+            <div className="ap-card-body">
+            <div className="ap-setup-booking-options" role="radiogroup" aria-label="Include event hire">
+              {([[false, "Not now", "No venue, or add it after approval", Clock], [true, "Include event hire", "For weddings, meetings or parties", PartyPopper]] as const).map(([value, label, detail, Icon]) => (
+                <button key={label} type="button" role="radio" aria-checked={eventHire === value} className={`ap-setup-booking-choice${eventHire === value ? " is-selected" : ""}`} onClick={() => onEventHireChange?.(value)}>
+                  <Icon className="ap-setup-booking-icon" aria-hidden />
+                  <span className="ap-setup-copy"><strong>{label}</strong><small>{detail}</small></span>
+                  <span className="ap-setup-radio" aria-hidden>{eventHire === value ? <Check /> : null}</span>
+                </button>
+              ))}
             </div>
-          ) : null}
-        </div>
-        <aside className="ap-setup-aside" aria-label="How it will work" aria-live="polite">
-          <div className="ap-setup-scene">
-            <PlaceArt mode={bookingMode} className="is-large" />
-            <p><strong>One {person} = {chosen.takes}</strong><span>{chosen.rest}</span></p>
+            </div>
+          </section>
+        ) : null}
+
+        <section className="ap-card">
+          <Head no={<Route className="h-3.5 w-3.5" aria-hidden />} title="How it will work" sub="" tag={`One ${person} = ${chosen.takes}`} />
+          <div className="ap-card-body">
+            <ol className="ap-setup-path" aria-live="polite">
+              {journeyOf(bookingMode, monthly).map(({ Icon, title, text }) => (
+                <li key={title}><span><Icon aria-hidden /></span><p><strong>{title}</strong><small>{text}</small></p></li>
+              ))}
+            </ol>
           </div>
-          <ol className="ap-setup-flow">
-            {journeyOf(bookingMode, monthly).map(({ Icon, title, text }) => (
-              <li key={title}><span className="ap-setup-flow-icon"><Icon aria-hidden /></span><span className="ap-setup-flow-copy"><strong>{title}</strong><small>{text}</small></span></li>
-            ))}
-          </ol>
-        </aside>
+        </section>
         </div>
-        <footer className="ap-setup-footer">
-          <p className="ap-setup-summary"><span className="ap-setup-summary-mark"><Check aria-hidden /></span><span>{monthly ? "Monthly rental" : "Nightly stays"} · {chosen.label}{eventHire ? " · Event hire" : ""}<small>Next: {next}</small></span></p>
-          <nav className="ap-setup-navigation" aria-label="Listing setup navigation">
-            <button type="button" className="ap-setup-back" onClick={onPrev} aria-label="Back to basic details"><ChevronLeft aria-hidden />Back</button>
-            <button type="button" className="ap-setup-next" onClick={onNext} aria-label="Continue to room and bathroom details">Continue<ArrowRight aria-hidden /></button>
-          </nav>
-        </footer>
+        <StepFooter onPrev={onPrev} onNext={onNext} />
       </div> : null}
     </AddPropertySection>
   );

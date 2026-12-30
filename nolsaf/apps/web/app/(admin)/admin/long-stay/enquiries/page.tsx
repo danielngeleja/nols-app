@@ -9,9 +9,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import AdminNotificationTarget from "@/components/longStay/AdminNotificationTarget";
-import { ArrowUpRight, CalendarClock, CheckCircle2, Inbox, Loader2, Lock, MessageCircleQuestion, Phone, X } from "lucide-react";
+import { CalendarClock, CheckCircle2, Inbox, Loader2, Lock, MessageCircleQuestion, Phone, X } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import SalesAdminHeader from "@/components/admin/sales/SalesAdminHeader";
+import SalesCard, { Dot, Note, SalesLead, Waiting } from "@/components/admin/sales/SalesCard";
+import css from "@/components/admin/sales/sales-card.module.css";
+import pay from "@/components/owner-payouts/owner-payouts.module.css";
 import TablePagination from "@/components/TablePagination";
 
 type View = "open" | "answered" | "closed";
@@ -31,10 +33,8 @@ type Item = {
   createdAt: string;
 };
 type EnquiryPage = { items: Item[]; openCount: number; pagination: { page: number; pageSize: number; total: number } };
-const STATUS = {
-  OPEN: { label: "Waiting", tone: "bg-amber-50 text-amber-900" },
-  ANSWERED: { label: "Answered", tone: "bg-emerald-50 text-emerald-800" },
-  CLOSED: { label: "Closed", tone: "bg-slate-100 text-slate-700" },
+const STATUS: Record<Item["status"], { label: string; tone?: "good" | "held" }> = {
+  OPEN: { label: "Waiting", tone: "held" }, ANSWERED: { label: "Answered", tone: "good" }, CLOSED: { label: "Closed" },
 };
 const fieldClass = "mt-1 block min-h-9 w-full min-w-0 rounded-md border border-solid border-slate-300 bg-white px-2.5 text-sm outline-none focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/15";
 
@@ -83,83 +83,55 @@ function EnquiryQueue({ target }: { target: string | null | undefined }) {
   const openCount = data?.openCount;
 
   return (
-    <div id="ls-enquiries" className="w-full">
-      <style>{`#ls-enquiries, #ls-enquiries * { box-sizing: border-box; }`}</style>
-      <SalesAdminHeader<View>
-        kicker="Long stays"
-        title="Ask NoLSAF"
-        description="Answer questions about long-stay homes and coordinate visits with Sales Partners."
-        metrics={[{ label: "Waiting for an answer", value: openCount ?? "-", tone: openCount ? "warn" : "default" }]}
-        onRefresh={refresh}
-        loading={loading}
+    <div className="w-full min-w-0">
+      <SalesCard<View> title="Ask NoLSAF" says="Tenants' questions about long-stay homes, and visits with a Sales Partner." onRefresh={refresh} loading={loading}
         tabs={target ? undefined : [
-          { key: "open", label: "Waiting", Icon: Inbox, count: openCount ?? undefined },
+          { key: "open", label: "Waiting", Icon: Inbox, count: openCount },
           { key: "answered", label: "Answered", Icon: CheckCircle2 },
           { key: "closed", label: "Closed", Icon: MessageCircleQuestion },
         ]}
-        activeTab={view}
-        onTab={(next) => { if (next !== view) { setPage(1); setView(next); setLoading(true); setError(""); setNotice(""); } }}
-      />
-      {target && <AdminNotificationTarget href="/admin/long-stay/enquiries">Enquiry from Notifications</AdminNotificationTarget>}
-      {notice && <p role="status" className="m-0 mt-3 flex items-center gap-2 rounded-md border border-solid border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900"><CheckCircle2 className="size-4" aria-hidden />{notice}</p>}
-      <section aria-label="Enquiry queue" aria-busy={loading} className="mt-3 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white">
-        {loading ? <p role="status" className="m-0 flex min-h-32 items-center justify-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 animate-spin" aria-hidden />Loading enquiries</p>
-          : error ? <p role="alert" className="m-0 px-4 py-6 text-sm text-red-700">{error}</p>
-          : data?.items.length ? (
+        tab={view} onTab={(next) => { if (next !== view) { setPage(1); setView(next); setLoading(true); setError(""); setNotice(""); } }}>
+        <Note text={error} bad onClose={() => setError("")} />
+        <Note text={notice} onClose={() => setNotice("")} />
+        {target ? <div className={css.inset}><AdminNotificationTarget href="/admin/long-stay/enquiries">Enquiry from Notifications</AdminNotificationTarget></div> : null}
+        <SalesLead label="Waiting for an answer" big={openCount == null ? "Counting" : openCount ? `${openCount} to answer` : "All answered"} warm={Boolean(openCount)}
+          says={openCount ? "The tenant only hears from NoLSAF, so they wait for you." : "New questions show here as tenants ask them."}>
+          {!target && view === "open" && data?.items[0] ? <button type="button" className={pay.go} onClick={() => { setNotice(""); setSelected(data.items[0]); }}>Answer {data.items.length > 1 ? "the next one" : "it"}</button> : null}
+        </SalesLead>
+        <section className={pay.part} aria-label="Enquiry queue" aria-busy={loading}>
+          {loading ? <Waiting label="Loading enquiries" /> : data?.items.length ? (
             <>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[34rem] table-fixed border-collapse text-left text-sm">
-                  <thead className="bg-slate-50 text-xs text-slate-600">
-                    <tr>
-                      <th scope="col" className="w-[45%] px-3 py-2.5 font-semibold sm:px-4">Property and enquiry</th>
-                      <th scope="col" className="px-3 py-2.5 font-semibold">Tenant</th>
-                      <th scope="col" className="w-28 px-3 py-2.5 font-semibold">Status</th>
-                      <th scope="col" className="hidden w-40 px-3 py-2.5 font-semibold md:table-cell">Received</th>
-                      <th scope="col" className="sticky right-0 w-24 bg-slate-50 px-3 py-2.5 text-right font-semibold">Details</th>
-                    </tr>
-                  </thead>
+              <div className={css.scroll} data-sheet>
+                <table>
+                  <thead><tr><th>Home and enquiry</th><th>Tenant</th><th>Status</th><th>Received</th></tr></thead>
                   <tbody>
                     {data.items.map((item) => {
                       const Icon = item.kind === "VISIT" ? CalendarClock : MessageCircleQuestion;
-                      const title = item.home.title || "Long-stay home";
+                      const title = item.home.title || "Long-stay home", show = () => { setNotice(""); setSelected(item); };
                       return (
-                        <tr key={item.ref} className="group border-0 border-t border-solid border-slate-100 hover:bg-slate-50">
-                          <td className="px-3 py-2.5 sm:px-4">
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <span className="grid size-8 shrink-0 place-items-center rounded-md bg-[#edf6f2] text-[#02665e]"><Icon className="size-4" aria-hidden /></span>
-                              <div className="min-w-0">
-                                <p className="m-0 truncate font-semibold text-slate-900">{title}</p>
-                                <p className="m-0 truncate text-xs text-slate-600">{item.kind === "VISIT" ? "Visit request" : "Question"} · {item.text}</p>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="truncate px-3 py-2.5 text-slate-700">{item.tenant.name || "Tenant"}</td>
-                          <td className="px-3 py-2.5">
-                            <StatusBadge status={item.status} />
-                            {item.status === "ANSWERED" && item.visitAt && <span className="mt-1 block text-xs text-slate-600">Visit scheduled</span>}
-                          </td>
-                          <td className="hidden px-3 py-2.5 text-xs text-slate-600 md:table-cell"><time dateTime={item.createdAt}>{eat(item.createdAt)}</time></td>
-                          <td className="sticky right-0 bg-white px-3 py-2.5 text-right group-hover:bg-slate-50">
-                            <button type="button" onClick={() => { setNotice(""); setSelected(item); }} aria-label={`Open ${item.kind === "VISIT" ? "visit request" : "question"} for ${title} from ${item.tenant.name || "tenant"}`} aria-haspopup="dialog"
-                              className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border border-solid border-[#c5ded6] bg-white px-2.5 text-xs font-semibold text-[#02665e] hover:bg-[#edf6f2]">Open <ArrowUpRight className="size-3.5" aria-hidden /></button>
-                          </td>
+                        <tr key={item.ref} data-open-row onClick={show}>
+                          <td data-wide><div className={css.name}><i data-held={item.status === "OPEN" || undefined} data-off={item.status === "CLOSED" || undefined} aria-hidden><Icon /></i><div><button type="button" aria-haspopup="dialog">{title}</button><small className="line-clamp-2">{item.kind === "VISIT" ? "Visit" : "Question"}: {item.text}</small></div></div></td>
+                          <td data-name="Tenant">{item.tenant.name || "Tenant"}</td>
+                          <td data-name="Status"><StatusBadge status={item.status} />{item.status === "ANSWERED" && item.visitAt ? <small>Visit {eat(item.visitAt)}</small> : null}</td>
+                          <td data-name="Received"><time dateTime={item.createdAt}>{eat(item.createdAt)}</time></td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
               </div>
-              <TablePagination {...data.pagination} onPageChange={(next) => { setPage(next); setLoading(true); setError(""); }} />
+              {data.pagination.total > data.pagination.pageSize ? <div className={css.pages}><TablePagination {...data.pagination} onPageChange={(next) => { setPage(next); setLoading(true); setError(""); }} /></div> : null}
             </>
-          ) : <p className="m-0 px-5 py-10 text-center text-sm text-slate-600">{target ? "Enquiry unavailable." : view === "open" ? "No enquiries waiting for an answer." : "No enquiries in this view."}</p>}
-      </section>
+          ) : error ? null : <p className={css.empty}><b>{target ? "Enquiry unavailable" : view === "open" ? "Nobody is waiting" : "Nothing here yet"}</b>{target ? "It may have been removed." : view === "open" ? "Answered questions are in the next tab." : "Pick another tab above."}</p>}
+        </section>
+      </SalesCard>
       {selected && <EnquiryCard key={selected.ref} item={selected} onDismiss={() => setSelected(null)} onChanged={(message) => { setNotice(message); refresh(); window.dispatchEvent(new Event("nols:admin-long-stay-queue-change")); }} />}
     </div>
   );
 }
 
 function StatusBadge({ status }: { status: Item["status"] }) {
-  return <span className={`inline-flex whitespace-nowrap rounded px-2 py-0.5 text-xs font-semibold ${STATUS[status].tone}`}>{STATUS[status].label}</span>;
+  return <Dot tone={STATUS[status].tone}>{STATUS[status].label}</Dot>;
 }
 
 function EnquiryCard({ item, onDismiss, onChanged }: { item: Item; onDismiss: () => void; onChanged: (message: string) => void }) {
@@ -192,7 +164,7 @@ function EnquiryCard({ item, onDismiss, onChanged }: { item: Item; onDismiss: ()
     <dialog ref={dialog} onClose={onDismiss} onCancel={(event) => { if (busy) event.preventDefault(); }} aria-labelledby="enquiry-title"
       className="fixed inset-0 m-auto max-h-[88dvh] w-[calc(100%_-_1.5rem)] max-w-[46rem] overflow-hidden rounded-lg border border-solid border-slate-200 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/45">
       <div className="flex max-h-[inherit] min-w-0 flex-col">
-        <header className="flex shrink-0 items-start gap-3 border-0 border-b border-solid border-[#dce8e3] bg-[#f2f7f5] p-4">
+        <header className="flex shrink-0 items-start gap-3 border-0 border-b border-solid border-[#dfebe7] bg-white p-4">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-[#02665e]/10 text-[#02665e]"><Icon className="h-5 w-5" /></span>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-2">

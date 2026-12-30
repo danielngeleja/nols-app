@@ -1,3 +1,4 @@
+import { publicServices } from "../lib/propertyLocationPrivacy.js";
 import { Router } from "express";
 import type { RequestHandler } from "express";
 import { randomBytes } from "crypto";
@@ -155,7 +156,7 @@ function transformSavedPropertyToItem(
     primaryImage,
     basePrice: sp.property.basePrice ? Number(sp.property.basePrice) : null,
     currency: sp.property.currency,
-    services: sp.property.services ?? null,
+    services: publicServices(sp.property.type, sp.property.services) as any,
     savedAt: sp.savedAt.toISOString(),
     sharedAt: sp.sharedAt?.toISOString() || null,
   };

@@ -1,5 +1,5 @@
 import type { PropertyImage } from "@prisma/client";
-import { APPROX_LOCATION_RADIUS_M, approximateCoordinates, hasPublicExactLocation } from "./propertyLocationPrivacy.js";
+import { APPROX_LOCATION_RADIUS_M, approximateCoordinates, hasPublicExactLocation, publicServices } from "./propertyLocationPrivacy.js";
 import { discountedNightlyNet, roomDiscountPercent } from "./roomDiscount.js";
 import { isPhotoArea } from "./photoAreas.js";
 import { homeSizes } from "./homeSizes.js";
@@ -401,7 +401,7 @@ export function toPublicCard(p: any): PublicPropertyCard {
     country: p.country ?? null,
     parkPlacement: p.parkPlacement === "INSIDE" || p.parkPlacement === "NEARBY" ? p.parkPlacement : null,
     primaryImage,
-    services: p.services ?? null, // Preserve full services object (may contain commissionPercent, discountRules)
+    services: publicServices(p.type, p.services) as any, // Preserve full services object (may contain commissionPercent, discountRules)
     basePrice: rentalMode === "NIGHTLY" ? extractEffectiveBasePrice(p) : null,
     currency: p.currency ?? null,
     rentalMode,
@@ -489,7 +489,7 @@ export function toPublicDetail(p: any): PublicPropertyDetail {
     maxGuests: typeof p.maxGuests === "number" ? p.maxGuests : (p.maxGuests != null ? Number(p.maxGuests) : null),
     totalBedrooms: typeof p.totalBedrooms === "number" ? p.totalBedrooms : (p.totalBedrooms != null ? Number(p.totalBedrooms) : null),
     totalBathrooms: typeof p.totalBathrooms === "number" ? p.totalBathrooms : (p.totalBathrooms != null ? Number(p.totalBathrooms) : null),
-    services: p.services ?? null, // Preserve full services object (may contain commissionPercent, discountRules)
+    services: publicServices(p.type, p.services) as any, // Preserve full services object (may contain commissionPercent, discountRules)
     roomsSpec: Array.isArray(p.roomsSpec) ? p.roomsSpec : [],
     physicalVerification: buildPhysicalVerification(p),
     ownerId: p.ownerId ? Number(p.ownerId) : undefined, // Include ownerId to check ownership

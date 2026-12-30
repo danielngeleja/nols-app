@@ -1,0 +1,166 @@
+/* Services step: the question on the left, choices to tap on the right. */
+.rows, .rows * { box-sizing: border-box; }
+.rows { container-type: inline-size; color: #063f3a; font-size: 13px; line-height: 1.45; }
+.rows :is(p, ol, ul) { margin: 0; padding: 0; list-style: none; }
+.row { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 8px 20px; padding: 14px 20px; border-top: 1px solid #dde8e4; }
+.row:first-child { border-top: 0; }
+.split[data-line], .split + .row, .picture, .row + .columns { border-top: 1px solid #dde8e4; }
+.name { display: flex; min-height: 38px; flex-direction: column; justify-content: center; font-weight: 600; }
+.name small { color: #566b65; font-size: 12px; font-weight: 400; }
+
+/* A choice to tap: outlined until it is picked, green with a tick after */
+.taps { display: flex; flex-wrap: wrap; gap: 8px; }
+.tap { position: relative; display: inline-flex; min-height: 38px; align-items: center; gap: 8px; margin: 0; padding: 6px 13px; border: 1px solid #9ab7ac; border-radius: 8px; background: #fff; color: #304d46; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.tap svg { width: 16px; height: 16px; flex: none; color: #566b65; }
+.tap:hover { border-color: #02665e; background: #f1f8f5; }
+.tap:is([data-on], [aria-checked="true"], [aria-pressed="true"]) { border-color: #02665e; background: #e3f3ed; color: #02665e; }
+.tap:is([data-on], [aria-checked="true"], [aria-pressed="true"]) svg { color: #02665e; }
+.tap[data-no]:is(button) svg { color: #9d4031; }
+.tap input { position: absolute; width: 100%; height: 100%; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.tap:focus-within:has(:focus-visible), .rows button:focus-visible, .form button:focus-visible { outline: 2px solid #02665e !important; outline-offset: 2px; }
+
+/* The car park, seen from above */
+.lot { position: relative; max-width: 31rem; padding: 10px 14px 0; border-radius: 10px; background: #dfe9e5; }
+/* Under a roof: it hangs a little over both sides and throws its shadow on the cars */
+.lot[data-covered] { margin: 46px 7px 0; border-radius: 0 0 10px 10px; }
+.lot[data-covered]::before { position: absolute; top: 0; right: 0; left: 0; height: 40px; background: linear-gradient(rgb(6 63 58 / .38), rgb(6 63 58 / 0)); content: ""; pointer-events: none; z-index: 1; }
+.roof { position: absolute; z-index: 2; top: -44px; left: -7px; display: block; width: calc(100% + 14px); height: 50px; }
+.bays { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border-left: 3px solid #fff; }
+.bay { display: grid; height: 92px; margin: 0; place-items: center; padding: 6px 4px; border: 0; border-right: 3px solid #fff; border-radius: 0; background: none; color: #566b65; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+.bay:hover { background: #d0dfd9; }
+.bay svg { width: auto; height: 78px; }
+.lane { display: flex; height: 26px; align-items: center; justify-content: center; }
+.lane::before { width: 100%; height: 0; border-top: 2px dashed #fff; content: ""; }
+.said { margin-top: 10px !important; color: #566b65; }
+.said b { color: #063f3a; font-weight: 600; }
+.price { max-width: 18rem; }
+.hint { color: #566b65; font-size: 12px; }
+.price + .hint { margin-top: 6px; }
+.intro { padding: 14px 20px 0; color: #566b65; }
+
+/* Places, from the home outwards */
+.trail { padding: 16px 20px 6px !important; border-bottom: 1px solid #dde8e4; }
+.trail li { position: relative; display: grid; min-height: 54px; grid-template-columns: 34px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding-bottom: 10px; }
+.trail li::before { position: absolute; top: 34px; bottom: -10px; left: 16px; width: 2px; background: #b9cec6; content: ""; }
+.trail li:last-child::before { display: none; }
+.stop { position: relative; display: grid; width: 34px; height: 34px; place-items: center; border: 2px solid #02665e; border-radius: 50%; background: #fff; color: #02665e; }
+.stop[data-home] { background: #02665e; color: #fff; }
+.stop svg { width: 16px; height: 16px; }
+.trail strong { display: block; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.trail small { display: block; color: #566b65; font-size: 12px; }
+.trail a { color: #02665e; }
+.far { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.far[data-missing] { padding: 0; border: 0; background: none; color: #8a4526; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.tools { display: flex; gap: 2px; }
+.tools button { display: grid; width: 32px; height: 32px; place-items: center; padding: 0; border: 0; border-radius: 7px; background: none; color: #02665e; cursor: pointer; }
+.tools button:hover { background: #e3f3ed; }
+.tools svg { width: 15px; height: 15px; }
+
+/* Room to spread: questions beside their picture, groups side by side */
+@container (min-width: 56rem) {
+  .split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .split > * { min-width: 0; }
+  .split > :last-child { border-left: 1px solid #dde8e4; }
+  .columns { display: grid; overflow: hidden; }
+  .columns[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .columns[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .columns[data-count="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .columns > .row { border-top: 0; box-shadow: -1px -1px 0 #dde8e4; }
+  .columns > .row, .split .row { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 10px; padding-block: 16px 18px; }
+  .columns > .row > .name, .split .row > .name { min-height: 0; }
+  .columns .taps, .split .taps { display: grid; grid-template-columns: repeat(auto-fit, minmax(11.75rem, 1fr)); }
+  .split .taps[role="radiogroup"] { grid-auto-columns: minmax(0, auto); grid-auto-flow: column; grid-template-columns: none; }
+  .columns .taps[role="radiogroup"] { grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; grid-template-columns: none; }
+  .split .tap, .columns .tap { padding-inline: 11px; }
+  .picture { display: grid; border-top: 0; }
+  .picture .row { grid-template-rows: auto minmax(0, 1fr); }
+  .picture .row > :last-child { display: flex; flex-direction: column; }
+  .picture .lot { display: flex; max-width: none; flex: 1; flex-direction: column; }
+  .picture .bays { flex: 1; }
+  .picture .bay { height: 100%; min-height: 104px; }
+  .picture .bay svg { height: 92px; }
+  /* Choices on the left, the line of places on the right */
+  .split > .trail { order: 2; border-bottom: 0; border-left: 1px solid #dde8e4; }
+  .split > .trail + div { order: 1; border-left: 0; }
+}
+
+/* The popup for one place */
+.form { display: grid; gap: 16px; color: #063f3a; font-size: 13px; }
+.form p { margin: 0; }
+.field { display: grid; gap: 6px; }
+.field > :is(label, span) { font-weight: 600; }
+.field em { color: #566b65; font-size: 12px; font-style: normal; font-weight: 400; }
+.input { display: flex; height: 42px; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid #9ab7ac; border-radius: 8px; background: #fff; }
+.input:focus-within { border-color: #02665e; box-shadow: 0 0 0 3px #dff2ec; }
+.input[data-bad] { border-color: #9d4031; }
+.form .input input { width: 100%; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: none; box-shadow: none; color: #063f3a; font: inherit; font-size: 14px; }
+.form .input input::placeholder { color: #7b9188; }
+.input span { flex: none; color: #566b65; }
+.bad { color: #9d4031; font-size: 12px; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 16px; }
+.nearest { display: grid; overflow: hidden; margin: 0; padding: 0; border: 1px solid #c9d9d3; border-radius: 8px; }
+.nearest button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 9px 12px; border: 0; border-top: 1px solid #dde8e4; background: #fff; color: #063f3a; font: inherit; text-align: left; cursor: pointer; }
+.nearest button:first-child { border-top: 0; }
+.nearest button:hover { background: #f1f8f5; }
+.nearest button[aria-checked="true"] { background: #e3f3ed; }
+.nearest button:disabled { opacity: .55; cursor: default; }
+.nearest span { min-width: 0; flex: 1; }
+.nearest :is(strong, small) { display: block; }
+.nearest strong { font-weight: 600; }
+.nearest small { color: #566b65; font-size: 12px; }
+.nearest b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nearest i { display: grid; width: 18px; height: 18px; flex: none; place-items: center; border: 1.5px solid #9ab7ac; border-radius: 50%; color: #fff; }
+.nearest [aria-checked="true"] i { border-color: #02665e; background: #02665e; }
+.nearest i svg { width: 11px; height: 11px; }
+.nearest button > small { flex: none; }
+.nearest .more { justify-content: center; gap: 6px; padding: 10px; background: #f7fbf9; color: #02665e; font-weight: 600; }
+.nearest .more svg { width: 15px; height: 15px; }
+/* Three ways to choose, as one joined control */
+.ways { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; overflow: hidden; border: 1px solid #9ab7ac; border-radius: 8px; }
+.ways button { display: flex; min-height: 40px; align-items: center; justify-content: center; gap: 7px; margin: 0; padding: 6px 8px; border: 0; border-left: 1px solid #c9d9d3; background: #fff; color: #304d46; font: inherit; font-weight: 600; cursor: pointer; }
+.ways button:first-child { border-left: 0; }
+.ways button:hover { background: #f1f8f5; }
+.ways button[aria-checked="true"] { background: #e3f3ed; color: #02665e; }
+.ways button:focus-visible { outline-offset: -3px !important; }
+.ways svg { width: 15px; height: 15px; flex: none; }
+/* What the map says, joined to its foot */
+.form .found { display: flex; align-items: center; gap: 7px; padding: 10px 12px; border: 1px solid #9ab7ac; border-top: 0; border-radius: 0 0 8px 8px; background: #f7fbf9; color: #566b65; }
+.found svg { width: 15px; height: 15px; flex: none; }
+.found b { color: #063f3a; font-size: 14px; }
+.found[data-set] { background: #e3f3ed; color: #304d46; }
+.found[data-set] svg { color: #02665e; }
+.found[data-bad] { background: #fbeeeb; color: #9d4031; }
+.reach { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (min-width: 461px) { .reach:has(> :last-child:nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.reach .tap { justify-content: flex-start; padding-inline: 12px; }
+
+@media (max-width: 767px) {
+  .row { grid-template-columns: minmax(0, 1fr); padding: 12px 16px 14px; }
+  .name { min-height: 0; }
+  .tap { min-height: 42px; }
+  .intro { padding: 12px 16px 0; }
+  .lot { padding-inline: 8px; }
+  .bay { height: 74px; }
+  .bay svg { height: 60px; }
+  .trail { padding: 14px 16px 6px !important; }
+  .trail li { grid-template-columns: 34px minmax(0, 1fr) auto; }
+  .tools { grid-column: 2 / -1; margin: -8px 0 0 -8px; }
+  .form .input input { font-size: 16px; }
+}
+@media (max-width: 460px) { .pair { grid-template-columns: minmax(0, 1fr); } }
+
+/* Phones: one answer is one joined bar, several answers are an even pair of columns */
+@media (max-width: 640px) {
+  .row .taps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .row .tap { min-width: 0; padding-inline: 11px; line-height: 1.25; text-align: left; }
+  .row .taps > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .row .taps[role="radiogroup"] > :last-child { grid-column: auto; }
+  .row .price { max-width: none; }
+  .row .taps[role="radiogroup"] { grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; grid-template-columns: none; gap: 0; }
+  .row .taps[role="radiogroup"] .tap { min-height: 46px; justify-content: center; margin-left: -1px; border-radius: 0; text-align: center; }
+  .row .taps[role="radiogroup"] .tap:first-child { margin-left: 0; border-radius: 8px 0 0 8px; }
+  .row .taps[role="radiogroup"] .tap:last-child { border-radius: 0 8px 8px 0; }
+  .row .taps[role="radiogroup"] .tap:is([aria-checked="true"], [data-on]) { z-index: 1; }
+  /* Three answers: the picture above its words */
+  .row .taps[role="radiogroup"]:has(> :nth-child(3)) .tap { min-height: 66px; flex-direction: column; justify-content: center; gap: 5px; padding: 8px 6px; }
+}

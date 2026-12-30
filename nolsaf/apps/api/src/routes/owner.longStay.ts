@@ -46,6 +46,7 @@ import { cacheKeys, invalidateCache } from "../lib/performance.js";
 import { audit as writeAudit } from "../lib/audit.js";
 import { notifyAdmins, notifyOwner, notifyUser } from "../lib/notifications.js";
 import { LEASE_VERSION } from "../lib/longStay/lease.js";
+import { suppliedItems } from "../lib/longStay/furnishing.js";
 import { sampleLeaseText } from "../lib/longStay/leasePreview.js";
 import { rawLivingRulesFor } from "../lib/longStay/offerService.js";
 import { requireOwnerStrongSession } from "../lib/ownerMfaPolicy.js";
@@ -80,6 +81,8 @@ const previewSchema = z.object({
   homeArea: z.string().trim().max(200).optional().nullable(),
   /** Monthly add-on letting one room: the room type, so the sample names it. */
   roomLet: z.string().trim().max(120).optional().nullable(),
+  /** What the owner supplies, so the sample lists it as the real lease will. */
+  supplied: z.array(z.string().trim().min(1).max(80)).max(60).optional(),
 }).strict();
 
 /**
@@ -112,6 +115,7 @@ router.post("/lease-preview", asyncHandler(async (req: AuthedRequest, res: Respo
     homeTitle: body.data.homeTitle || "[This home]",
     homeArea: body.data.homeArea,
     roomLet: body.data.roomLet,
+    supplied: body.data.supplied,
     today,
   });
   res.setHeader("Cache-Control", "no-store");
@@ -302,7 +306,7 @@ router.get("/addon/:key", asyncHandler(async (req: AuthedRequest, res: Response)
       inspection: (await publicInspectionReport(prisma, property.id, todayInEat())).report,
     } : {}),
     amenityGroups: MONTHLY_AMENITIES,
-    rooms: addonRoomOptions(property.roomsSpec).map(room => ({ ...room, inherited: inheritedAmenities(property, room.code) })),
+    rooms: addonRoomOptions(property.roomsSpec).map(room => ({ ...room, inherited: inheritedAmenities(property, room.code), supplied: suppliedItems(property.roomsSpec, "FURNISHED", room.code) })),
     addon: addonView(property.longStayListing),
     // The add-on's own living rules (never the nightly guests' house rules), as the lease uses them.
     houseRules: rawLivingRulesFor({ kind: "ADDON", residencyRules: property.longStayListing?.residencyRules }, property.services),

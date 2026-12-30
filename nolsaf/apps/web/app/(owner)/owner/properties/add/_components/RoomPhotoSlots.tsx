@@ -149,7 +149,7 @@ export function RoomPhotoSlots({
   return (
     <div className="min-w-0">
       {!monthly && <div className="ap-label-row">
-        <span className="ap-label">Room photos <span className="text-red-300">*</span></span>
+        <span className="ap-label">Room photos <span className="text-[#9d4031]">*</span></span>
         <span className="ap-photo-count">
           <span className="ap-photo-meter" aria-hidden>{ROOM_SHOTS.map((shot, index) => <span key={shot.label} className={index < count ? "is-done" : ""} />)}</span>
           {Math.min(count, min)} of {min}
@@ -175,14 +175,14 @@ export function RoomPhotoSlots({
         {ROOM_SHOTS.slice(count).map(({ label, Icon }, index) => (
           <label key={label} htmlFor={inputId} className={`ap-photo is-empty${index === 0 ? " is-next" : ""}`}>
             <span className="ap-photo-ico"><Icon className="h-4 w-4" /></span>
-            <span className="text-[12.5px] font-semibold text-white">{label}</span>
-            <span className="text-[11px] text-white/45">{index === 0 ? "Tap to add" : "Required"}</span>
+            <span className="text-[12.5px] font-semibold text-[#063f3a]">{label}</span>
+            <span className="text-[11px] text-[#566b65]">{index === 0 ? "Tap to add" : "Required"}</span>
           </label>
         ))}
         {count >= min && <label htmlFor={inputId} className="ap-photo is-empty">
           <span className="ap-photo-ico"><Plus className="h-4 w-4" /></span>
-          <span className="text-[12.5px] font-semibold text-white">Add more</span>
-          <span className="text-[11px] text-white/45">Optional</span>
+          <span className="text-[12.5px] font-semibold text-[#063f3a]">Add more</span>
+          <span className="text-[11px] text-[#566b65]">Optional</span>
         </label>}
       </div>}
     </div>

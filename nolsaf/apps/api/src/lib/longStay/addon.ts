@@ -159,7 +159,15 @@ export function addonInventoryRefusal(addon: any, previous: unknown, next: unkno
       return "Turn off monthly renting before renaming or reducing the rooms offered by the month.";
     }
   }
-  return null;
+  // Only a change that breaks the promise is stopped, so an older listing can still be edited.
+  const broken = savedFurnishingRefusal(next, addon);
+  return broken && !savedFurnishingRefusal(previous, addon) ? "Monthly tenants are promised this. " + broken : null;
+}
+
+/** The saved add-on's furnishing label against the rooms it lets, or null when they agree. */
+function savedFurnishingRefusal(roomsSpec: unknown, row: any): string | null {
+  if (!row?.furnished) return null;
+  return furnishingInventoryRefusal(roomsSpec, row.furnished, addonLines(row)?.map(line => line.roomCode), row.residencyRules?.monthlyAmenities);
 }
 
 async function heldLeases(db: any, propertyId: number) {
@@ -195,7 +203,7 @@ export async function saveAddon(db: any, property: PropertyRow, ownerId: number,
   if (terms.residencyRules?.useBedroomCapacity !== undefined) {
     throw new LongStayListingError("Set the occupancy limit directly for a monthly add-on.");
   }
-  const furnishingRefusal = furnishingInventoryRefusal(property.roomsSpec, terms.furnished, lines?.map(line => line.roomCode));
+  const furnishingRefusal = furnishingInventoryRefusal(property.roomsSpec, terms.furnished, lines?.map(line => line.roomCode), terms.residencyRules?.monthlyAmenities);
   if (furnishingRefusal) throw new LongStayListingError(furnishingRefusal);
   const targets = new Set<string | null>(lines ? lines.map(line => line.roomCode) : [null]);
   for (const group of terms.residencyRules?.monthlyAmenities ?? []) {
@@ -289,6 +297,8 @@ export async function submitAddon(db: any, property: PropertyRow, ownerId: numbe
   if (!["DRAFT", "REJECTED"].includes(row.addonStatus)) throw new LongStayListingError("This is already with NoLSAF or on sale.", 409);
   const roomRefusal = addonLinesRefusal(property.roomsSpec, addonLines(row));
   if (roomRefusal) throw new LongStayListingError(roomRefusal);
+  const furnishingRefusal = savedFurnishingRefusal(property.roomsSpec, row);
+  if (furnishingRefusal) throw new LongStayListingError(furnishingRefusal);
   const rulesRefusal = addonLivingRulesRefusal(row.residencyRules);
   if (rulesRefusal) throw new LongStayListingError(rulesRefusal);
   const done = await db.longStayListing.updateMany({ where: { propertyId: property.id, addonStatus: row.addonStatus }, data: { addonStatus: "PENDING", addonNote: null } });
@@ -398,6 +408,8 @@ export async function reviewAddon(db: any, propertyId: number, action: "APPROVE"
     }
     const roomRefusal = addonLinesRefusal(property.roomsSpec, addonLines(row));
     if (roomRefusal) throw new LongStayListingError(roomRefusal, 409);
+    const furnishingRefusal = savedFurnishingRefusal(property.roomsSpec, row);
+    if (furnishingRefusal) throw new LongStayListingError(furnishingRefusal, 409);
   }
   const done = await db.longStayListing.updateMany({
     where: { propertyId, addonStatus: row.addonStatus, updatedAt: row.updatedAt },

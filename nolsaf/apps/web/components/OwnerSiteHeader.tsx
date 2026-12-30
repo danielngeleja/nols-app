@@ -180,7 +180,7 @@ export default function OwnerSiteHeader({ unreadMessages = 0 }: { unreadMessages
   return (
     <header className="fixed left-0 right-0 top-0 z-50 bg-transparent text-white">
       <div className="relative box-border flex h-16 min-w-0 max-w-full items-center px-3">
-        <div className="relative box-border flex h-14 min-w-0 max-w-full flex-1 items-center gap-3 rounded-lg bg-[#012a26] px-2.5 shadow-[0_10px_30px_-18px_rgba(1,42,38,0.85),inset_0_0_0_1px_rgba(255,255,255,0.06)] sm:px-3">
+        <div className="relative box-border flex h-14 min-w-0 max-w-full flex-1 items-center gap-3 rounded-lg border border-solid border-[#1d5b53] bg-[#063f3a] px-2.5 sm:px-3">
           {/* Left: sidebar toggle, mark, and where the owner is */}
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <button
@@ -243,7 +243,7 @@ export default function OwnerSiteHeader({ unreadMessages = 0 }: { unreadMessages
             >
               <Bell className="h-5 w-5" aria-hidden />
               {unreadMessages > 0 && (
-                <span className="absolute right-1 top-1 h-[18px] min-w-[18px] rounded-full bg-rose-500 px-1 text-center text-[10px] font-bold leading-[18px] text-white ring-2 ring-[#012a26]">
+                <span className="absolute right-1 top-1 h-[18px] min-w-[18px] rounded-full bg-rose-500 px-1 text-center text-[10px] font-bold leading-[18px] text-white ring-2 ring-[#063f3a]">
                   {unreadMessages > 99 ? "99+" : unreadMessages}
                 </span>
               )}

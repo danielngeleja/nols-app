@@ -45,7 +45,13 @@ type StepFacts = {
   bathroomsMissing: boolean;
   guestsMissing: boolean;
   photoCount: number;
+  /** Photos nobody has said the room of. */
+  photosWithoutRoom: number;
 };
+
+export function photosWithoutRoomText(count: number): string {
+  return count === 1 ? "1 photo has no room yet" : `${count} photos have no room yet`;
+}
 
 /** What stops someone moving from one step to a later one, or null when nothing does. */
 export function stepBlocker(from: number, to: number, facts: StepFacts): ListingIssue | null {
@@ -73,6 +79,9 @@ export function stepBlocker(from: number, to: number, facts: StepFacts): Listing
   if (from === STEP.photos && facts.photoCount < 3) {
     const left = 3 - facts.photoCount;
     return { kind: "stop", title: `Add ${left} more ${left === 1 ? "photo" : "photos"}`, text: `You have ${facts.photoCount} of the 3 photos a listing needs.` };
+  }
+  if (to > STEP.photos && facts.photosWithoutRoom > 0) {
+    return { kind: "step", title: photosWithoutRoomText(facts.photosWithoutRoom), text: "Say which room each photo shows before you go on.", step: STEP.photos, action: "Choose the rooms" };
   }
   return null;
 }

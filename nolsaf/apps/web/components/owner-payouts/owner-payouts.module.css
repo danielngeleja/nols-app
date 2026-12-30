@@ -37,6 +37,7 @@
 /* The line of money. */
 .road { position: relative; display: grid; grid-template-columns: repeat(var(--stops), minmax(0, 1fr)); padding: 10px 20px 14px; }
 .rail { position: absolute; top: 27px; right: calc(20px + (100% - 40px) / var(--stops) / 2); left: calc(20px + (100% - 40px) / var(--stops) / 2); height: 2px; background: linear-gradient(90deg, #a9dcca, #02665e); transform-origin: left; animation: draw .9s cubic-bezier(.2, .8, .3, 1) both; }
+.road[data-empty] .rail { background: #dfebe7; }
 .stop { position: relative; display: grid; justify-items: center; align-content: start; gap: 1px; margin: 0; padding: 0 4px 4px; border: 0; background: none; color: #6f837d; font: inherit; text-align: center; cursor: pointer; }
 .stop:disabled { cursor: default; }
 .stop > i { display: grid; width: 36px; height: 36px; place-items: center; margin-bottom: 5px; border: 2px solid #cfe2dc; border-radius: 50%; background: #fff; color: #8fa29c; transition: background .2s, color .2s, border-color .2s; }
@@ -53,6 +54,10 @@
 .stop[data-held] b { color: #8a4526; }
 .stop[data-held]:hover > i { background: #fdf2ea; }
 .stop[data-held][aria-pressed="true"] > i { border-color: #9a5230; background: #9a5230; color: #fff; }
+
+/* Red went wrong, blue is on its way, grey is resting. */
+.stop[data-tone="bad"] { --tone: #a03a26; --edge: #dd9c8d; --wash: #fdf0ed; } .stop[data-tone="moving"] { --tone: #2b7389; --edge: #8fbccb; --wash: #eef6f9; } .stop[data-tone="idle"] { --tone: #566b65; --edge: #b4c4bf; --wash: #f2f6f4; }
+.stop[data-tone] > i { border-color: var(--edge); color: var(--tone); } .stop[data-tone] b { color: var(--tone); } .stop[data-tone]:hover > i { background: var(--wash); } .stop[data-tone][aria-pressed="true"] > i { border-color: var(--tone); background: var(--tone); color: #fff; }
 
 /* What stands at a stop. */
 .part { border-top: 1px solid #dfebe7; }
@@ -202,6 +207,7 @@
   .road { padding: 8px 6px 12px; }
   .rail { top: 25px; right: calc(6px + (100% - 12px) / var(--stops) / 2); left: calc(6px + (100% - 12px) / var(--stops) / 2); }
   .stop { padding: 0 2px 4px; }
+  .road[data-many] { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 10px; } .road[data-many] .rail { display: none; }
   .stop b { font-size: 12px; letter-spacing: -.02em; }
   .partTop { padding: 12px 14px 4px; }
   .rows, .feed { padding-right: 14px; padding-left: 14px; }

@@ -10,12 +10,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import AdminNotificationTarget from "@/components/longStay/AdminNotificationTarget";
 import Link from "next/link";
-import { AlertTriangle, ArrowUpRight, CalendarDays, CalendarX2, Check as Tick, CheckCircle2, HandCoins, History, Home, Inbox, KeyRound, List, Loader2, Lock, Phone, PhoneCall, Printer, RefreshCw, ShieldCheck, Siren, Undo2, Users, Wallet, Wrench, X } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, CalendarDays, CalendarX2, Check as Tick, CheckCircle2, HandCoins, History, Home, KeyRound, Loader2, Lock, Phone, PhoneCall, Printer, Scale, ShieldCheck, Siren, Undo2, Users, Wallet, Wrench, X } from "lucide-react";
 import { adminReportPrintStyles, buildAdminReportFooter, buildAdminReportHeader, buildAdminReportWatermark, openAdminReportPrintWindow, renderAndPrintAdminReport } from "@/lib/adminReportPrint";
 import { escapeHtml } from "@/utils/html";
 import { TransferTimeline, trailLabel, type PayoutTrail } from "@/components/longStay/OwnerPayoutProgress";
 import FinanceGrantPanel from "@/components/FinanceGrantPanel";
 import apiClient from "@/lib/apiClient";
+import SalesCard, { Dot, Note, SalesLead, Waiting } from "@/components/admin/sales/SalesCard";
+import css from "@/components/admin/sales/sales-card.module.css";
+import MoneyLine from "@/components/owner-payouts/MoneyLine";
+import pay from "@/components/owner-payouts/owner-payouts.module.css";
 
 type Item = {
   ref: string;
@@ -121,27 +125,32 @@ function Journey({ item }: { item: Item }) {
   );
 }
 
-const TABS = [
-  { key: "requested", label: "Owner requests", hint: "Awaiting approval", Icon: HandCoins },
-  { key: "payouts", label: "Payouts", hint: "First month to approve", Icon: Wallet },
-  { key: "disputes", label: "Problems", hint: "Money held for a decision", Icon: AlertTriangle },
-  { key: "reports", label: "Reports", hint: "To follow up, nothing frozen", Icon: Siren },
-  { key: "refunds", label: "Refunds owed", hint: "Owed back to tenants", Icon: Undo2 },
-  { key: "movein", label: "Moving in", hint: "Paid, moving in soon", Icon: KeyRound },
-  { key: "ending", label: "Ending", hint: "Notice given or overdue", Icon: CalendarX2 },
-  { key: "claims", label: "Claims", hint: "Landlords owing tenants", Icon: HandCoins },
-  { key: "all", label: "All", hint: "Every reservation", Icon: List },
-] as const;
-type View = (typeof TABS)[number]["key"];
+type Queue = { key: View; label: string; Icon: typeof Wallet; held?: boolean; tone?: "bad" | "moving" };
+type View = "requested" | "payouts" | "disputes" | "reports" | "refunds" | "movein" | "ending" | "claims" | "all";
+/** The stay from keys to goodbye, and beside it what went wrong. */
+const STAY_LINE: Queue[] = [
+  { key: "movein", label: "Moving in", Icon: KeyRound, tone: "moving" },
+  { key: "requested", label: "Owner asks", Icon: HandCoins, held: true },
+  { key: "payouts", label: "Payouts", Icon: Wallet, held: true },
+  { key: "ending", label: "Ending", Icon: CalendarX2, tone: "moving" },
+];
+const CARE_LINE: Queue[] = [
+  { key: "reports", label: "Reports", Icon: Siren, held: true },
+  { key: "disputes", label: "Money held", Icon: AlertTriangle, tone: "bad" },
+  { key: "refunds", label: "To refund", Icon: Undo2, tone: "bad" },
+  { key: "claims", label: "Claims", Icon: Scale, held: true },
+];
+const VIEW_NAME: Record<View, string> = { requested: "Owners asking for their payout", payouts: "Payouts to approve", disputes: "Problems, money held", reports: "Reports to follow up", refunds: "Refunds owed to tenants", movein: "Moving in", ending: "Ending or overdue", claims: "Landlords owing tenants", all: "Every tenancy" };
 const PAYOUT_LABEL: Record<string, string> = { NONE: "Not paid", HELD: "Held", READY: "Ready to approve", REVIEW: "Needs review", APPROVED: "In Disbursements", RELEASED: "Sent", REFUND_DUE: "Refund owed", REFUNDED: "Refunded" };
 const STAY_LABEL: Record<string, string> = { OFFERED: "Awaiting landlord", ACCEPTED: "Lease to sign", AWAITING_PAYMENT: "Awaiting payment", RESERVED: "Reserved", MOVE_IN: "Moving in", ACTIVE: "Active", ENDING: "Ending", ENDED: "Ended", CANCELLED: "Cancelled", DISPUTED: "Problem reported", OVERDUE: "Overdue" };
 const EVENT_TITLE: Record<string, string> = { RESERVATION_REQUESTED: "Reservation requested", ACCEPTED: "Landlord confirmed", DISPUTE_REPLY: "Answered the reported problem", DISPUTE_LATE_ALERT: "Decision time passed, NoLSAF reminded", LEASE_ACCEPTED: "Lease signed", AWAITING_PAYMENT: "Both signatures received", RESERVED: "Card payment received", MOVE_IN: "Move-in opened", ACTIVE: "Move-in confirmed", SETTLEMENT_VERIFIED: "Finance verified TZS settlement", OWNER_PAYOUT_REQUESTED: "Owner requested payout", OWNER_PAYOUT_RECEIVED: "Owner confirmed receipt", PAYOUT_PAID: "Payout sent", PAYOUT_STOPPED: "Payout stopped before sending", REFUND_COMPLETED: "Refund sent to tenant", PAYOUT_RECORDED: "Bank payout recorded", ISSUE_REPORTED: "Problem reported (nothing frozen)", ISSUE_RESOLVED: "Report closed" };
 
 function PayoutStatus({ status }: { status: string }) {
-  const tone = status === "REVIEW" || status === "REFUND_DUE" ? "bg-amber-50 text-amber-900"
-    : status === "RELEASED" ? "bg-emerald-50 text-emerald-800" : status === "NONE" ? "bg-slate-100 text-slate-700" : "bg-sky-50 text-sky-900";
-  return <span className={`inline-flex w-fit rounded-md px-2 py-1 text-xs font-semibold ${tone}`}>{PAYOUT_LABEL[status] ?? status}</span>;
+  const tone = status === "REFUND_DUE" ? "bad" : status === "READY" || status === "REVIEW" ? "held" : status === "RELEASED" ? "good" : status === "APPROVED" ? "moving" : undefined;
+  return <Dot tone={tone}>{PAYOUT_LABEL[status] ?? status}</Dot>;
 }
+/** One color for one meaning: red is a problem, blue is on its way, green is running. */
+const stayTone = (status: string) => status === "DISPUTED" || status === "OVERDUE" ? "bad" as const : status === "ACTIVE" ? "good" as const : status === "ENDED" || status === "CANCELLED" ? undefined : "moving" as const;
 
 function money(value: number | null | undefined, currency: string) {
   return value == null ? "-" : `${currency} ${Number(value).toLocaleString("en-US", { maximumFractionDigits: currency === "TZS" ? 0 : 2 })}`;
@@ -165,20 +174,22 @@ const EMPTY: Record<View, { title: string; text: string }> = {
 export default function LongStayTenanciesPage() {
   const params = useSearchParams();
   const requestedView = params?.get("view");
-  const initialView = TABS.find((tab) => tab.key === requestedView)?.key ?? "payouts";
+  const known = requestedView && requestedView in VIEW_NAME ? requestedView as View : null;
+  const initialView = known ?? "payouts";
   const transfer = params?.get("transfer");
   const target = transfer || params?.get("ref");
   const claim = initialView === "claims" ? params?.get("claim") : null;
-  return <TenancyQueue key={`${initialView}:${target ?? ""}:${claim ?? ""}`} initialView={initialView} fromTransfer={Boolean(transfer)} target={target} claim={claim} />;
+  return <TenancyQueue key={`${initialView}:${target ?? ""}:${claim ?? ""}`} initialView={initialView} chosen={Boolean(known || target)} fromTransfer={Boolean(transfer)} target={target} claim={claim} />;
 }
 
-function TenancyQueue({ initialView, target, claim, fromTransfer }: { fromTransfer: boolean; initialView: View; target: string | null | undefined; claim: string | null | undefined }) {
+function TenancyQueue({ initialView, target, claim, fromTransfer, chosen }: { chosen: boolean; fromTransfer: boolean; initialView: View; target: string | null | undefined; claim: string | null | undefined }) {
   const [view, setView] = useState<View>(initialView);
   const [items, setItems] = useState<Item[] | null>(null);
   const [counts, setCounts] = useState<Partial<Record<View, number>>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<Item | null>(null);
+  const looked = useRef(chosen);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -186,7 +197,14 @@ function TenancyQueue({ initialView, target, claim, fromTransfer }: { fromTransf
     try {
       // Claims have their own list; the tenancy call still refreshes the counts.
       const response = await apiClient.get<{ items: Item[]; counts: Partial<Record<View, number>> }>("/api/admin/long-stay/tenancies", { params: { view: view === "claims" ? "payouts" : view, ...(fromTransfer ? { transfer: target } : { ref: target }) } });
-      setCounts(response.data.counts ?? {});
+      const fresh = response.data.counts ?? {};
+      setCounts(fresh);
+      // Open on the queue that needs someone most, not on an empty one.
+      if (!looked.current) {
+        looked.current = true;
+        const first = (["disputes", "requested", "payouts", "refunds", "reports", "claims", "movein", "ending"] as View[]).find((key) => (fresh[key] ?? 0) > 0) ?? "all";
+        if (first !== view) { setView(first); return; }
+      }
       setItems(view === "claims" ? [] : response.data.items);
     } catch (requestError: any) {
       setError(requestError?.response?.data?.error || "Could not load tenancies.");
@@ -209,74 +227,37 @@ function TenancyQueue({ initialView, target, claim, fromTransfer }: { fromTransf
     ]);
   };
 
-  const attention = (counts.payouts ?? 0) + (counts.disputes ?? 0) + (counts.reports ?? 0) + (counts.refunds ?? 0);
+  const count = (key: View) => counts[key] ?? 0;
+  const attention = (["requested", "payouts", "disputes", "reports", "refunds", "claims"] as View[]).reduce((sum, key) => sum + count(key), 0);
+  const urgent = count("disputes"), ready = counts.payouts != null;
+  const stops = (line: Queue[]) => line.map((stop) => ({ ...stop, amount: count(stop.key), count: count(stop.key) }));
+  const lit = count(view) ? view : null, pick = (key: View | null) => setView(key ?? "all");
   return (
-    <div id="ls-tenancies" className="w-full min-w-0 space-y-4">
-      <style>{`#ls-tenancies, #ls-tenancies * { box-sizing: border-box; }`}</style>
-
-      {/* Tenancy desk, in the No4P Agents style */}
-      <section className="relative overflow-hidden rounded-lg bg-[#0b2420] text-white">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(90%_120%_at_0%_100%,rgba(16,185,129,0.16)_0%,rgba(11,36,32,0)_60%)]" aria-hidden />
-        <div className="pointer-events-none absolute inset-0 opacity-[0.35]" style={{ backgroundImage: "radial-gradient(rgba(255,255,255,0.09) 1px, transparent 1px)", backgroundSize: "18px 18px" }} aria-hidden />
-        <div className="relative flex flex-wrap items-start justify-between gap-4 px-5 py-5 sm:px-6">
-          <div className="min-w-0">
-            <p className="m-0 flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-300/80">
-              <Home className="h-3.5 w-3.5" /> Long stays
-              <span className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal ${attention ? "bg-amber-400/15 text-amber-200" : "bg-emerald-400/15 text-emerald-200"}`}>
-                <span className={`h-1.5 w-1.5 rounded-full ${attention ? "bg-amber-400" : "bg-emerald-400"}`} />{counts.payouts == null ? "Loading" : attention ? `${attention} ${attention === 1 ? "needs" : "need"} you` : "Nothing waiting"}
-              </span>
-            </p>
-            <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">Tenancies</h1>
-            <p className="m-0 mt-1 max-w-xl text-sm text-white/60">Approve payouts after move-in, decide problems, refund what tenants are owed, and follow every stay to its end.</p>
+    <div className="w-full min-w-0">
+      <SalesCard title="Tenancies" says="Every long stay, from move-in to its end." onRefresh={() => void load()} loading={loading}>
+        <Note text={error} bad onClose={() => setError("")} />
+        {target || claim ? <div className={css.inset}><AdminNotificationTarget href={`/admin/long-stay/tenancies?view=${view}`}>{fromTransfer ? "Tenancy from Disbursements" : claim ? "Claim from Notifications" : "Tenancy from Notifications"}</AdminNotificationTarget></div> : (
+          <>
+            <SalesLead label="Waiting for you" big={!ready ? (error ? "Not loaded" : "Counting") : attention ? `${attention} to handle` : "Nothing waits"} warm={attention > 0}
+              says={urgent ? `${urgent} ${urgent === 1 ? "problem holds" : "problems hold"} money until you decide.` : count("payouts") ? `${count("payouts")} ${count("payouts") === 1 ? "landlord waits" : "landlords wait"} for the first month.` : count("movein") ? `${count("movein")} moving in soon.` : "Payouts, problems and refunds show here when they need you."}>
+              <Link href="/admin/long-stay/payments" className={pay.ghost}><Wallet aria-hidden />Payments</Link>
+            </SalesLead>
+            <div className={css.pair}>
+              <div><h2>The stay</h2><MoneyLine<View> label="Where stays stand" open={lit} onOpen={pick} stops={stops(STAY_LINE)} /></div>
+              <div><h2>Needs care</h2><MoneyLine<View> label="What went wrong" open={lit} onOpen={pick} stops={stops(CARE_LINE)} /></div>
+            </div>
+          </>
+        )}
+        <section className={pay.part} aria-label="Tenancy queue" aria-busy={loading}>
+          <div className={css.bar}>
+            <h2>{target || claim ? "Opened for you" : VIEW_NAME[view]}</h2>{view !== "claims" && items ? <span>{items.length}</span> : null}
+            {view !== "all" && !target && !claim ? <button type="button" onClick={() => setView("all")}>Show every tenancy</button> : null}
           </div>
-          <div className="flex items-center gap-2">
-            <Link href="/admin/long-stay/payments" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-solid border-white/15 bg-white/[0.06] px-3 text-[12.5px] font-semibold text-white no-underline hover:bg-white/[0.12]"><Wallet className="h-3.5 w-3.5" />Payments</Link>
-            <button type="button" onClick={() => void load()} disabled={loading} aria-label="Refresh" title="Refresh"
-              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border border-solid border-white/15 bg-white/[0.06] text-white hover:bg-white/[0.12] disabled:opacity-60">
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {(target || claim) ? (
-        <AdminNotificationTarget href={`/admin/long-stay/tenancies?view=${view}`}>{fromTransfer ? "Tenancy from Disbursements" : claim ? "Claim from Notifications" : "Tenancy from Notifications"}</AdminNotificationTarget>
-      ) : (
-        /* Queue track: pick what to work on; the urgent ones say so */
-        <section className="rounded-lg border border-solid border-neutral-200 bg-white p-2">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-9">
-            {TABS.map((t) => {
-              const on = view === t.key;
-              const value = t.key === "all" ? null : counts[t.key];
-              const urgent = (t.key === "requested" || t.key === "payouts" || t.key === "disputes" || t.key === "reports" || t.key === "refunds" || t.key === "claims") && (value ?? 0) > 0;
-              return (
-                <button key={t.key} type="button" onClick={() => setView(t.key)} aria-pressed={on}
-                  className={`min-w-0 cursor-pointer rounded-md border border-solid p-3 text-left transition-all [font-family:inherit] ${on ? "border-neutral-900 bg-emerald-50/50" : "border-transparent bg-neutral-50/70 hover:border-neutral-200 hover:bg-white"}`}>
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-semibold text-neutral-800">{t.label}</span>
-                    <t.Icon className={`h-4 w-4 shrink-0 ${urgent ? "text-amber-500" : "text-neutral-400"}`} />
-                  </span>
-                  <span className={`mt-2 block text-2xl font-bold tabular-nums leading-none ${urgent ? "text-amber-700" : "text-neutral-900"}`}>{value == null ? (t.key === "all" ? "All" : "...") : value}</span>
-                  <span className="mt-1 block truncate text-[11px] text-neutral-500">{t.hint}</span>
-                </button>
-              );
-            })}
-          </div>
+          {view === "claims" ? <ClaimsList target={claim} /> : items === null ? <Waiting label="Loading tenancies" /> : !items.length ? (
+            error ? null : <p className={css.empty}><b>{target ? "Tenancy unavailable" : EMPTY[view].title}</b>{target ? "It may have been removed." : EMPTY[view].text}</p>
+          ) : target ? <div className={css.inset}><TenancyCard item={items[0]} onChanged={refreshCase} /></div> : <TenancyRows items={items} onOpen={setSelected} />}
         </section>
-      )}
-      {error ? <p className="m-0 text-sm text-red-700">{error}</p> : null}
-      <div className="space-y-3">        {view === "claims" ? <ClaimsList target={claim} /> : items === null ? (
-          <div className="grid min-h-32 place-items-center text-slate-400"><Loader2 className="h-5 w-5 animate-spin" /></div>
-        ) : items.length === 0 ? (
-          <div className="rounded-lg border border-solid border-slate-200 bg-white px-5 py-10 text-center">
-            <Inbox className="mx-auto h-7 w-7 text-slate-300" />
-            <p className="m-0 mt-2 text-sm font-semibold text-slate-700">{target ? "Tenancy unavailable" : EMPTY[view].title}</p>
-            {!target && <p className="m-0 mt-0.5 text-[13px] text-slate-500">{EMPTY[view].text}</p>}
-          </div>
-        ) : target ? (
-          <TenancyCard item={items[0]} onChanged={refreshCase} />
-        ) : <TenancyRows items={items} onOpen={setSelected} />}
-      </div>
+      </SalesCard>
       {selected && <TenancyDialog item={selected} onClose={() => setSelected(null)} onChanged={() => refreshSelected(selected.ref)} />}
     </div>
   );
@@ -284,37 +265,25 @@ function TenancyQueue({ initialView, target, claim, fromTransfer }: { fromTransf
 
 function TenancyRows({ items, onOpen }: { items: Item[]; onOpen: (item: Item) => void }) {
   return (
-    <section aria-label="Tenancy queue" className="overflow-hidden rounded-xl border border-solid border-slate-200 bg-white">
-      <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
-        <h2 className="m-0 text-base font-bold text-slate-950">Tenancy queue</h2>
-        <span className="text-xs font-semibold tabular-nums text-slate-600">{items.length} shown</span>
-      </div>
-      <div className="hidden grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,.85fr)_minmax(0,1fr)_5rem] gap-4 bg-[#f1f6f4] px-5 py-2.5 text-xs font-semibold text-[#215b50] lg:grid" aria-hidden>
-        <span>Property</span><span>Tenant</span><span>Move-in</span><span>Payout</span><span>Details</span>
-      </div>
-      <ul className="m-0 list-none divide-y divide-slate-100 p-0">
-        {items.map((item) => (
-          <li key={item.ref} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3.5 sm:px-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,.85fr)_minmax(0,1fr)_5rem]">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className="grid size-9 shrink-0 place-items-center rounded-md bg-[#e8f3ef] text-[#02665e]"><Home className="size-4" aria-hidden /></span>
-              <div className="min-w-0">
-                <p className="m-0 break-words text-sm font-bold text-slate-950">{item.home || "Long stay"}</p>
-                <p className="m-0 mt-0.5 text-xs text-slate-600">{STAY_LABEL[item.status] ?? item.status}</p>
-              </div>
-            </div>
-            <p className="m-0 hidden break-words text-sm text-slate-700 lg:block">{item.tenant.name || "-"}</p>
-            <p className="m-0 text-xs text-slate-600 lg:text-sm"><span className="lg:hidden">Move-in · </span>{day(item.moveInDate)}</p>
-            <div className="col-start-2 row-start-1 lg:col-start-auto lg:row-start-auto"><PayoutStatus status={item.payoutStatus} />
-              {item.settlement?.eligible && !item.settlement.verifiedAt && <span className="mt-1 block text-[11px] font-semibold text-amber-800">Verify TZS settlement</span>}
-              {item.tracking && (item.payoutStatus !== "RELEASED" || item.tracking.transfer) && trailLabel(item.tracking) && <span className="mt-1 block text-[11px] font-semibold text-teal-800">{trailLabel(item.tracking)}</span>}
-            </div>
-            <button type="button" onClick={() => onOpen(item)} aria-haspopup="dialog" aria-label={`View tenancy for ${item.home || "long stay"}`} className="inline-flex min-h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid border-[#cde2d8] bg-white px-2.5 text-xs font-semibold text-[#215b50] hover:bg-[#edf6f2] focus-visible:outline-2 focus-visible:outline-[#02665e]">
-              View <ArrowUpRight className="size-3.5" aria-hidden />
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <div className={css.scroll} data-sheet>
+      <table>
+        <thead><tr><th>Home</th><th>Tenant</th><th>Move-in</th><th>Stay</th><th>Landlord&apos;s payout</th></tr></thead>
+        <tbody>
+          {items.map((item) => (
+            <tr key={item.ref} data-open-row onClick={() => onOpen(item)}>
+              <td data-wide><div className={css.name}><i data-held={item.status === "DISPUTED" || item.status === "OVERDUE" || undefined} data-off={item.status === "ENDED" || item.status === "CANCELLED" || undefined} aria-hidden><Home /></i><div><button type="button" aria-haspopup="dialog">{softenCaps(item.home) || "Long stay"}</button>{item.area ? <small>{softenCaps(item.area)}</small> : null}</div></div></td>
+              <td data-name="Tenant">{softenCaps(item.tenant.name) || "Not set"}</td>
+              <td data-name="Move-in">{day(item.moveInDate)}</td>
+              <td data-name="Stay"><Dot tone={stayTone(item.status)}>{STAY_LABEL[item.status] ?? item.status}</Dot></td>
+              <td data-name="Landlord's payout"><PayoutStatus status={item.payoutStatus} />
+                {item.settlement?.eligible && !item.settlement.verifiedAt ? <small data-bad>Verify TZS settlement</small> : null}
+                {item.tracking && (item.payoutStatus !== "RELEASED" || item.tracking.transfer) && trailLabel(item.tracking) ? <small>{trailLabel(item.tracking)}</small> : null}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -667,32 +636,17 @@ function TenancyCard({ item, onChanged, onClose }: { item: Item; onChanged: () =
   return (
     <article className="overflow-hidden rounded-xl border border-solid border-slate-200 bg-white">
       {/* Compact header: name, place and the status tags on one line */}
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-0 border-b border-solid border-slate-200 bg-[#0b2420] px-4 py-2.5 text-white sm:px-5">
-        <Home className="size-4 shrink-0 text-emerald-300" aria-hidden />
-        <div className="min-w-0 flex-1">
-          <h2 className="m-0 truncate text-[15px] font-bold text-white">
-            {softenCaps(item.home) || "Long stay"}
-            <span className="ml-2 font-normal text-white/60">{[softenCaps(item.area), item.monthlyRent != null ? `${money(item.monthlyRent, item.currency)}/mo` : "", item.termMonths ? `${item.termMonths} mo` : ""].filter(Boolean).join(" · ")}</span>
-          </h2>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[11px] font-semibold text-white">{STAY_LABEL[item.status] ?? item.status}</span>
-          <PayoutStatus status={item.payoutStatus} />
+      <header className={css.popTop}>
+        <div><h2>{softenCaps(item.home) || "Long stay"}</h2><p>{[softenCaps(item.area), item.monthlyRent != null ? `${money(item.monthlyRent, item.currency)} a month` : "", item.termMonths ? `${item.termMonths} months` : ""].filter(Boolean).join(", ")}</p></div>
+        <div>
+          <Dot tone={stayTone(item.status)}>{STAY_LABEL[item.status] ?? item.status}</Dot>
           {(() => {
             const d = ["RESERVED", "MOVE_IN", "AWAITING_PAYMENT", "ACCEPTED", "OFFERED"].includes(item.status) ? daysFromToday(item.moveInDate) : null;
-            return d == null ? null : (
-              <span className="rounded bg-emerald-400/15 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-100">
-                {d > 0 ? `In ${d} ${d === 1 ? "day" : "days"}` : d === 0 ? "Moves in today" : `Moved in ${-d}d ago`}
-              </span>
-            );
+            return d == null ? null : <span className={css.tag}>{d > 0 ? `In ${d} ${d === 1 ? "day" : "days"}` : d === 0 ? "Moves in today" : `Moved in ${-d}d ago`}</span>;
           })()}
-          <span className="hidden font-mono text-[10.5px] text-white/40 md:inline" title={item.ref}>{item.ref.slice(0, 11)}…</span>
-          <button type="button" disabled={printing || busy} onClick={() => void printRecord()} aria-label="Print tenancy record"
-            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-white/30 bg-white/10 px-2.5 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-60">
-            {printing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Printer className="size-4" aria-hidden />}
-            {printing ? "Preparing…" : "Print"}
-          </button>
-          {onClose && <button type="button" onClick={onClose} aria-label="Close tenancy" className="ml-1 grid size-7 shrink-0 cursor-pointer place-items-center rounded border border-solid border-white/20 bg-white/5 text-white hover:bg-white/15"><X className="size-3.5" aria-hidden /></button>}
+          <span className="inline-flex items-center gap-1.5 text-[13px] text-[#566b65]">Payout <PayoutStatus status={item.payoutStatus} /></span>
+          <button type="button" className={css.shut} disabled={printing || busy} onClick={() => void printRecord()} aria-label="Print tenancy record" title="Print">{printing ? <Loader2 className="animate-spin" aria-hidden /> : <Printer aria-hidden />}</button>
+          {onClose && <button type="button" className={css.shut} onClick={onClose} aria-label="Close tenancy"><X aria-hidden /></button>}
         </div>
       </header>
 
@@ -1053,24 +1007,17 @@ function ClaimsList({ target }: { target?: string | null }) {
     }
   };
 
-  if (rows === null) return <div className="grid min-h-32 place-items-center text-slate-400"><Loader2 className="h-5 w-5 animate-spin" /></div>;
-  if (!rows.length) return (
-    <div className="rounded-lg border border-solid border-slate-200 bg-white px-5 py-10 text-center">
-      <Inbox className="mx-auto h-7 w-7 text-slate-300" />
-      <p className="m-0 mt-2 text-sm font-semibold text-slate-700">{target ? "Claim unavailable" : "No open claims"}</p>
-      {!target && <p className="m-0 mt-0.5 text-[13px] text-slate-500">Open one from a tenancy when a landlord owes the tenant money under the lease.</p>}
-    </div>
-  );
+  if (rows === null) return <Waiting label="Loading claims" />;
+  if (!rows.length) return <p className={css.empty}><b>{target ? "Claim unavailable" : "No open claims"}</b>{target ? "It may have been closed." : "Open one from a tenancy when a landlord owes the tenant money under the lease."}</p>;
   const btn = "inline-flex h-8 cursor-pointer items-center justify-center rounded-md px-3 text-[13px] font-semibold [font-family:inherit]";
   return (
-    <div className="overflow-hidden rounded-lg border border-solid border-slate-200 bg-white">
+    <div>
       {rows.map((c) => (
-        <div key={c.id} className="border-0 border-t border-solid border-slate-100 px-4 py-3 first:border-t-0">
+        <div key={c.id} className="border-0 border-t border-solid border-slate-100 px-5 py-3 first:border-t-0">
           <div className="flex flex-wrap items-start gap-3">
             <div className="min-w-0 flex-1">
               <p className="m-0 text-sm font-bold text-slate-900">{money(c.amount, c.currency)} <span className="font-normal text-slate-500">owed to the tenant, {c.home || "long stay"}</span></p>
               <p className="m-0 mt-0.5 text-xs text-slate-600">{c.reason}</p>
-              <p className="m-0 mt-0.5 font-mono text-[11px] text-slate-400">{c.tenancyRef}</p>
               <p className="m-0 mt-1 text-xs">
                 <span className={`rounded-md px-1.5 py-0.5 font-semibold ${c.status === "RECOVERING" ? "bg-red-50 text-red-700" : c.status === "RECOVERED" ? "bg-amber-50 text-amber-800" : "bg-sky-50 text-sky-800"}`}>
                   {c.closedAt ? `Closed ${day(c.closedAt)}` : c.status === "OPEN" ? `Due ${day(c.dueAt)}` : c.status === "RECOVERING" ? `Past due, ${money(c.recoveredAmount, c.currency)} recovered` : "Recovered: pay it to the tenant"}

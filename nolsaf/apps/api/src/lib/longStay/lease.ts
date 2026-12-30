@@ -11,7 +11,7 @@
  */
 import { createHash } from "node:crypto";
 
-export const LEASE_VERSION = "LS-2026.12b-draft";
+export const LEASE_VERSION = "LS-2026.12c-draft";
 
 export type LeaseInput = {
   tenancyRef: string;
@@ -32,6 +32,11 @@ export type LeaseInput = {
   securityDepositAmount?: number | null;
   noticePeriodDays: number;
   furnished: string;
+  /**
+   * The beds, furniture and appliances the landlord supplies, listed one by
+   * one. Empty when nothing is. Absent on leases made before this field.
+   */
+  supplied?: string[];
   utilities: Record<string, string>;
   balanceMethods: string[];
   petsAllowed: boolean | null;
@@ -113,7 +118,7 @@ export function buildLease(input: LeaseInput): string {
 
 // For pre-snapshot agreements only. Never substitute today's wording for an unknown release.
 export function rebuildLease(input: LeaseInput, version: string): string | null {
-  if (version !== LEASE_VERSION && version !== "LS-2026.12a-draft" && version !== "LS-2026.11c-draft") return null;
+  if (version !== LEASE_VERSION && version !== "LS-2026.12b-draft" && version !== "LS-2026.12a-draft" && version !== "LS-2026.11c-draft") return null;
   return renderLease(input, version);
 }
 
@@ -154,6 +159,7 @@ function renderLease(input: LeaseInput, version: string): string {
     ``,
     `PARTICULARS OF THE TENANCY`,
     `Premises\t${home}, let ${FURNISHED[input.furnished] || "as listed"}`,
+    ...(input.supplied ? [`Supplied by the Landlord\t${input.furnished === "UNFURNISHED" ? "Fixed fittings only. The Tenant brings beds, furniture and appliances" : input.supplied.length ? input.supplied.join(", ") : "As shown in the listing"}`] : []),
     `Term\t${months(input.termMonths)}, from ${day(input.moveInDate)} to ${day(input.endDate)}`,
     `Rent\t${rentLine}`,
     `Prepaid rent\t${months(input.upfrontMonths)}, ${m(prepaidTotal)} in total`,

@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { NightlyPriceDialog } from "./NightlyPriceDialog";
 import { InfoTip } from "./InfoTip";
-import { BedDouble, BedSingle, Banknote, Check, ChevronDown, Copy, KeyRound, Layers, Minus, Plus, Pencil, Trash2, Users } from "lucide-react";
+import { BedDouble, BedSingle, Banknote, Check, ChevronDown, Copy, DoorClosed, KeyRound, Layers, Minus, Plus, Pencil, Trash2, Users } from "lucide-react";
 import { RoomPhotoSlots } from "./RoomPhotoSlots";
 import { roomPhotoPending, unitPhotoCoverage, type PhotoArea } from "@/lib/photoAreas";
 import payout from "@/components/owner-payouts/owner-payouts.module.css";
-import { LONG_STAY_BATHROOM_FEATURES, LONG_STAY_BATHROOM_SUPPLIES, LONG_STAY_HOME_FURNISHINGS, LONG_STAY_KITCHEN_APPLIANCES, WATER_HEATER, bedsRequired, declaredGuestCapacity, firstIncompleteBedroomIndex, hasCompleteBedrooms, isLongStaySuppliedFurnishing, listsSuppliedFurnishing, monthlyBathroomItems, monthlyRoomAmenities, type BedKey, type BedroomLayout, type Furnishing } from "@/lib/listingInventory";
+import { LONG_STAY_BATHROOM_FEATURES, LONG_STAY_BATHROOM_SUPPLIES, LONG_STAY_HOME_FURNISHINGS, LONG_STAY_KITCHEN_APPLIANCES, WATER_HEATER, bedsRequired, declaredGuestCapacity, firstIncompleteBedroomIndex, hasCompleteBedrooms, isLongStaySuppliedFurnishing, furnishingGap, monthlyBathroomItems, monthlyRoomAmenities, type BedKey, type BedroomLayout, type Furnishing } from "@/lib/listingInventory";
 
 const BED_TYPES: Array<{ key: BedKey; label: string; size: string }> = [
   { key: "twin", label: "Twin", size: "99 × 191 cm" },
@@ -134,8 +134,7 @@ export function EntireUnitEditor({
     if (kitchenType && !otherAmenities.includes("Cooking allowed")) setOtherAmenities([...otherAmenities, "Cooking allowed"]);
   }, [kitchenType, otherAmenities, setOtherAmenities]);
   const requireBeds = !monthly || bedsRequired(furnishing);
-  const hasSuppliedBeds = !unfurnished && bedrooms.some(room => Object.values(room.beds).some(count => Number(count) > 0));
-  const semiMismatch = monthly && furnishing === "SEMI" && !hasSuppliedBeds && !listsSuppliedFurnishing([...otherAmenities, ...otherAmenitiesText.split(",")]);
+  const furnishingNeed = monthly ? furnishingGap({ bookingMode: "ENTIRE_UNIT", bedrooms: unfurnished ? [] : bedrooms, otherAmenities: [...otherAmenities, ...otherAmenitiesText.split(",")] }, furnishing) : null;
   const incompleteBedroom = firstIncompleteBedroomIndex(bedrooms, requireBeds);
   const completedBedrooms = bedrooms.filter((bedroom) => firstIncompleteBedroomIndex([bedroom], requireBeds) === -1).length;
   const bedroomsComplete = bedrooms.length > 0 && completedBedrooms === bedrooms.length;
@@ -146,13 +145,14 @@ export function EntireUnitEditor({
   const unitCount = Number(roomsCount) || 0;
   const photosUploading = monthly && roomImages.some((src, index) => roomPhotoPending(src, roomImageUploading[index]));
   const photosReady = monthly ? !photosUploading && unitPhotoCoverage(roomImages, roomPhotoAreas, roomImageUploading).ready : roomImages.length >= 3;
-  const canSave = roomType.trim().length > 0 && hasCompleteBedrooms(bedrooms, requireBeds) && !semiMismatch && photosReady && (monthly || (Number(pricePerNight) >= 5000 && pricingComplete)) && (!unitsMode || unitCount >= 1);
+  const canSave = roomType.trim().length > 0 && hasCompleteBedrooms(bedrooms, requireBeds) && !furnishingNeed && photosReady && (monthly || (Number(pricePerNight) >= 5000 && pricingComplete)) && (!unitsMode || unitCount >= 1);
   // Entire place: one unit, so the form closes once it is saved. Separate units:
   // the form stays open for the next unit type.
   const hasSavedUnit = !unitsMode && definedRooms.length > 0 && editingRoomIndex === null;
   const unitName = roomType.trim() || "unit";
   const layoutTitle = editingRoomIndex !== null ? "Edit this layout" : definedRooms.length > 0 ? "Add another layout" : "Unit layout";
   const connectedLayout = monthly && unitsMode;
+  const featuresChosen = otherAmenities.filter(item => item !== "Cooking allowed").length + bathItems.length + otherAmenitiesText.split(",").filter(item => item.trim()).length;
   // Separate units add a "Unit type" card first, so the other cards shift by one.
   const n = (base: number) => (unitsMode ? base + 1 : base);
 
@@ -268,7 +268,7 @@ export function EntireUnitEditor({
       <div className="it-rows">
         <div className="it-row"><span className="it-ico"><Layers className="h-4 w-4" /></span><div><strong>Same rooms, one layout</strong><span>4 identical flats? Add once, set 4 units.</span></div></div>
         <div className="it-row"><span className="it-ico"><Plus className="h-4 w-4" /></span><div><strong>Different rooms, new layout</strong><span>A penthouse gets its own.</span></div></div>
-        <div className="it-row"><span className="it-ico"><KeyRound className="h-4 w-4" /></span><div><strong>Guests book one unit</strong><span>The other units stay available.</span></div></div>
+        <div className="it-row"><span className="it-ico"><KeyRound className="h-4 w-4" /></span><div><strong>{monthly ? "One lease, one unit" : "Guests book one unit"}</strong><span>The other units stay available.</span></div></div>
       </div>
       <div className="it-example" aria-label="Example: 4 two-bedroom flats and 1 penthouse make 2 layouts and 5 units">
         <span className="it-chip">2-bedroom flat <b>×4</b></span>
@@ -279,10 +279,10 @@ export function EntireUnitEditor({
   );
 
   const unitNameFields = (
-      <div className={connectedLayout ? `${payout.part} ap-layout-fields` : "ap-card-body"}>
+      <div className={connectedLayout ? "ap-card-body ap-rental-card ap-layout-card" : "ap-card-body"}>
         <div className={connectedLayout ? "ap-layout-columns" : "ap-unit-type-grid"}>
           <div className="min-w-0">
-            <label className="ap-label" htmlFor="unit-type-name">{connectedLayout ? "Layout name" : "Name guests will see"} <span className="text-red-300">*</span></label>
+            <label className="ap-label" htmlFor="unit-type-name">{connectedLayout ? "Name tenants will see" : "Name guests will see"} <span className="text-[#9d4031]">*</span></label>
             <div className={connectedLayout ? "ap-layout-name-control" : undefined}>
               <input id="unit-type-name" className={`ap-input${roomType.trim() ? " is-set" : ""}`} aria-describedby={connectedLayout && nameMismatch ? "unit-name-note" : undefined} maxLength={100} value={roomType} onChange={(event) => setRoomType?.(event.target.value)} placeholder={nameSuggestions[0] || "e.g. 2-bedroom apartment"} />
               {connectedLayout && <select className="ap-layout-suggestions" aria-label="Suggested layout names" value="" onChange={(event) => setRoomType?.(event.target.value)}>
@@ -301,7 +301,7 @@ export function EntireUnitEditor({
             ) : null}
           </div>
           <div className="min-w-0">
-            <label className="ap-label" htmlFor="unit-type-count">{connectedLayout ? "Number of units" : "Units with this layout"}</label>
+            <label className="ap-label" htmlFor="unit-type-count">{connectedLayout ? "Identical units" : "Units with this layout"}</label>
             <div className={`ap-stepper${unitCount >= 1 ? " is-set" : ""}`}>
               <button type="button" className="ap-step-btn" aria-label="One fewer unit" disabled={unitCount <= 1} onClick={() => setRoomsCount?.(Math.max(1, unitCount - 1))}><Minus className="h-4 w-4" /></button>
               <input id="unit-type-count" type="text" inputMode="numeric" value={roomsCount ?? ""} placeholder="1" onChange={(event) => { const raw = event.target.value.replace(/[^0-9]/g, "").slice(0, 3); setRoomsCount?.(raw ? Math.max(1, Number(raw)) : ""); }} />
@@ -314,17 +314,50 @@ export function EntireUnitEditor({
             </p>}
           </div>
         </div>
+        {connectedLayout && unitCount >= 1 && <div className="ap-unit-doors">
+          <span className="ap-unit-doors-row" aria-hidden>
+            {Array.from({ length: Math.min(unitCount, 12) }, (_, index) => <i key={index}><DoorClosed /></i>)}
+            {unitCount > 12 && <b>+{unitCount - 12}</b>}
+          </span>
+          <p>{unitCount === 1 ? "One unit, one lease. If others look exactly the same, add them here." : `${unitCount} units look the same. Describe one and all ${unitCount} are set, each with its own lease.`}</p>
+        </div>}
       </div>
+  );
+  // What the first unfinished bedroom still lacks, shown as short chips.
+  const pendingBedroom = incompleteBedroom >= 0 ? bedrooms[incompleteBedroom] : undefined;
+  const bedroomNeeds = pendingBedroom ? [
+    !pendingBedroom.name.trim() ? "A name" : null,
+    requireBeds && !BED_TYPES.some(bed => Number(pendingBedroom.beds[bed.key]) > 0) ? "A bed" : null,
+    !(Number(pendingBedroom.sleeps) > 0) ? "How many people" : null,
+  ].filter((need): need is string => Boolean(need)) : [];
+
+  const capacityField = selectedBedroom && (
+    <div className="ap-bedroom-capacity">
+      <div className="ap-bedroom-capacity-copy">
+        <span className="ap-label">{monthly ? "People who can sleep here" : `How many ${people} can sleep here?`} <span className="text-[#9d4031]">*</span></span>
+        {!monthly && <p className="ap-note">We add the bedroom capacities together.</p>}
+      </div>
+      <div className="ap-bedroom-quick-count" role="group" aria-label={`Capacity for ${selectedBedroom.name || `Bedroom ${selectedBedroomIndex + 1}`}`}>
+        {[1, 2, 3, 4].map(count => <button key={count} type="button" className={Number(selectedBedroom.sleeps) === count ? "is-on" : ""} aria-pressed={Number(selectedBedroom.sleeps) === count} onClick={() => updateBedroom(selectedBedroomIndex, { ...selectedBedroom, sleeps: count })}>{count}</button>)}
+        <label className="ap-bedroom-more-count">
+          <span>Or type</span>
+          <input type="text" inputMode="numeric" aria-label="Type bedroom capacity" value={selectedBedroom.sleeps || ""} placeholder="5+" onChange={(event) => {
+            const raw = event.target.value.replace(/[^0-9]/g, "").slice(0, 2);
+            updateBedroom(selectedBedroomIndex, { ...selectedBedroom, sleeps: raw ? Number(raw) : 0 });
+          }} />
+        </label>
+      </div>
+    </div>
   );
 
   const bedroomEditor = (
-      <div className={monthly ? undefined : "ap-card-body"}>
+      <div className={monthly ? "ap-rental-card ap-bedroom-card" : "ap-card-body"}>
       <div className={monthly ? undefined : "ap-bedroom-workspace"}>
         <div className={monthly ? "ap-bedroom-scroll" : undefined}>
           <div className={monthly ? `${payout.road} ap-bedroom-road` : "ap-bedroom-list"} role="group"
-            aria-labelledby={connectedLayout ? "layout-bedrooms" : undefined} aria-label={connectedLayout ? undefined : "Bedrooms"}
-            style={monthly ? { "--stops": bedrooms.length } as CSSProperties : undefined}>
-          {monthly ? bedrooms.length > 1 && <i className={payout.rail} aria-hidden /> : (
+            aria-label="Bedrooms" data-empty={monthly && !bedroomsComplete ? "" : undefined}
+            style={monthly ? { "--stops": bedrooms.length + 1 } as CSSProperties : undefined}>
+          {monthly ? <i className={payout.rail} aria-hidden /> : (
             <div className="ap-bedroom-list-heading"><strong>Bedrooms</strong><span>{completedBedrooms} of {bedrooms.length} complete</span></div>
           )}
           {bedrooms.map((bedroom, index) => {
@@ -345,6 +378,11 @@ export function EntireUnitEditor({
               {bedrooms.length > 1 && <button type="button" className="ap-bedroom-list-remove" aria-label={`Remove bedroom ${index + 1}`} onClick={() => removeBedroom(index)}><Trash2 className="h-4 w-4" /></button>}
             </div>;
           })}
+          {monthly && <button type="button" className={`${payout.stop} ap-bedroom-next`} disabled={incompleteBedroom >= 0} aria-describedby={incompleteBedroom >= 0 ? "unit-bedroom-requirement" : undefined} onClick={addBedroom}>
+            <i aria-hidden><Plus /></i>
+            <b>Add bedroom</b>
+            <span>{incompleteBedroom >= 0 ? `After Bedroom ${incompleteBedroom + 1}` : "If there is one more"}</span>
+          </button>}
           </div>
         </div>
         {selectedBedroom && <div id={monthly ? "long-stay-bedroom-details" : undefined} className={monthly ? payout.part : undefined}>
@@ -358,6 +396,7 @@ export function EntireUnitEditor({
             <label className="ap-label" htmlFor={`bedroom-${selectedBedroomIndex}`}>Bedroom name</label>
             <input id={`bedroom-${selectedBedroomIndex}`} className="ap-unit-bedroom-name-input" value={selectedBedroom.name} onChange={(event) => updateBedroom(selectedBedroomIndex, { ...selectedBedroom, name: event.target.value })} placeholder={`Bedroom ${selectedBedroomIndex + 1}`} />
           </div>
+          {monthly && capacityField}
           {!unfurnished && <>
           <span className="ap-label ap-bedroom-beds-label">Beds in this bedroom</span>
           <div className="ap-beds">{BED_TYPES.map(({ key, label, size }) => {
@@ -378,122 +417,62 @@ export function EntireUnitEditor({
             </div>;
           })}</div>
           </>}
-          <div className="ap-bedroom-capacity">
-            <div className="ap-bedroom-capacity-copy">
-              <span className="ap-label">{monthly ? "People this bedroom can accommodate" : `How many ${people} can sleep here?`} <span className="text-red-300">*</span></span>
-              {!monthly && <p className="ap-note">We add the bedroom capacities together.</p>}
-            </div>
-            <div className="ap-bedroom-quick-count" role="group" aria-label={`Capacity for ${selectedBedroom.name || `Bedroom ${selectedBedroomIndex + 1}`}`}>
-              {[1, 2, 3, 4].map(count => <button key={count} type="button" className={Number(selectedBedroom.sleeps) === count ? "is-on" : ""} aria-pressed={Number(selectedBedroom.sleeps) === count} onClick={() => updateBedroom(selectedBedroomIndex, { ...selectedBedroom, sleeps: count })}>{count}</button>)}
-              <label className="ap-bedroom-more-count">
-                <span>Or type</span>
-                <input type="text" inputMode="numeric" aria-label="Type bedroom capacity" value={selectedBedroom.sleeps || ""} placeholder="5+" onChange={(event) => {
-                  const raw = event.target.value.replace(/[^0-9]/g, "").slice(0, 2);
-                  updateBedroom(selectedBedroomIndex, { ...selectedBedroom, sleeps: raw ? Number(raw) : 0 });
-                }} />
-              </label>
-            </div>
-          </div>
+          {!monthly && capacityField}
           </div>
         </div>}
       </div>
-        <p id="unit-bedroom-requirement" className={monthly && bedroomsComplete ? "sr-only" : `ap-note ap-bedroom-status mt-2${incompleteBedroom < 0 ? " text-teal-300" : ""}`} role="status">{incompleteBedroom >= 0 ? `Complete Bedroom ${incompleteBedroom + 1} with ${requireBeds ? "a name, a supplied bed, and its capacity" : "a name and its capacity"} before adding another bedroom or continuing.` : "Bedrooms are complete. You can add another bedroom or continue."}</p>
+        {monthly ? (
+          <div id="unit-bedroom-requirement" className={bedroomNeeds.length ? "ap-bedroom-needs" : "sr-only"} role="status">
+            {bedroomNeeds.length ? <><span>{pendingBedroom?.name.trim() || `Bedroom ${incompleteBedroom + 1}`} still needs</span>{bedroomNeeds.map(need => <b key={need}>{need}</b>)}</> : "Bedrooms are complete. You can add another bedroom or continue."}
+          </div>
+        ) : <p id="unit-bedroom-requirement" className={`ap-note ap-bedroom-status mt-2${incompleteBedroom < 0 ? " text-[#02665e]" : ""}`} role="status">{incompleteBedroom >= 0 ? `Complete Bedroom ${incompleteBedroom + 1} with ${requireBeds ? "a name, a supplied bed, and its capacity" : "a name and its capacity"} before adding another bedroom or continuing.` : "Bedrooms are complete. You can add another bedroom or continue."}</p>}
         {!unfurnished && (monthly ? <div className="ap-bedroom-description">{descriptionField}</div> : descriptionField)}
       </div>
   );
 
-  return <div className="ap-step-ground space-y-4">
+  return <div className="ap-step-ground">
     {!hasSavedUnit && <>
-    {unitsMode && !monthly && <section className="ap-card">
+    {unitsMode && <section className="ap-card">
       <header className="ap-card-head">
         <span className="ap-card-head-no">1</span>
         <div className="ap-card-head-copy">
-          <h3 className="ap-card-title">{layoutTitle === "Unit layout" ? "Which units are these?" : layoutTitle}</h3>
-          {layoutHelp}
+          <h3 className="ap-card-title">{layoutTitle === "Unit layout" ? "Which units are these?" : layoutTitle}{monthly && layoutHelp}</h3>
+          {!monthly && layoutHelp}
           <p className="ap-card-sub">Add one layout at a time. Units that look the same go together.</p>
         </div>
         {roomType.trim() ? <span className="ap-card-tag"><Check className="h-3.5 w-3.5" aria-hidden />{unitCount} × {roomType.trim()}</span> : <span className="ap-card-tag is-todo">Required</span>}
       </header>
       {unitNameFields}
     </section>}
-    <section className={monthly ? `${payout.card} ap-rental-card ap-bedroom-card${connectedLayout ? " ap-layout-card" : ""}` : "ap-card"}>
-      {connectedLayout ? (
-        <div className="ap-unit-layout-workspace">
-          <section className="ap-unit-layout-details" aria-labelledby="unit-layout-title">
-            <header className={`${payout.lead} ap-layout-header`}>
-              <div>
-                <div className="ap-layout-heading">
-                  <h3 id="unit-layout-title" className={payout.soft}>{layoutTitle}</h3>
-                  {layoutHelp}
-                </div>
-                <p className={`${payout.big} ap-layout-name`}>{roomType.trim() || "Name this layout"}</p>
-                <p className={payout.say}><Layers aria-hidden /> {unitCount === 1 ? "This layout applies to one unit." : `This layout applies to all ${unitCount} interchangeable units.`}</p>
-              </div>
-              <dl className="ap-layout-capacity" aria-live="polite">
-                <div>
-                  <dt>Bedrooms ready</dt>
-                  <dd>{completedBedrooms}<small> / {bedrooms.length}</small></dd>
-                </div>
-                <div>
-                  <dt>People per unit</dt>
-                  <dd>{bedroomsComplete ? guestCapacity : "—"}</dd>
-                </div>
-                {unitCount > 1 && <div>
-                  <dt>People across {unitCount} units</dt>
-                  <dd>{bedroomsComplete ? guestCapacity * unitCount : "—"}</dd>
-                </div>}
-              </dl>
-            </header>
-            {unitNameFields}
-          </section>
-          <section className="ap-unit-layout-bedrooms" aria-labelledby="layout-bedrooms">
-            <header className="ap-layout-bedroom-heading">
-              <h3 id="layout-bedrooms">Bedrooms per unit</h3>
-              <button type="button" className={payout.go} aria-describedby={incompleteBedroom >= 0 ? "unit-bedroom-requirement" : undefined} onClick={addBedroom}><Plus aria-hidden /> Add bedroom</button>
-            </header>
-            {bedroomEditor}
-          </section>
-        </div>
-      ) : monthly ? (
-        <header className={payout.lead}>
-          <div>
-            <h3 className={`${payout.soft} ap-bedroom-title`}>{unitsMode ? `Bedrooms in each ${unitName}` : "Bedrooms and capacity"}</h3>
-            <p className={`${payout.big} ap-rental-total`} aria-live="polite">
-              {bedroomsComplete ? <>{guestCapacity} <span>{unitsMode ? "people per unit" : "people total"}</span></> : <>{completedBedrooms} of {bedrooms.length} <span>bedrooms ready</span></>}
-            </p>
-            {unitsMode && unitCount > 1 && <p className={payout.say}>
-              <Layers aria-hidden /> {bedroomsComplete ? `${guestCapacity * unitCount} people across ${unitCount} units` : `This layout applies to all ${unitCount} units.`}
-            </p>}
-          </div>
-          <button type="button" className={payout.go} aria-describedby={incompleteBedroom >= 0 ? "unit-bedroom-requirement" : undefined} onClick={addBedroom}><Plus aria-hidden /> Add bedroom</button>
-        </header>
-      ) : <header className="ap-card-head">
+    <section className="ap-card">
+      <header className="ap-card-head">
         <span className="ap-card-head-no">{n(1)}</span>
         <div className="ap-card-head-copy">
         <h3 className="ap-card-title">{unitsMode ? `Bedrooms in each ${unitName}` : requireBeds ? "Bedrooms and supplied beds" : "Bedrooms and capacity"}</h3>
-        <p className="ap-card-sub">{unitsMode ? unitCount > 1 ? `Set them once. All ${unitCount} units of this layout get the same bedrooms.` : "Set the bedrooms of this unit. One booking includes all of them."
-          : `One booking includes every bedroom in this ${roomType || "place"}.`}</p>
+        <p className="ap-card-sub">{unitsMode ? unitCount > 1 ? `Set them once. All ${unitCount} units of this layout get the same bedrooms.` : `Set the bedrooms of this unit. One ${monthly ? "lease" : "booking"} includes all of them.`
+          : `One ${monthly ? "lease" : "booking"} includes every bedroom in this ${roomType || "place"}.`}</p>
         </div>
-        <span className="ap-card-tag">{bedroomsComplete
+        <span className={`ap-card-tag${bedroomsComplete ? "" : " is-todo"}`}>{bedroomsComplete
           ? (unitsMode ? `Sleeps ${guestCapacity} per unit${unitCount > 1 ? ` · ${guestCapacity * unitCount} across ${unitCount}` : ""}` : `Sleeps ${guestCapacity} ${people} in total`)
           : `${bedrooms.length - completedBedrooms} ${bedrooms.length - completedBedrooms === 1 ? "bedroom needs" : "bedrooms need"} details`}</span>
-        <button type="button" className="ap-btn ap-unit-add-button" aria-describedby={incompleteBedroom >= 0 ? "unit-bedroom-requirement" : undefined} onClick={addBedroom}><Plus className="h-4 w-4" aria-hidden /> Add bedroom</button>
-      </header>}
-      {!connectedLayout && bedroomEditor}
+        {!monthly && <button type="button" className="ap-btn ap-unit-add-button" aria-describedby={incompleteBedroom >= 0 ? "unit-bedroom-requirement" : undefined} onClick={addBedroom}><Plus className="h-4 w-4" aria-hidden /> Add bedroom</button>}
+      </header>
+      {bedroomEditor}
     </section>
 
-    <section className={monthly ? `${payout.card} ap-rental-card ap-home-features` : "ap-card"}>
-      {monthly ? (
-        <header className={payout.lead}>
-          <div>
-            <h3>Home features</h3>
-            <p className={payout.soft}>Select what tenants can use during the lease. NoLSAF checks these features at inspection.</p>
-          </div>
-        </header>
-      ) : (
-        <header className="ap-card-head"><span className="ap-card-head-no">{n(2)}</span><div className="ap-card-head-copy"><h3 className="ap-card-title">{unitsMode ? `What is inside each ${unitName}?` : "What is inside this unit?"}</h3><p className="ap-card-sub">Select only amenities guests can actually use.</p></div></header>
-      )}
-      <div className={monthly ? `${payout.part} ap-feature-body` : "ap-card-body space-y-4"}>
+    <section className="ap-card">
+      <header className="ap-card-head">
+        <span className="ap-card-head-no">{n(2)}</span>
+        <div className="ap-card-head-copy">
+          <h3 className="ap-card-title">{unitsMode ? `What is inside each ${unitName}?` : `What is inside this ${monthly ? "home" : "unit"}?`}</h3>
+          <p className="ap-card-sub">{monthly ? "Only what tenants can use. NoLSAF checks it at the inspection." : "Select only amenities guests can actually use."}</p>
+        </div>
+        {featuresChosen > 0 && !furnishingNeed
+          ? <span className="ap-card-tag"><Check className="h-3.5 w-3.5" aria-hidden />{featuresChosen} selected</span>
+          : <span className="ap-card-tag is-todo">{furnishingNeed ? "Not finished" : "Nothing selected"}</span>}
+      </header>
+      <div className={monthly ? "ap-rental-card ap-home-features" : "ap-card-body"}>
+      <div className={monthly ? "ap-feature-body" : "space-y-4"}>
         {previousUnit ? <div className={`ap-amenity-same${copySnapshot ? " is-copied" : ""}`}>
           {copySnapshot ? <Check aria-hidden /> : <Copy aria-hidden />}
           {copySnapshot
@@ -512,7 +491,7 @@ export function EntireUnitEditor({
           {renderDrawer("Bathroom features", LONG_STAY_BATHROOM_FEATURES, bathItems, setBathItems)}
           {HOME_GROUPS.map(group => renderDrawer(group.title, group.items, otherAmenities, setOtherAmenities, group.hint))}
           {!unfurnished && (
-            <FeatureDrawer title="Supplied furniture and appliances" summary={`${featureCount(suppliedFurnishings, otherAmenities) + featureCount(LONG_STAY_BATHROOM_SUPPLIES, bathItems)} selected`}>
+            <FeatureDrawer title="Supplied furniture and appliances" summary={furnishingNeed ? `Needs ${furnishingNeed.needs}` : `${featureCount(suppliedFurnishings, otherAmenities) + featureCount(LONG_STAY_BATHROOM_SUPPLIES, bathItems)} selected`}>
               {renderChecks(suppliedFurnishings, otherAmenities, setOtherAmenities, "Supplied furniture and appliances")}
               {renderGroup("Bathroom items", LONG_STAY_BATHROOM_SUPPLIES, bathItems, setBathItems)}
             </FeatureDrawer>
@@ -536,24 +515,26 @@ export function EntireUnitEditor({
           {renderGroup("Other amenities in the unit", sharedOptions, otherAmenities, setOtherAmenities)}
           {renderGroup("Bathrooms", bathOptions, bathItems, setBathItems)}
         </>}
-        {semiMismatch && <p className="ap-feature-warning" role="alert">Semi-furnished needs at least one supplied bed, piece of furniture or appliance. List what stays, or choose unfurnished.</p>}
-        {!monthly && <div><label className="ap-label" htmlFor="unit-other-amenities">Other amenities <span className="font-normal text-white/40">Separate with commas</span></label><input id="unit-other-amenities" className="ap-input" value={otherAmenitiesText} onChange={(event) => setOtherAmenitiesText(event.target.value)} placeholder="e.g. barbecue, mosquito net" /></div>}
+        {furnishingNeed && <p className="ap-feature-warning" role="alert">{furnishingNeed.text}</p>}
+        {!monthly && <div><label className="ap-label" htmlFor="unit-other-amenities">Other amenities <span className="font-normal text-[#566b65]">Separate with commas</span></label><input id="unit-other-amenities" className="ap-input" value={otherAmenitiesText} onChange={(event) => setOtherAmenitiesText(event.target.value)} placeholder="e.g. barbecue, mosquito net" /></div>}
         {unfurnished && descriptionField}
+      </div>
       </div>
     </section>
 
-    <section className={monthly ? `${payout.card} ap-rental-card ap-home-photos` : "ap-card"}>
-      {monthly ? (
-        <header className={payout.lead}>
-          <div>
-            <h3>Home photos</h3>
-            <p className={payout.soft}>Add 2–3 different views of the bedroom, living area and bathroom{unitsMode ? " in one unit with this layout" : ""}.</p>
-          </div>
-        </header>
-      ) : (
-        <header className="ap-card-head"><span className="ap-card-head-no">{n(3)}</span><div className="ap-card-head-copy"><h3 className="ap-card-title">{unitsMode ? `Photos and price for one ${unitName}` : "Photos and price for the whole unit"}</h3><p className="ap-card-sub">{unitsMode ? "Photos of this unit type, and the nightly rate for one unit." : "Add at least three photos, then set your nightly rate."}</p></div></header>
-      )}
-      <div className={monthly ? `${payout.part} ap-home-photo-layout` : "ap-split"}>
+    <section className="ap-card">
+      <header className="ap-card-head">
+        <span className="ap-card-head-no">{n(3)}</span>
+        <div className="ap-card-head-copy">
+          <h3 className="ap-card-title">{monthly ? `Photos of ${unitsMode ? `one ${unitName}` : "the home"}` : unitsMode ? `Photos and price for one ${unitName}` : "Photos and price for the whole unit"}</h3>
+          <p className="ap-card-sub">{monthly ? "2 or 3 views of the bedroom, living area and bathroom." : unitsMode ? "Photos of this unit type, and the nightly rate for one unit." : "Add at least three photos, then set your nightly rate."}</p>
+        </div>
+        {photosReady && (monthly || (Number(pricePerNight) >= 5000 && pricingComplete))
+          ? <span className="ap-card-tag"><Check className="h-3.5 w-3.5" aria-hidden />{roomImages.length} photos</span>
+          : <span className="ap-card-tag is-todo">Required</span>}
+      </header>
+      <div className={monthly ? "ap-rental-card ap-home-photos" : undefined}>
+      <div className={monthly ? "ap-home-photo-layout" : "ap-split"}>
         <div className={monthly ? "ap-home-photo-main" : "ap-split-main"}>
           <RoomPhotoSlots monthly={monthly} images={roomImages} areas={roomPhotoAreas} onAreaChange={setRoomPhotoArea} onUpload={(files, area) => { if (files) onPickRoomImages(files, area); }} onRemove={(index) => { setRoomImages((prev) => prev.filter((_, i) => i !== index)); setRoomImageSaved((prev) => prev.filter((_, i) => i !== index)); setRoomImageUploading((prev) => prev.filter((_, i) => i !== index)); }} saved={roomImageSaved} uploading={roomImageUploading} />
         </div>
@@ -571,7 +552,7 @@ export function EntireUnitEditor({
             ...(unitsMode ? [{ label: "Unit type and count", done: roomType.trim().length > 0 && unitCount >= 1 }] : []),
             { label: requireBeds ? "Bedrooms and beds" : "Bedrooms and capacity", done: hasCompleteBedrooms(bedrooms, requireBeds) },
             { label: monthly ? "2 photos in each required area" : "3 photos", done: photosReady },
-            ...(monthly && furnishing === "SEMI" ? [{ label: "Supplied furniture, appliances or beds", done: !semiMismatch }] : []),
+            ...(monthly && (furnishing === "SEMI" || furnishing === "FURNISHED") ? [{ label: furnishing === "SEMI" ? "Something supplied" : "Seating, and a stove if there is a kitchen", done: !furnishingNeed }] : []),
             ...(!monthly ? [
               { label: "Nightly price", done: priceSet },
               { label: "Guest pricing", done: pricingComplete },
@@ -583,7 +564,7 @@ export function EntireUnitEditor({
             {!monthly && <div className={`ap-us-price${priceReady ? " is-set" : ""}${priceSet && !pricingComplete ? " is-warn" : ""}`}>
               <div className="ap-us-price-head">
                 <span className="ap-us-price-ico" aria-hidden><Banknote /></span>
-                <span className="ap-us-price-label">{unitsMode ? `Nightly rate, one ${unitName}` : "Nightly rate, whole place"} <span className="text-red-300">*</span></span>
+                <span className="ap-us-price-label">{unitsMode ? `Nightly rate, one ${unitName}` : "Nightly rate, whole place"} <span className="text-[#9d4031]">*</span></span>
                 {priceSet ? <button type="button" className="ap-us-edit" onClick={() => setPriceOpen(true)}><Pencil aria-hidden />Edit</button> : null}
               </div>
               {priceSet ? <>
@@ -637,19 +618,13 @@ export function EntireUnitEditor({
           </aside>;
         })()}
       </div>
+      </div>
     </section>
 
     </>}
-    {showSavedLayouts && definedRooms.length > 0 && <section className={monthly ? `${payout.card} ap-rental-card ap-saved-layouts` : "ap-card"}>
-      {monthly ? (
-        <header className={payout.lead}>
-          <div><h3 className="ap-money-title">{unitsMode ? "Saved layouts" : "Saved home"}</h3></div>
-          {unitsMode && <span className={payout.soft}>{definedRooms.reduce((sum, unit) => sum + (Number(unit.roomsCount) || 0), 0)} units total</span>}
-        </header>
-      ) : (
-        <header className="ap-card-head"><span className="ap-card-head-no">{hasSavedUnit ? 1 : n(4)}</span><div className="ap-card-head-copy"><h3 className="ap-card-title">{unitsMode ? "Saved unit types" : "Saved whole unit"}</h3><p className="ap-card-sub">{unitsMode ? "Each booking takes one whole unit. The others stay available." : "A booking reserves every bedroom in this unit together."}</p></div>{unitsMode ? <span className="ap-card-tag"><Check className="h-3.5 w-3.5" aria-hidden />{definedRooms.reduce((sum, unit) => sum + (Number(unit.roomsCount) || 0), 0)} units in total</span> : null}</header>
-      )}
-      <div className={monthly ? payout.part : "ap-card-body space-y-2"}>{definedRooms.map((unit, index) => {
+    {showSavedLayouts && definedRooms.length > 0 && <section className="ap-card">
+        <header className="ap-card-head"><span className="ap-card-head-no">{hasSavedUnit ? 1 : n(4)}</span><div className="ap-card-head-copy"><h3 className="ap-card-title">{unitsMode ? "Saved unit types" : "Saved whole unit"}</h3><p className="ap-card-sub">{unitsMode ? (monthly ? "Each lease takes one whole unit. The others stay available." : "Each booking takes one whole unit. The others stay available.") : (monthly ? "One lease takes every bedroom." : "A booking reserves every bedroom in this unit together.")}</p></div>{unitsMode ? <span className="ap-card-tag"><Check className="h-3.5 w-3.5" aria-hidden />{definedRooms.reduce((sum, unit) => sum + (Number(unit.roomsCount) || 0), 0)} units in total</span> : null}</header>
+      <div className="ap-card-body space-y-2">{definedRooms.map((unit, index) => {
         const count = Number(unit.roomsCount) || 1;
         const nightly = Number(unit.pricePerNight) || 0;
         const photo = Array.isArray(unit.roomImages) ? unit.roomImages.find((src: unknown) => typeof src === "string" && /^https?:/.test(src)) : null;
