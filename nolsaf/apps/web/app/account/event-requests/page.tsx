@@ -1,9 +1,8 @@
 "use client";
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import EventHireWorkspace from "@/components/events/EventHireWorkspace";
+import MyEvents from "@/components/events/MyEvents";
 import EventRequestForm from "@/components/events/EventRequestForm";
-import BookingTypeNav from "@/components/longStay/BookingTypeNav";
 
 export default function EventRequestsPage() {
   return <Suspense fallback={<p role="status">Opening event hire…</p>}><EventRequestsContent /></Suspense>;
@@ -18,5 +17,5 @@ function EventRequestsContent() {
       <EventRequestForm key={`${venue}:${pack ?? ""}`} source={{ venue, package: pack }} />
     </div>;
   }
-  return <main className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6"><BookingTypeNav current="events" /><EventHireWorkspace audience="customer" /></main>;
+  return <MyEvents />;
 }

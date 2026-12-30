@@ -6,9 +6,12 @@
  * the at-risk alert automatically (lib/salesTeamHealth.ts).
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, ChevronDown, HeartPulse, Lightbulb, Loader2, Minus, RefreshCw } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ChevronDown, HeartHandshake, HeartPulse, Minus, ShieldAlert, Sprout, type LucideIcon } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import SalesAdminHeader from "@/components/admin/sales/SalesAdminHeader";
+import MoneyLine from "@/components/owner-payouts/MoneyLine";
+import SalesCard, { Dot, Meter, Note, SalesLead, Waiting } from "@/components/admin/sales/SalesCard";
+import css from "@/components/admin/sales/sales-card.module.css";
+import pay from "@/components/owner-payouts/owner-payouts.module.css";
 import NextMonthTargets from "@/components/admin/sales/NextMonthTargets";
 
 type Label = "STRONG" | "STEADY" | "NEEDS_SUPPORT" | "AT_RISK";
@@ -39,28 +42,27 @@ type Team = {
 };
 type Data = { teams: Team[]; counts: Record<Label, number> };
 
-const LABEL: Record<Label, { text: string; tone: string; bar: string }> = {
-  STRONG: { text: "Strong", tone: "bg-emerald-50 text-emerald-800", bar: "bg-emerald-500" },
-  STEADY: { text: "Steady", tone: "bg-sky-50 text-sky-800", bar: "bg-sky-500" },
-  NEEDS_SUPPORT: { text: "Needs support", tone: "bg-amber-50 text-amber-800", bar: "bg-amber-500" },
-  AT_RISK: { text: "At risk", tone: "bg-rose-50 text-rose-700", bar: "bg-rose-500" },
-};
-const th = "px-3 py-2.5 text-left text-[11px] font-semibold text-neutral-500";
+const STAGES: Array<{ key: Label; text: string; Icon: LucideIcon; held?: boolean; tone?: "good" | "held" }> = [
+  { key: "AT_RISK", text: "At risk", Icon: ShieldAlert, held: true, tone: "held" },
+  { key: "NEEDS_SUPPORT", text: "Needs support", Icon: HeartHandshake, held: true, tone: "held" },
+  { key: "STEADY", text: "Steady", Icon: Sprout },
+  { key: "STRONG", text: "Strong", Icon: HeartPulse, tone: "good" },
+];
 
 function Trend({ value }: { value: number | null }) {
-  if (value === null) return <span className="text-neutral-400">New</span>;
+  if (value === null) return <>New</>;
   const Icon = value > 2 ? ArrowUpRight : value < -2 ? ArrowDownRight : Minus;
-  const tone = value > 2 ? "text-emerald-700" : value < -20 ? "text-rose-700" : value < -2 ? "text-amber-700" : "text-neutral-500";
-  return <span className={`inline-flex items-center gap-0.5 font-semibold tabular-nums ${tone}`}><Icon className="h-3.5 w-3.5" />{value > 0 ? "+" : ""}{value}%</span>;
+  return <span style={{ display: "inline-flex", alignItems: "center", gap: 3, color: value < -2 ? "#a03a0d" : value > 2 ? "#02665e" : undefined }}><Icon size={14} aria-hidden />{value > 0 ? "+" : ""}{value}%</span>;
 }
 
-const pct = (v: number | null) => (v === null ? <span className="text-neutral-400">Too early</span> : `${v}%`);
+const pct = (v: number | null) => (v === null ? "Too early" : `${v}%`);
 
 export default function AdminSalesTeamHealthPage() {
   const [data, setData] = useState<Data | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
+  const [stage, setStage] = useState<Label | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -76,122 +78,67 @@ export default function AdminSalesTeamHealthPage() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const counts = data?.counts;
+  const counts = data?.counts, teams = data?.teams ?? [];
+  const risk = counts?.AT_RISK ?? 0, support = counts?.NEEDS_SUPPORT ?? 0;
+  // The team to talk to first: the lowest score in the worst group.
+  const worst = teams.filter((t) => t.label === (risk ? "AT_RISK" : "NEEDS_SUPPORT")).sort((a, b) => a.score - b.score)[0];
+  const shown = stage ? teams.filter((t) => t.label === stage) : teams;
 
   return (
-    <div className="w-full min-w-0 space-y-4">
-      <SalesAdminHeader
-        title="Team health"
-        description="How each team is really doing: output per member, conversion, quality, activity and trend. Size never beats quality."
-        metrics={[
-          { label: "Strong", value: counts?.STRONG ?? "–", tone: "good" },
-          { label: "Steady", value: counts?.STEADY ?? "–" },
-          { label: "Needs support", value: counts?.NEEDS_SUPPORT ?? "–", tone: counts?.NEEDS_SUPPORT ? "warn" : "muted" },
-          { label: "At risk", value: counts?.AT_RISK ?? "–", tone: counts?.AT_RISK ? "warn" : "muted" },
-        ]}
-        onRefresh={() => void load()}
-        loading={loading}
-      />
-
-      {error ? <p className="m-0 flex items-start gap-2 rounded-lg border border-solid border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{error}</p> : null}
-
-      <section className="overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white">
-        <div className="flex items-center justify-between border-0 border-b border-solid border-neutral-100 px-4 py-3">
-          <h2 className="m-0 flex items-center gap-1.5 text-sm font-bold text-neutral-900"><HeartPulse className="h-4 w-4" /> Teams, healthiest first</h2>
-          <span className="text-[11px] text-neutral-500">Leads with a team that needs support get one tip a week automatically</span>
-        </div>
-        {loading && !data ? (
-          <div className="flex items-center gap-2 p-5 text-sm text-neutral-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading</div>
-        ) : !data?.teams.length ? (
-          <p className="m-0 p-8 text-center text-sm text-neutral-500">No active teams yet. Appoint a team lead from Sales partners.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] border-collapse">
-              <thead className="bg-neutral-50">
-                <tr>
-                  <th className={`${th} pl-4`}>Team</th>
-                  <th className={th}>Health</th>
-                  <th className={`${th} text-right`}>Per member (last month)</th>
-                  <th className={`${th} text-right`}>Trend</th>
-                  <th className={`${th} text-right`}>Conversion (90 days)</th>
-                  <th className={`${th} text-right`}>Leads active</th>
-                  <th className={`${th} text-right`}>Quality issues</th>
-                  <th className={`${th} text-right`}>Points this month</th>
-                  <th className={`${th} pr-4`}><span className="sr-only">Details</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.teams.map((t) => {
-                  const l = LABEL[t.label];
-                  const expanded = open === t.teamId;
-                  return (
-                    <Fragment key={t.teamId}>
-                      <tr className="border-0 border-t border-solid border-neutral-100 align-top hover:bg-neutral-50/60">
-                        <td className="py-3 pl-4 pr-3">
-                          <p className="m-0 text-[13px] font-semibold text-neutral-900">{t.name}</p>
-                          <p className="m-0 text-[11px] text-neutral-500">Lead {t.lead.name} <span className="font-mono text-neutral-400">{t.lead.agentCode}</span> · {t.members} active</p>
-                        </td>
-                        <td className="px-3 py-3">
-                          <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${l.tone}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{l.text}</span>
-                          <span className="mt-1.5 block h-1 w-24 overflow-hidden rounded-full bg-neutral-100"><span className={`block h-full rounded-full ${l.bar}`} style={{ width: `${t.score}%` }} /></span>
-                          <span className="mt-0.5 block text-[11px] tabular-nums text-neutral-400">Score {t.score}</span>
-                        </td>
-                        <td className="px-3 py-3 text-right text-[13px] font-semibold tabular-nums text-neutral-900">{t.metrics.perMemberLastMonth.toLocaleString("en-US")}</td>
-                        <td className="px-3 py-3 text-right text-[12px]"><Trend value={t.metrics.trendPercent} /></td>
-                        <td className="px-3 py-3 text-right text-[12px] tabular-nums text-neutral-700">
-                          {pct(t.metrics.conversionPercent)}
-                          <span className="block text-[11px] text-neutral-400">{t.metrics.confirmed90d} of {t.metrics.leadsOpened90d} leads</span>
-                        </td>
-                        <td className="px-3 py-3 text-right text-[12px] tabular-nums text-neutral-700">
-                          {pct(t.metrics.activePercent)}
-                          <span className="block text-[11px] text-neutral-400">{t.metrics.staleLeads} stuck of {t.metrics.openLeads}</span>
-                        </td>
-                        <td className={`px-3 py-3 text-right text-[13px] font-semibold tabular-nums ${t.metrics.qualityIssues ? "text-rose-700" : "text-neutral-400"}`}>
-                          {t.metrics.qualityIssues}
-                          {t.metrics.pausedMembers ? <span className="block text-[11px] font-medium text-rose-700">{t.metrics.pausedMembers} paused</span> : null}
-                        </td>
-                        <td className="px-3 py-3 text-right text-[12px] tabular-nums text-neutral-600">{t.metrics.pointsThisMonth.toLocaleString("en-US")}</td>
-                        <td className="py-3 pl-3 pr-4 text-right">
-                          <button type="button" onClick={() => setOpen(expanded ? null : t.teamId)} aria-expanded={expanded}
-                            className="inline-flex h-7 items-center gap-1 rounded-md border border-solid border-neutral-200 bg-white px-2 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-50">
-                            Why <ChevronDown className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
-                          </button>
-                        </td>
-                      </tr>
-                      {expanded ? (
-                        <tr className="bg-neutral-50/70">
-                          <td colSpan={9} className="px-4 pb-4 pt-1">
-                            <div className="grid gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-                              <div className="rounded-md border border-solid border-neutral-200 bg-white px-3 py-2.5">
-                                <p className="m-0 text-[11px] font-semibold text-neutral-500">Reasons</p>
-                                <ul className="m-0 mt-1 list-none space-y-1 p-0">
-                                  {t.reasons.map((r) => <li key={r} className="text-[13px] text-neutral-800">• {r}</li>)}
-                                </ul>
-                              </div>
-                              <div className="rounded-md border border-solid border-amber-200 bg-amber-50 px-3 py-2.5">
-                                <p className="m-0 flex items-center gap-1 text-[11px] font-semibold text-amber-800"><Lightbulb className="h-3.5 w-3.5" /> Tip for the lead this week</p>
-                                <p className="m-0 mt-1 text-[13px] text-amber-950">{t.tip || "Nothing pressing. Keep the team's pace."}</p>
-                              </div>
-                            </div>
-                            <p className="m-0 mt-2 text-[11px] text-neutral-400">
-                              Per member before: {t.metrics.perMemberBefore ?? "not enough history"} · the score weighs output 40, conversion 20, activity 20 and quality 20.
-                            </p>
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+    <div className="w-full min-w-0">
+      <SalesCard title="Team health" says="Counted per member, so a big team never beats a good one." onRefresh={() => void load()} loading={loading}>
+        <Note text={error} bad />
+        {!data ? (loading ? <Waiting label="Loading teams" /> : null) : (
+          <>
+            <SalesLead label="Teams" big={risk ? `${risk} at risk` : support ? `${support} ${support === 1 ? "needs" : "need"} support` : teams.length ? "All doing well" : "No teams yet"} warm={Boolean(worst)}
+              says={worst ? `${worst.name}: ${worst.reasons[0] ?? "the lowest score now"}` : teams.length ? "Every team is steady or strong." : "Appoint a team lead from Sales partners."}>
+              {worst ? <button type="button" className={pay.go} onClick={() => { setStage(null); setOpen(worst.teamId); }}>See why</button> : null}
+            </SalesLead>
+            <MoneyLine label="Teams by health" open={stage} onOpen={setStage} stops={STAGES.map(({ key, text, Icon, held }) => ({ key, label: text, Icon, amount: counts?.[key] ?? 0, count: counts?.[key] ?? 0, held, strong: key === "STRONG" }))} />
+            {teams.length ? (
+              <section className={pay.part} aria-label="Teams">
+                <div className={css.bar}><h2>{stage ? STAGES.find((s) => s.key === stage)?.text : "Healthiest first"}</h2>{stage ? <button type="button" onClick={() => setStage(null)}>Show every team</button> : null}</div>
+                <div className={css.scroll} data-sheet>
+                  <table>
+                    <thead><tr><th>Team</th><th>Health</th><th data-num>Points each, last month</th><th data-num>Trend</th><th data-num>Leads won, 90 days</th><th data-num>Leads moving</th><th data-num>Quality issues</th><th data-num>Points this month</th><th><span className="sr-only">Why</span></th></tr></thead>
+                    <tbody>
+                      {shown.map((t) => {
+                        const label = STAGES.find((s) => s.key === t.label), expanded = open === t.teamId, toggle = () => setOpen(expanded ? null : t.teamId), m = t.metrics;
+                        return (
+                          <Fragment key={t.teamId}>
+                            <tr data-open-row onClick={toggle}>
+                              <td data-wide><b>{t.name}</b><small>{t.lead.name} leads {t.members} active</small></td>
+                              <td data-name="Health"><Dot tone={label?.tone}>{label?.text ?? t.label}</Dot><Meter percent={t.score} held={label?.held} /><small>{t.score} of 100</small></td>
+                              <td data-num data-name="Points each, last month"><b>{m.perMemberLastMonth.toLocaleString("en-US")}</b></td>
+                              <td data-num data-name="Trend"><Trend value={m.trendPercent} /></td>
+                              <td data-num data-name="Leads won, 90 days">{pct(m.conversionPercent)}<small>{m.confirmed90d} of {m.leadsOpened90d}</small></td>
+                              <td data-num data-name="Leads moving">{pct(m.activePercent)}<small data-bad={m.staleLeads > 0 || undefined}>{m.staleLeads} stuck of {m.openLeads}</small></td>
+                              <td data-num data-name="Quality issues" data-bad={m.qualityIssues > 0 || undefined}>{m.qualityIssues}{m.pausedMembers ? <small data-bad>{m.pausedMembers} paused</small> : null}</td>
+                              <td data-num data-name="Points this month">{m.pointsThisMonth.toLocaleString("en-US")}</td>
+                              <td><button type="button" className={css.fold} aria-expanded={expanded} aria-label={`Why ${t.name} is ${label?.text.toLowerCase()}`} onClick={(e) => { e.stopPropagation(); toggle(); }}><ChevronDown aria-hidden /></button></td>
+                            </tr>
+                            {expanded ? (
+                              <tr data-inside><td colSpan={9}>
+                                <div className={css.why}>
+                                  <div><h3>Why</h3><ul>{t.reasons.map((r) => <li key={r}>{r}</li>)}</ul></div>
+                                  <div><h3>Tip for the lead this week</h3><p>{t.tip || "Nothing pressing. Keep the team's pace."}</p></div>
+                                  <p>Points each the month before: {m.perMemberBefore ?? "not enough history"}. The score counts points 40, leads won 20, leads moving 20 and quality 20.</p>
+                                </div>
+                              </td></tr>
+                            ) : null}
+                          </Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <p className={css.foot}>A lead whose team needs support gets one tip a week by itself. A team with a paused member or a flagged visit cannot win Top team.</p>
+              </section>
+            ) : null}
+          </>
         )}
-        <p className="m-0 flex items-center gap-1.5 border-0 border-t border-solid border-neutral-100 px-4 py-2.5 text-[11px] text-neutral-400">
-          <RefreshCw className="h-3 w-3" /> Worked out live from verified results. A team with a paused member or a flagged visit cannot win Top team.
-        </p>
-      </section>
-
-      <NextMonthTargets />
+        <NextMonthTargets />
+      </SalesCard>
     </div>
   );
 }

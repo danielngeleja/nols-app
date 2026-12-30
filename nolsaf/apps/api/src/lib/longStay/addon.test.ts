@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addonLivingRulesRefusal, addonRoomRefusal, reviewAddon, saveAddon, submitAddon, turnOffAddon, updateAddonSettings, withdrawAddon } from "./addon.js";
 import { monthlyChecks } from "./inspection.js";
 import { livingRulesFor } from "./offerService.js";
-import { termsToRow, validateRentalMode } from "./listing.js";
+import { furnishingInventoryRefusal, termsToRow, validateRentalMode } from "./listing.js";
 import { addonContext, addonLineFor, addonLines, monthlyPriorityRefusal, termsForLine } from "./leaseBlock.js";
 
+// The terms below say "furnished", so every sample home supplies its beds.
 const ROOMS = [
-  { code: "Studio", roomType: "Studio", rooms: 3, bookingMode: "ROOM" },
-  { code: "Penthouse", roomType: "Penthouse", rooms: 1, bookingMode: "ROOM" },
+  { code: "Studio", roomType: "Studio", rooms: 3, bookingMode: "ROOM", beds: { queen: 1 } },
+  { code: "Penthouse", roomType: "Penthouse", rooms: 1, bookingMode: "ROOM", beds: { king: 1 } },
 ];
 const WHOLE = [{ code: "Apartment", roomType: "Apartment", rooms: 1, bookingMode: "ENTIRE_UNIT" }];
 
@@ -112,10 +113,35 @@ describe("saveAddon", () => {
   });
 });
 
+describe("what furnished, semi-furnished and unfurnished promise", () => {
+  const home = (...bedrooms: any[]) => [{ code: "A", bookingMode: "ENTIRE_UNIT", bedrooms }], bed = { beds: { queen: 1 } }, bare = { beds: {} };
+  it("wants a bed in every bedroom of a furnished home", () => {
+    expect(furnishingInventoryRefusal(home(bed, bed), "FURNISHED")).toBeNull();
+    expect(furnishingInventoryRefusal(home(bed, bare), "FURNISHED")).toMatch(/every bedroom/);
+  });
+  it("wants something supplied in a semi-furnished home, and no beds in an unfurnished one", () => {
+    expect(furnishingInventoryRefusal(home(bed, bare), "SEMI")).toBeNull();
+    expect(furnishingInventoryRefusal(home(bare), "SEMI")).toMatch(/at least one/);
+    expect(furnishingInventoryRefusal([{ ...home(bare)[0], otherAmenities: ["Refrigerator"] }], "SEMI")).toBeNull();
+    expect(furnishingInventoryRefusal(home(bare), "UNFURNISHED")).toBeNull();
+    expect(furnishingInventoryRefusal(home(bed), "UNFURNISHED")).toMatch(/cannot list supplied beds/);
+  });
+  it("looks only at the rooms let by the month", () => {
+    const two = [home(bed)[0], { ...home(bare)[0], code: "B" }];
+    expect(furnishingInventoryRefusal(two, "FURNISHED", ["A"])).toBeNull();
+    expect(furnishingInventoryRefusal(two, "FURNISHED", ["B"])).toMatch(/every bedroom/);
+  });
+  it("stops a furnished add-on with no beds before anything is saved", async () => {
+    const { db, current } = fakeDb(), empty = { ...property, roomsSpec: ROOMS.map(({ beds: _beds, ...room }) => room) };
+    await expect(saveAddon(db, empty, 3, { terms: TERMS, roomCode: "Studio", maxLeases: 1, turnoverDays: 2, monthlyPriority: false })).rejects.toThrow(/every bedroom/);
+    expect(current()).toBeNull();
+  });
+});
+
 describe("several unit types let by the month", () => {
   const TYPES = [
-    { code: "ThreeBed", roomType: "3-bedroom apartment", rooms: 4, bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT" },
-    { code: "TwoBed", roomType: "2-bedroom apartment", rooms: 2, bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT" },
+    { code: "ThreeBed", roomType: "3-bedroom apartment", rooms: 4, bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT", bedrooms: [{ beds: { king: 1 } }, { beds: { queen: 1 } }, { beds: { twin: 2 } }] },
+    { code: "TwoBed", roomType: "2-bedroom apartment", rooms: 2, bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT", bedrooms: [{ beds: { king: 1 } }, { beds: { twin: 2 } }] },
   ];
   const listing = { ...property, roomsSpec: TYPES };
   const both = { terms: TERMS, rooms: [{ roomCode: "ThreeBed", maxLeases: 4, monthlyRent: 1_500_000 }, { roomCode: "TwoBed", maxLeases: 2, monthlyRent: null }], roomCode: null, maxLeases: 1, turnoverDays: 2, monthlyPriority: false };

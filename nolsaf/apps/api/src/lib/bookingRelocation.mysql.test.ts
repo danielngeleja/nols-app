@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { PrismaMariaDb } from "@prisma/adapter-mariadb";
-import { caseAction, caseHistory, changeCase, inspectReplacement, nearby } from "./bookingRelocation.js";
+import { caseAction, caseHistory, changeCase, pickPlace } from "./bookingRelocation.js";
 
 vi.mock("@nolsaf/prisma", () => ({ prisma: {} }));
 vi.mock("./bookingCodeService.js", () => ({ sendBookingCodeNotification: vi.fn() }));
@@ -46,7 +46,8 @@ it.runIf(process.env.RELOCATION_MYSQL_TEST === "1")(
                   latitude: -6.8,
                   longitude: 39.2,
                   totalBedrooms: 2,
-                  services: { commissionPercent: 0 },
+                  services: { commissionPercent: 10 },
+                  regionName: "DAR-ES-SALAAM",
                 },
               });
             const source = await property(first.id, 100000),
@@ -56,11 +57,11 @@ it.runIf(process.env.RELOCATION_MYSQL_TEST === "1")(
               data: {
                 description: "Garden hotel",
                 roomsSpec: [
-                  { code: "Double", roomType: "Double", pricePerNight: 110000, roomsCount: 1 },
+                  { code: "Double", roomType: "Double", pricePerNight: 90000, roomsCount: 1 },
                   {
                     code: "Suite",
                     roomType: "Suite",
-                    pricePerNight: 120000,
+                    pricePerNight: 100000,
                     roomsCount: 1,
                     beds: { king: 1 },
                     roomImages: ["https://example.com/suite.jpg"],
@@ -94,7 +95,8 @@ it.runIf(process.env.RELOCATION_MYSQL_TEST === "1")(
             });
             await db.checkinCode.create({ data: { bookingId: b.id, code: tag.slice(0, 12), codeHash: tag } });
             const req = { user: { id: admin.id, role: "ADMIN" }, headers: {} } as any;
-            const act = (body: unknown) => changeCase(db, req, b.id, caseAction.parse(body));
+            const checker = await person("ADMIN"), other = { ...req, user: { id: checker.id, role: "ADMIN" } } as any;
+            const act = (body: unknown, who = req) => changeCase(db, who, b.id, caseAction.parse(body), [], { code: true });
             await act({
               action: "OPEN",
               version: b.updatedAt.toISOString(),
@@ -105,19 +107,13 @@ it.runIf(process.env.RELOCATION_MYSQL_TEST === "1")(
             const caseId = (await history()).id;
             await act({ action: "SEARCH", caseId, revision: 0 });
             await expect(act({ action: "CLOSE", caseId, revision: 0, note: "Old view" })).rejects.toThrow(/changed/);
-            const query = { guests: 1, children: 0, radius: 5 };
-            const { options } = await nearby(db, b.id, { ...query, q: target.title, page: 0 });
-            expect(options).toHaveLength(2);
-            const detail = await inspectReplacement(db, b.id, target.id, { ...query, q: target.title, page: 0 });
-            expect(detail.description).toBe("Garden hotel");
-            expect(detail.rooms.map((room) => room.roomCode)).toEqual(["Double", "Suite"]);
-            expect(detail.rooms[1]).toMatchObject({
-              beds: "1 King",
-              photos: ["https://example.com/suite.jpg"],
-              amenities: ["Balcony"],
-            });
-            const { propertyId, ownerId, roomCode, listTotal, ownerNet } = detail.rooms[1];
-            const offer = { action: "OFFER", caseId, ...query, propertyId, ownerId, roomCode, listTotal, ownerNet };
+            const query = { guests: 1, children: 0 };
+            // The cheaper Double fits 80% to 120% of the 100,000 paid; the Suite is dearer.
+            const found = await pickPlace(db, b.id, query);
+            expect(found).toMatchObject({ propertyId: target.id, roomCode: "Double", refund: 1000, radius: 3 });
+            expect(await pickPlace(db, b.id, query, [target.id])).toBeNull();
+            const suite = { roomCode: "Suite", listTotal: 110000, ownerNet: 95454.54 };
+            const offer = { action: "OFFER", caseId, ...query, radius: 3, propertyId: target.id, ownerId: second.id, ...suite };
             await act({ ...offer, revision: 1 });
             await act({
               action: "RESPOND",
@@ -134,20 +130,23 @@ it.runIf(process.env.RELOCATION_MYSQL_TEST === "1")(
             const reply = { action: "RESPOND", caseId, offerId, accepted: true, note: "Approved on call" };
             await act({ ...reply, party: "OWNER", revision: 4 });
             await act({ ...reply, party: "GUEST", revision: 5 });
-            await act({ action: "CONFIRM", caseId, offerId, revision: 6 });
-            await act({ action: "REVIEW", caseId, revision: 7, finding: "UNJUSTIFIED", note: "Evidence reviewed" });
+            // The first owner has not answered: another admin has to check before the guest leaves.
+            await act({ action: "VOUCH", caseId, revision: 6, note: "Called both of them" }, other);
+            await act({ action: "CONFIRM", caseId, offerId, revision: 7 });
+            await expect(act({ action: "REVIEW", caseId, revision: 8, finding: "UNJUSTIFIED", note: "Mine" })).rejects.toThrow(/another admin/);
+            await act({ action: "REVIEW", caseId, revision: (await history()).revision, finding: "UNJUSTIFIED", note: "Evidence reviewed" }, other);
             await act({
               action: "RECONCILE",
               caseId,
-              revision: 8,
-              compensation: 0,
-              recovery: 0,
+              revision: (await history()).revision,
               note: "No adjustment",
-            });
+            }, other);
             const saved = await history();
             expect(saved).toMatchObject({ active: null, status: "RELOCATED", unjustifiedCount: 1 });
             expect(saved.offers.map((o) => o.status)).toEqual(["CONFIRMED", "OWNER_DECLINED"]);
-            expect(Number(saved.settlement?.difference)).toBe(20000);
+            expect(Number(saved.settlement?.difference)).toBe(10000);
+            expect(Number(saved.settlement?.compensation)).toBe(4545.45);
+            expect(Number(saved.settlement?.recovery)).toBe(9090.91);
             expect(Number(saved.settlement?.guestDue)).toBe(0);
             expect(saved.settlement?.reconciledAt).toBeInstanceOf(Date);
             const moved = await db.booking.findUniqueOrThrow({
@@ -160,6 +159,7 @@ it.runIf(process.env.RELOCATION_MYSQL_TEST === "1")(
             expect(moved.invoices[0]).toMatchObject({
               id: inv.id,
               ownerId: second.id,
+              netPayable: expect.objectContaining({}),
               paymentRef: tag,
               paymentEvents: [{ eventId: tag }],
             });

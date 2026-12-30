@@ -153,7 +153,7 @@ const names: Record<string, string> = {
   AWAITING_CLIENT: "Awaiting client response",
   RESOLVED: "Resolved"
 };
-const text = (v: string) => v.startsWith("EXTRA_REFUND_") ? "Additional payment refund" : names[v] || v.toLowerCase().replace(/_/g, " ");
+export const text = (v: string) => v.startsWith("EXTRA_REFUND_") ? "Additional payment refund" : names[v] || v.toLowerCase().replace(/_/g, " ");
 const when = (v: string) => new Date(v).toLocaleString("en-GB", {
   timeZone: "Africa/Dar_es_Salaam",
   day: "numeric",
@@ -472,7 +472,7 @@ export function BookingDetails({
     {b.paidAt&&audience!=="sales"&&<Link className={s.textLink} href={`${audience==="owner"?"/owner/properties/events":audience==="admin"?"/admin/event-hire":"/account/event-requests"}/payments/${encodeURIComponent(b.reference)}`} target="_blank" rel="noopener noreferrer"><FileText size={14}/>Print payment confirmation<ArrowRight size={13}/></Link>}
     {audience==="admin"&&b.paymentReference&&<p className={s.help}>Provider payment reference: {b.paymentReference}{b.providerTransactionId?` · Transaction: ${b.providerTransactionId}`:" · No verified collection yet"}</p>}
     {audience==="admin"&&(b.ownerContact||b.clientContact)&&<div className={s.moneyBreakdown}>{[{label:"Owner contact",person:b.ownerContact},{label:"Client contact",person:b.clientContact}].map(({label,person})=><div key={label}><span>{label}</span><strong>{person?.fullName||person?.name||"NoLSAF account"}</strong><small>{person?.phone||person?.email||"No verified contact available"}</small></div>)}</div>}
-    <div className={s.moneyBreakdown}><div><span>Client total</span><strong>{tsh(b.total)}</strong><small>{b.paidAt ? `Payment verified ${when(b.paidAt)}` : text(b.checkoutStatus)}</small></div><div><span>Refundable security deposit</span><strong>{tsh(b.deposit)}</strong><small>{text(b.depositStatus)}</small></div>{b.ownerDue !== undefined && <div><span>Venue earnings after fees</span><strong>{tsh(b.ownerDue)}</strong><small>{text(b.payoutStatus)}</small></div>}</div>
+    <div className={s.moneyBreakdown}><div><span>{audience === "customer" ? (b.paidAt ? "You paid" : "Total") : "Client total"}</span><strong>{tsh(b.total)}</strong><small>{b.paidAt ? `Payment verified ${when(b.paidAt)}` : text(b.checkoutStatus)}</small></div><div><span>Refundable security deposit</span><strong>{tsh(b.deposit)}</strong><small>{text(b.depositStatus)}</small></div>{b.ownerDue !== undefined && <div><span>Venue earnings after fees</span><strong>{tsh(b.ownerDue)}</strong><small>{text(b.payoutStatus)}</small></div>}</div>
     <p className={s.help}>Condition claims can be submitted within 48 hours after the event ends, by {when(b.claimDeadline)}. A disputed deposit stays on hold for independent review.</p>
     {b.cancellationRequestedAt && <p className={s.warning}>Cancellation or service review requested: {b.cancellationReason}. Settlement is on hold.</p>}
     {b.venueRef && audience === "owner" && <Link className={s.textLink} href={`/owner/properties/${encodeURIComponent(b.venueRef)}/events`}><LockKeyhole size={13} />Approved venue details</Link>}

@@ -1,0 +1,35 @@
+.card { width: 100%; }
+.me { display: flex; align-items: center; gap: 13px; min-width: 0; } .me > div { min-width: 0; } .me > .beside { margin-left: auto; } .me h1 { overflow-wrap: anywhere; } .says { margin-top: 1px; color: #566b65; } .says p { margin: 0; }
+.acts { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; align-self: center; }
+
+/* The trips at a stop, hanging on one line. */
+.trips { margin: 0; padding: 4px 20px 12px; list-style: none; } .trips li { position: relative; display: flex; align-items: center; gap: 12px; padding: 8px 0; } .trips li + li::before { position: absolute; top: -9px; left: 20px; width: 2px; height: 18px; background: #cfe2dc; content: ""; }
+.trips :is(img, i) { position: relative; display: grid; flex: none; width: 42px; height: 42px; place-items: center; border: 2px solid #cfe2dc; border-radius: 50%; background: #eef4f1; object-fit: cover; color: #02665e; } .trips i svg { width: 18px; height: 18px; }
+.trips p { flex: 1; min-width: 0; margin: 0; } .trips b { display: block; overflow: hidden; color: #063f3a; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; } .trips p span { color: #566b65; font-size: 12px; }
+.trips em { flex: none; margin-right: 12px; color: #40564f; font-style: normal; } .trips em[data-warm] { color: #8a4526; font-weight: 600; }
+.trips a { display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 32px; padding: 5px 11px; border: 1px solid #a9cfc3; border-radius: 7px; background: #fff; color: #02665e; font-weight: 600; text-decoration: none; white-space: nowrap; } .trips a:hover { border-color: #02665e; background: #f1f8f5; } .trips a[data-main] { border-color: #02665e; background: #02665e; color: #fff; } .trips a svg { width: 14px; height: 14px; }
+
+@media (max-width: 760px) { .me { flex-wrap: wrap; } .me > .beside { width: 100%; margin: 0; } .acts { width: 100%; } .acts > * { flex: 1 1 auto; } .trips { padding: 4px 14px 10px; } .trips em { display: none; } .trips a:not(:last-child) { display: none; } }
+
+/* The guest's own details on the line, and the one that is open below it. */
+.details { padding-top: 16px; } .details > i:first-child { top: 33px; } .details button { min-width: 0; } .details button > i { position: relative; } .details button > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.details em { position: absolute; right: -6px; bottom: -4px; display: grid; width: 16px; height: 16px; place-items: center; border: 2px solid #fff; border-radius: 50%; background: #02665e; color: #fff; } .details em svg { width: 9px; height: 9px; stroke-width: 4; }
+.detail { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-height: 68px; margin: 2px 20px 18px; padding: 12px 14px; border: 1px solid #cfe2dc; border-radius: 8px; background: #f7fbf9; color: #566b65; } .detail[data-warm] { border-color: #f0d3bf; background: #fdf8f4; }
+.detail > div { flex: 1 1 240px; min-width: 0; } .detail :is(label, span) { display: block; font-size: 12px; } .detail b { display: block; overflow-wrap: anywhere; color: #063f3a; font-size: 15px; font-weight: 600; }
+.detail input { box-sizing: border-box; width: 100%; height: 40px; margin: 4px 0 0; padding: 0 12px; border: 1px solid #a9cfc3; border-radius: 7px; background: #fff; color: #063f3a; font: inherit; font-size: 14px; font-weight: 600; } .detail > .short { flex: 0 1 auto; } .detail > .short ~ button { margin-bottom: 28px; } .detail > .field { flex: 0 1 480px; } .detail input::placeholder { color: #7a8d87; font-weight: 400; } .detail input:focus { border-color: #02665e; outline: 2px solid #dff2ec; }
+.detail > button { align-self: flex-end; }
+@media (max-width: 760px) { .details { padding-top: 14px; } .details > i:first-child { top: 31px; } .details button > span { display: none; } .detail { margin: 2px 14px 14px; } .detail > button, .detail > .short ~ button { flex: 1 1 auto; margin-bottom: 0; } .detail > :is(.short, .field) { flex: 1 1 100%; } }
+
+/* A line that opens, or leads to its own page. */
+.fold { display: flex; flex-wrap: wrap; width: 100%; align-items: center; gap: 4px 12px; margin: 0; padding: 13px 20px; border: 0; border-radius: 0 0 8px 8px; background: none; color: #566b65; font: inherit; text-align: left; text-decoration: none; cursor: pointer; } .fold:hover { background: #f7fbf9; }
+.fold b { color: #063f3a; font-size: 14px; font-weight: 600; } .fold span[data-warm] { color: #8a4526; font-weight: 600; } .fold svg { flex: none; width: 16px; height: 16px; color: #02665e; } .fold > svg:last-child { margin-left: auto; color: #6f837d; transition: transform .2s; } .fold[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.talk { margin: 0; padding: 0 20px 14px 48px; list-style: none; } .talk li { padding: 10px 0; } .talk li + li { border-top: 1px solid #edf3f1; } .talk p { margin: 3px 0 0; color: #40564f; white-space: pre-wrap; overflow-wrap: anywhere; } .talk b { color: #063f3a; font-weight: 600; } .talk header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; } .talk header span { color: #566b65; font-size: 12px; } .talk header span[data-warm] { color: #8a4526; }
+.talk blockquote { margin: 7px 0 0; padding: 9px 12px; border-radius: 7px; background: #f1f8f5; color: #10221f; white-space: pre-wrap; overflow-wrap: anywhere; } .talk a { color: #02665e; font-weight: 600; }
+.act { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; margin: 0; padding: 5px 12px; border: 1px solid #a9cfc3; border-radius: 7px; background: #fff; color: #02665e; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; } .act:hover { border-color: #02665e; background: #f1f8f5; } .act svg { width: 14px; height: 14px; }
+.names a { color: inherit; text-decoration: none; } .names a:hover { color: #02665e; text-decoration: underline; }
+@media (max-width: 760px) { .fold { padding: 12px 14px; } .fold > span { order: 3; flex: 1 1 100%; padding-left: 28px; } .talk { padding: 0 14px 12px; } }
+
+/* A list or form with its own rows, kept inside the card's margins. */
+.inside { padding: 0 20px 14px; } .inside:empty { display: none; } .inside header > h2 { margin: 12px 0 0; color: #063f3a; font-size: 16px; font-weight: 600; letter-spacing: 0; } .good { margin: 0; padding: 8px 20px; background: #e3f3ed; color: #063f3a; }
+.record { grid-column: 1 / -1; margin-top: 6px; padding: 14px 16px; border: 1px solid #cfe2dc; border-radius: 8px; background: #fbfdfc; } .act[aria-expanded="true"] svg { transform: rotate(180deg); }
+@media (max-width: 760px) { .inside { padding: 0 14px 12px; } .good { padding: 8px 14px; } .record { padding: 12px; } }

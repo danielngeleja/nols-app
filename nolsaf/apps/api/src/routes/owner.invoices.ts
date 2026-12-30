@@ -1,3 +1,4 @@
+import { agreedStay } from "../lib/agreedStay.js";
 import { Router } from "express";
 import type { Request, Response, RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
@@ -155,6 +156,8 @@ router.post("/from-booking", async (req, res) => {
     const invoiceNumber = makeInvoiceNumber(booking.id, booking.code!.id);
     const commissionPercent = await getEffectiveCommissionPercent((booking.property as any)?.services);
     const ownerPayout = resolveOwnerPayoutAmount({
+      // A moved guest: the payout agreed at the move.
+      netPayable: (await agreedStay(booking.id))?.ownerNet,
       invoiceNumber,
       invoiceTotal: accommodationGross,
       bookingTotalAmount: booking.totalAmount,

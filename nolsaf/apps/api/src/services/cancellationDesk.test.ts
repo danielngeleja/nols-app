@@ -11,7 +11,7 @@ const tour = (id: number, status: string) => ({ id, status, resolutionAmount: 90
 const desk = (ask: any = {}) => cancellationDesk({ cancellationRequest: { findMany: async () => [stay(1, "REFUND_PENDING", { refundAmount: 813_234 }), stay(2, "SUBMITTED"), stay(3, "REFUNDED"), stay(4, "NEED_INFO")] }, tourCase: { findMany: async () => [tour(5, "APPROVED"), tour(6, "WITHDRAWN")] } }, { size: 10, ...ask });
 
 describe("the guest's payment behind a refund", () => {
-  const db = (bills: any[], event: any = null) => ({ invoice: { findMany: vi.fn(async () => bills) }, paymentEvent: { findFirst: vi.fn(async () => event) } });
+  const db = (bills: any[], event: any = null, moves: any[] = []) => ({ bookingRelocation: { findMany: vi.fn(async () => moves) }, invoice: { findMany: vi.fn(async () => bills) }, paymentEvent: { findFirst: vi.fn(async () => event) } });
   it("never reads the owner's payout claim", async () => {
     const fake = db([{ total: 100, status: "PAID", paymentRef: "ref", paymentMethod: "BANK", receiptNumber: null, paidAt: null }]);
     expect(await guestPayment(fake, 1)).toMatchObject({ paid: 100, proved: true, reference: "ref", method: "BANK" });
@@ -21,6 +21,10 @@ describe("the guest's payment behind a refund", () => {
     const bills = [{ total: 5, status: "CANCELED", paymentRef: null }, { total: 100, status: "CUSTOMER_PAID", paymentRef: null }];
     expect(await guestPayment(db(bills), 1)).toMatchObject({ paid: 100, proved: false });
     expect(await guestPayment(db(bills, { eventId: "ev", provider: "AZAMPAY", createdAt: at(1) }), 1)).toMatchObject({ paid: 100, proved: true, reference: "ev", method: "AZAMPAY" });
+  });
+  it("does not refund twice what a moved guest already gets back", async () => {
+    const moves = [{ bookingId: 1, settlement: { paid: 100, agreedTotal: 80, estimatedOwnerNet: 72, reconciledAt: null } }];
+    expect(await guestPayment(db([{ total: 100, status: "PAID", paymentRef: "ref" }], null, moves), 1)).toMatchObject({ paid: 80 });
   });
   it("works out the refund and leaves old and free cancellations without charges", () => {
     expect([refundFor(813_234, 100), refundFor(99.99, 50), refundFor(100, null)]).toEqual([813_234, 50, 0]);

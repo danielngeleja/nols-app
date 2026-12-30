@@ -38,6 +38,9 @@ export function notificationDestination(meta: Record<string, unknown>): Destinat
   if (/^bk_[A-Za-z0-9_-]{22}$/.test(bookingReference) && ["booking_created", "invoice_paid", "cancellation_reviewing", "cancellation_processing", "cancellation_refunded", "cancellation_rejected", "booking_cancelled_by_guest", "booking_moved_here"].includes(kind)) {
     return { href: `/owner/bookings/checked-in/${bookingReference}`, label: "View booking" };
   }
+  if (["booking_move_check", "booking_move_asked"].includes(kind) && /^bk_[A-Za-z0-9_-]{22}$/.test(bookingReference)) {
+    return { href: `/owner/move/${bookingReference}`, label: "Answer now" };
+  }
   const propertyId = id(meta.propertyId);
   if (propertyId && ["property_submitted", "property_approved", "property_rejected", "property_suspended", "property_unsuspended"].includes(kind)) {
     return { href: `/owner/properties/${propertyId}`, label: "View property" };

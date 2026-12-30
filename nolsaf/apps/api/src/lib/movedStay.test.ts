@@ -27,7 +27,7 @@ describe("the code a move closed", () => {
   });
   it("shows the guest the last place only", async () => {
     const at = new Date();
-    const seen = await movedFrom([7], db([{ bookingId: 7, fromTitle: "First", closedAt: at }, { bookingId: 7, fromTitle: "Second", closedAt: at }], []));
-    expect(seen.get(7)).toEqual({ title: "Second", at });
+    const seen = await movedFrom([7], db([{ bookingId: 7, fromTitle: "First", closedAt: at }, { bookingId: 7, fromTitle: "Second", closedAt: at, settlement: { paid: 100, agreedTotal: 80, reconciledAt: null } }], []));
+    expect(seen.get(7)).toEqual({ title: "Second", at, back: 20, backSent: false });
   });
 });

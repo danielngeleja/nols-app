@@ -189,6 +189,9 @@ export const SECURITY_EVENTS: Record<string, SecurityEventDef> = {
   SECURITY_RELEASE_WINDOW_OPENED: ev("PLATFORM", "notice", "admin"),
   SECURITY_RELEASE_WINDOW_CLOSED: ev("PLATFORM", "info", "admin"),
 
+  // Someone looked at the whole number a refund goes back to
+  REFUND_DESTINATION_VIEW: ev("MONEY_DESTINATION", "notice", "admin"),
+
   // Audit integrity (S4)
   AUDIT_CHAIN_VERIFIED: ev("PLATFORM", "info", "instance"),
   AUDIT_CHAIN_ANCHORED: ev("PLATFORM", "info", "instance"),

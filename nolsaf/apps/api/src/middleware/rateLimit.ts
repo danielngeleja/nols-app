@@ -213,10 +213,10 @@ export const limitPublicTrustChannelVerify = rateLimit({
 // falls back to IP for unauthenticated traffic (should not reach here in practice).
 export const limitCancellationLookup = rateLimit({
   windowMs: 60 * 60_000,     // 1-hour sliding window
-  limit: 4,                  // max 4 failed attempts per user per hour
+  limit: 4,                  // max 4 wrong codes per user per hour
   standardHeaders: true,     // RateLimit-* headers (RFC 6585)
   legacyHeaders: false,
-  skipSuccessfulRequests: false, // count every attempt, success or failure
+  skipSuccessfulRequests: true, // a guest opening their own booking is not guessing
   message: { error: "Too many code validation attempts. You are locked out for 1 hour." },
   keyGenerator: (req) => {
     const userId = (req as any)?.user?.id;
@@ -249,9 +249,10 @@ export const limitCancellationSubmit = rateLimit({
 // Rate limiter for cancellation messages (prevents spam messaging)
 export const limitCancellationMessages = rateLimit({
   windowMs: 60_000, // 1 minute
-  limit: 10, // 10 messages per minute per IP
+  limit: 10, // 10 messages per minute per person: one hotel network is many guests
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: (req) => `cancel-message:${(req as any)?.user?.id || req.ip || req.socket?.remoteAddress || "unknown"}`,
   message: { error: "Too many messages. Please wait a moment before sending another message." },
 });
 

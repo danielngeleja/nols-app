@@ -186,3 +186,8 @@ export default function AccountPopup({ kind, data, onClose, onDone }: Props) {
     </dialog>
   );
 }
+
+/** Adding, verifying or changing an email or phone, for any account. */
+export function ContactPopup({ field, me, onClose, onDone }: { field: "email" | "phone"; me: Pick<AdminProfile["me"], "email" | "phone" | "emailVerifiedAt" | "phoneVerifiedAt">; onClose: () => void; onDone: Props["onDone"] }) {
+  return <AccountPopup kind={field} data={{ me } as AdminProfile} onClose={onClose} onDone={onDone} />;
+}

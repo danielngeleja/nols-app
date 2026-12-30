@@ -8,13 +8,12 @@ import {
   Building2,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   ChevronsUpDown,
   ChevronUp,
   Clock3,
   FileSignature,
+  CircleSlash,
   Inbox,
-  Layers3,
   Loader2,
   Lock,
   Mail,
@@ -28,11 +27,16 @@ import {
   XCircle,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import SalesAdminHeader from "@/components/admin/sales/SalesAdminHeader";
+import MoneyLine from "@/components/owner-payouts/MoneyLine";
+import SalesCard, { Dot, Find, Meter, Note, SalesLead, Waiting } from "@/components/admin/sales/SalesCard";
+import css from "@/components/admin/sales/sales-card.module.css";
+import pay from "@/components/owner-payouts/owner-payouts.module.css";
 import LeadVisitEvidence from "@/components/admin/sales/LeadVisitEvidence";
 import SalesPartnerPicker, { type PickedPartner } from "@/components/admin/sales/SalesPartnerPicker";
 import SalesPager from "@/components/sales/SalesPager";
 
+type Stop = "queue" | "VERIFIED" | "DISPUTED" | "ACTIVE" | "ENDED";
+const ENDED = ["REVOKED", "LAPSED"];
 type AttrSort = "property" | "product" | "stage" | "owner" | "partner" | "ends";
 /** Work first: what needs an admin sorts to the top. */
 const STAGE_ORDER: Record<string, number> = { VERIFIED: 0, DISPUTED: 1, ACTIVE: 2, REVOKED: 3 };
@@ -140,15 +144,15 @@ function ownerAnswer(confirmation: Attribution["ownerConfirmation"]) {
 }
 
 const fieldClass =
-  "min-h-10 w-full min-w-0 rounded-lg border border-solid border-neutral-200 bg-white px-3 text-sm text-neutral-900 outline-none transition placeholder:text-neutral-400 hover:border-neutral-300 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100";
+  "box-border min-h-10 w-full min-w-0 rounded-lg border border-solid border-[#a9cfc3] bg-white px-3 text-sm [font-family:inherit] text-neutral-900 outline-none transition placeholder:text-neutral-400 hover:border-neutral-300 focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100";
 const primaryButton =
-  "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-solid border-emerald-700 bg-emerald-700 px-4 text-sm font-semibold text-white transition hover:border-emerald-800 hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-45";
+  "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-solid border-[#02665e] bg-[#02665e] px-4 text-sm font-semibold text-white [font-family:inherit] transition hover:bg-[#02544d] disabled:cursor-not-allowed disabled:opacity-45";
 const secondaryButton =
-  "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-solid border-neutral-200 bg-white px-4 text-sm font-semibold text-neutral-700 transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-45";
+  "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-solid border-neutral-200 bg-white px-4 text-sm font-semibold text-neutral-700 [font-family:inherit] transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-45";
 
 // Attribution stages. Classes spelled out for Tailwind.
 const ATTRIBUTION_STAGE: Record<string, { label: string; hint: string; text: string; dot: string; soft: string; ring: string }> = {
-  VERIFIED: { label: "Verified", hint: "Ready to activate", text: "text-amber-700", dot: "bg-amber-500", soft: "bg-amber-50", ring: "ring-amber-400" },
+  VERIFIED: { label: "To activate", hint: "Not earning yet", text: "text-amber-700", dot: "bg-amber-500", soft: "bg-amber-50", ring: "ring-amber-400" },
   DISPUTED: { label: "On hold", hint: "Owner did not confirm", text: "text-rose-700", dot: "bg-rose-500", soft: "bg-rose-50", ring: "ring-rose-400" },
   ACTIVE: { label: "Earning", hint: "Commission running", text: "text-emerald-700", dot: "bg-emerald-500", soft: "bg-emerald-50", ring: "ring-emerald-500" },
   REVOKED: { label: "Revoked", hint: "No longer earning", text: "text-rose-600", dot: "bg-rose-500", soft: "bg-rose-50", ring: "ring-rose-400" },
@@ -178,7 +182,7 @@ function productLabel(value: string) {
 }
 
 function day(value: string | null | undefined) {
-  return value ? new Date(value).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : null;
+  return value ? new Date(value).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" }) : null;
 }
 
 function ago(value: string | null | undefined) {
@@ -200,8 +204,8 @@ function messageFor(cause: any, fallback: string) {
 function Step({ n, done, children }: { n: number; done?: boolean; children: React.ReactNode }) {
   return (
     <p className="m-0 flex items-center gap-2 text-xs font-semibold text-neutral-800">
-      <span className={`inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${done ? "bg-emerald-600 text-white" : "bg-[#0b2420] text-emerald-300"}`}>
-        {done ? <CheckCircle2 className="h-3 w-3" /> : n}
+      <span className={`inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${done ? "bg-[#02665e] text-white" : "bg-[#dff2ec] text-[#02665e]"}`}>
+        {done ? <CheckCircle2 className="box-border h-3 w-3" /> : n}
       </span>
       {children}
     </p>
@@ -209,8 +213,8 @@ function Step({ n, done, children }: { n: number; done?: boolean; children: Reac
 }
 
 export default function SalesReviewPage() {
-  const [tab, setTab] = useState<"queue" | "attributions">("queue");
-  const [stageFilter, setStageFilter] = useState<string>("");
+  /** The stop that is open. Undefined until an admin touches the line; null shows every claim. */
+  const [stop, setStop] = useState<Stop | null | undefined>(undefined);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [attributions, setAttributions] = useState<Attribution[]>([]);
   const [loading, setLoading] = useState(true);
@@ -234,13 +238,11 @@ export default function SalesReviewPage() {
   const [attrPage, setAttrPage] = useState(1);
   const [attrPageSize, setAttrPageSize] = useState(25);
 
-  const stats = useMemo(() => ({
-    waiting: leads.length,
-    flagged: leads.filter((lead) => lead.duplicateReviewStatus === "POSSIBLE_DUPLICATE").length,
-    verified: attributions.filter((item) => item.status === "VERIFIED").length,
-    active: attributions.filter((item) => item.status === "ACTIVE").length,
-    revoked: attributions.filter((item) => item.status === "REVOKED").length,
-  }), [attributions, leads]);
+  const flagged = leads.filter((lead) => lead.duplicateReviewStatus === "POSSIBLE_DUPLICATE").length;
+  const countOf = (...stages: string[]) => attributions.filter((item) => stages.includes(item.status)).length;
+  const verified = countOf("VERIFIED"), held = countOf("DISPUTED"), earning = countOf("ACTIVE"), ended = countOf(...ENDED);
+  const open: Stop | null = stop === undefined ? (leads.length ? "queue" : null) : stop;
+  const stageFilter = open === "queue" ? null : open;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -302,7 +304,7 @@ export default function SalesReviewPage() {
   const searchProperties = async (leadId: number) => {
     const q = (propertyQuery[leadId] || "").trim();
     if (q.length < 2) {
-      setError("Enter at least 2 characters or a property ID.");
+      setError("Enter at least 2 letters of the property, city or owner.");
       return;
     }
     setBusy(`property-${leadId}`);
@@ -344,8 +346,7 @@ export default function SalesReviewPage() {
       });
       setNotice(`${lead.propertyName} was verified. Activate its attribution separately to begin earnings.`);
       await load();
-      setTab("attributions");
-      setStageFilter("VERIFIED");
+      setStop("VERIFIED");
     } catch (cause: any) {
       setError(messageFor(cause, "Conversion approval failed"));
     } finally {
@@ -423,7 +424,7 @@ export default function SalesReviewPage() {
   const visibleAttributions = useMemo(() => {
     const q = query.trim().toLowerCase();
     const rows = attributions.filter((item) => {
-      if (stageFilter && item.status !== stageFilter) return false;
+      if (stageFilter && !(stageFilter === "ENDED" ? ENDED.includes(item.status) : item.status === stageFilter)) return false;
       if (!q) return true;
       return [item.property.title, item.salesPartner.agentCode, item.salesPartner.user.name, item.salesPartner.user.email, item.contract?.contractNumber, productLabel(item.productType)]
         .some((v) => String(v || "").toLowerCase().includes(q));
@@ -459,164 +460,44 @@ export default function SalesReviewPage() {
     else { setAttrSort(key); setAttrDir(ATTR_FIRST[key]); }
     setAttrPage(1);
   };
-  const attrHead = (key: AttrSort, label: string, extra = "") => {
+  const attrHead = (key: AttrSort, label: string) => {
     const on = attrSort === key;
     return (
-      <th scope="col" className={`px-3 py-2.5 text-left text-[11px] font-semibold text-neutral-500 ${extra}`} aria-sort={on ? (attrDir === "asc" ? "ascending" : "descending") : "none"}>
-        <button type="button" onClick={() => sortAttr(key)} className={`inline-flex items-center gap-1 border-0 bg-transparent p-0 text-[11px] font-semibold ${on ? "text-neutral-900" : "text-neutral-500 hover:text-neutral-800"}`}>
-          {label}
-          {!on ? <ChevronsUpDown className="h-3 w-3 text-neutral-300" aria-hidden /> : attrDir === "asc" ? <ChevronUp className="h-3 w-3 text-emerald-700" aria-hidden /> : <ChevronDown className="h-3 w-3 text-emerald-700" aria-hidden />}
-        </button>
+      <th scope="col" aria-sort={on ? (attrDir === "asc" ? "ascending" : "descending") : "none"}>
+        <button type="button" onClick={() => sortAttr(key)}>{label}{!on ? <ChevronsUpDown aria-hidden /> : attrDir === "asc" ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden />}</button>
       </th>
     );
   };
 
-  // The three-step flow this page runs; each step jumps to where its work is.
-  const flow = [
-    { key: "queue", n: 1, icon: Inbox, label: "Review requests", value: stats.waiting, hint: stats.flagged ? `${stats.flagged} flagged as possible duplicate` : "Partner conversion requests", tone: stats.flagged ? "text-amber-700" : "text-neutral-500", onClick: () => { setTab("queue"); setStageFilter(""); }, active: tab === "queue" },
-    { key: "VERIFIED", n: 2, icon: ShieldCheck, label: "Activate verified", value: stats.verified, hint: "Bound to a property, not earning yet", tone: "text-neutral-500", onClick: () => { setTab("attributions"); setStageFilter("VERIFIED"); }, active: tab === "attributions" && stageFilter === "VERIFIED" },
-    { key: "ACTIVE", n: 3, icon: BadgeCheck, label: "Earning", value: stats.active, hint: "Commission running for the partner", tone: "text-neutral-500", onClick: () => { setTab("attributions"); setStageFilter("ACTIVE"); }, active: tab === "attributions" && stageFilter === "ACTIVE" },
-  ];
+  const titles: Record<Stop, string> = { queue: "To review", VERIFIED: "To activate", DISPUTED: "On hold", ACTIVE: "Earning", ENDED: "Ended" };
 
   return (
-    <div className="space-y-5 w-full min-w-0">
-      {/* Sales header (navigation between Sales pages is in the admin sidebar) */}
-      <SalesAdminHeader
-        title="Conversion and attribution review"
-        description="Bind partner claims to existing properties, verify ownership, then activate earning."
-        badge="Protected workflow"
-        metrics={[
-          { label: "Waiting", value: stats.waiting },
-          { label: "Duplicate flags", value: stats.flagged, tone: stats.flagged ? "warn" : "muted" },
-          { label: "Earning now", value: stats.active, tone: "good" },
-        ]}
-        onRefresh={() => void load()}
-        loading={loading}
-        refreshLabel="Refresh sales administration data"
-        tabs={[
-          { key: "queue", label: "Review queue", Icon: Inbox, count: leads.length },
-          { key: "attributions", label: "Attributions", Icon: Layers3, count: attributions.length },
-        ]}
-        activeTab={tab}
-        onTab={(key) => { setTab(key); if (key === "queue") setStageFilter(""); }}
-      />
+    <div className="box-border w-full min-w-0">
+      <SalesCard title="Conversion review" says="Tie a partner's claim to a real property, hear from its owner, then let it earn." onRefresh={() => void load()} loading={loading}>
+        <Note text={error ?? ""} bad onClose={() => setError(null)} />
+        <Note text={notice ?? ""} onClose={() => setNotice(null)} />
+        <SalesLead label="Partners' claims" warm={leads.length + verified > 0} big={leads.length ? `${leads.length} to review` : verified ? `${verified} to activate` : loading ? "Looking" : "Nothing waits"}
+          says={flagged ? `${flagged} may be a duplicate. Decide that first.` : leads.length ? "Check each one against the property it names." : verified ? "Tied to a property, but not earning yet." : `${earning} ${earning === 1 ? "property earns" : "properties earn"} for a partner now.`}>
+          {!leads.length && verified && open !== "VERIFIED" ? <button type="button" className={pay.go} onClick={() => setStop("VERIFIED")}><ShieldCheck aria-hidden />Open them</button> : null}
+        </SalesLead>
+        <MoneyLine<Stop> label="From claim to earning" open={open} onOpen={setStop} stops={[
+          { key: "queue", label: titles.queue, Icon: Inbox, amount: leads.length, count: leads.length, held: true },
+          { key: "VERIFIED", label: titles.VERIFIED, Icon: ShieldCheck, amount: verified, count: verified, held: true },
+          { key: "DISPUTED", label: titles.DISPUTED, Icon: ShieldQuestion, amount: held, count: held, held: true },
+          { key: "ACTIVE", label: titles.ACTIVE, Icon: BadgeCheck, amount: earning, count: earning, strong: true },
+          { key: "ENDED", label: titles.ENDED, Icon: CircleSlash, amount: ended, count: ended },
+        ]} />
 
-      {error && (
-        <div role="alert" className="flex items-start gap-2 rounded-xl border border-solid border-rose-200 bg-rose-50/60 px-4 py-3 text-sm text-rose-800">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-          <span className="flex-1">{error}</span>
-          <button type="button" onClick={() => setError(null)} className="border-0 bg-transparent p-0 text-xs font-semibold text-rose-700 hover:underline">Dismiss</button>
-        </div>
-      )}
-      {notice && (
-        <div role="status" className="flex items-start gap-2 rounded-xl border border-solid border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-          <span className="flex-1">{notice}</span>
-          <button type="button" onClick={() => setNotice(null)} className="border-0 bg-transparent p-0 text-xs font-semibold text-emerald-700 hover:underline">Dismiss</button>
-        </div>
-      )}
-
-      {/* Flow track: request -> verify -> earn */}
-      <section className="rounded-2xl border border-solid border-neutral-200 bg-white p-2">
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
-          {flow.map((step, idx) => {
-            const Icon = step.icon;
-            return (
-              <button
-                key={step.key}
-                type="button"
-                onClick={step.onClick}
-                aria-pressed={step.active}
-                className={`relative min-w-0 rounded-xl border border-solid p-3.5 text-left transition-all ${step.active ? "border-neutral-900 bg-emerald-50/50" : "border-transparent bg-neutral-50/70 hover:border-neutral-200 hover:bg-white"}`}
-              >
-                <span className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-800">
-                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#0b2420] text-[10px] font-bold text-emerald-300">{step.n}</span>
-                    {step.label}
-                  </span>
-                  <Icon className="h-4 w-4 text-neutral-400" />
-                </span>
-                <span className="mt-2 block text-2xl font-bold tabular-nums leading-none text-neutral-900">{step.value}</span>
-                <span className={`mt-1 block truncate text-[11px] ${step.tone}`}>{step.hint}</span>
-                {idx < flow.length - 1 && (
-                  <ChevronRight className="absolute -right-3.5 top-1/2 z-10 hidden h-5 w-5 -translate-y-1/2 rounded-full bg-white p-0.5 text-neutral-300 ring-1 ring-neutral-200 md:block" aria-hidden />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Work area */}
-      <section className="rounded-2xl border border-solid border-neutral-200 bg-white">
-        <div className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5">
-          <div className="min-w-0">
-            <h2 className="m-0 text-sm font-bold text-neutral-900">
-              {tab === "queue" ? "Conversion requests" : stageFilter ? `${stageOf(stageFilter).label} attributions` : "All attributions"}
-            </h2>
-            <p className="m-0 text-xs tabular-nums text-neutral-400">
-              {loading ? "Loading…" : tab === "queue" ? `${leads.length} waiting` : `${visibleAttributions.length} of ${attributions.length}`}
-            </p>
+        <section className={pay.part} aria-label="Claims">
+          <div className={css.bar}>
+            <h2>{open ? titles[open] : "Every property"}</h2>
+            <span>{open === "queue" ? leads.length : visibleAttributions.length}</span>
+            {open ? <button type="button" onClick={() => setStop(null)}>Show every property</button> : null}
+            <Find value={query} onChange={setQuery} hint="Property, partner or contact" />
           </div>
-          {tab === "attributions" && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {[["", "All", attributions.length], ["VERIFIED", "Verified", stats.verified], ["ACTIVE", "Earning", stats.active], ["REVOKED", "Revoked", stats.revoked]].map(([key, label, n]) => {
-                const active = stageFilter === key;
-                return (
-                  <button
-                    key={String(key) || "all"}
-                    type="button"
-                    onClick={() => setStageFilter(String(key))}
-                    aria-pressed={active}
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-full border border-solid px-3 text-xs font-medium transition-colors ${active ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300 hover:bg-neutral-50"}`}
-                  >
-                    {key ? <span className={`h-1.5 w-1.5 rounded-full ${stageOf(String(key)).dot}`} /> : null}
-                    {label}
-                    <span className={`tabular-nums ${active ? "text-white/70" : "text-neutral-400"}`}>{Number(n)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          <div className="relative ml-auto w-full min-w-0 sm:w-80">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              className="h-9 w-full min-w-0 rounded-lg border border-solid border-neutral-200 bg-white pl-9 pr-9 text-sm text-neutral-800 outline-none transition-colors placeholder:text-neutral-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15"
-              placeholder="Search property, partner or contact"
-              aria-label="Search sales reviews"
-            />
-            {query && (
-              <button type="button" onClick={() => setQuery("")} className="absolute right-2 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md border-0 bg-transparent text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700" aria-label="Clear search">
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {loading && leads.length === 0 && attributions.length === 0 ? (
-          <div className="flex items-center justify-center gap-2 border-0 border-t border-solid border-neutral-100 py-16 text-sm text-neutral-500">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading sales reviews
-          </div>
-        ) : tab === "queue" ? (
-          leads.length === 0 ? (
-            <div className="border-0 border-t border-solid border-neutral-100 px-6 py-14 text-center">
-              <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0b2420] text-emerald-300">
-                <CheckCircle2 className="h-5 w-5" />
-              </span>
-              <p className="m-0 mt-3 text-sm font-semibold text-neutral-800">{query ? "No requests match this search" : "Review queue is clear"}</p>
-              <p className="m-0 mt-1 text-xs text-neutral-500">
-                {query ? "Try another property, partner or contact." : "New partner conversion requests will appear here."}
-              </p>
-              {!query && stats.verified > 0 && (
-                <button type="button" onClick={() => { setTab("attributions"); setStageFilter("VERIFIED"); }} className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg border-0 bg-emerald-700 px-3.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-800">
-                  <ShieldCheck className="h-4 w-4" /> {stats.verified} verified waiting to activate
-                </button>
-              )}
-            </div>
-          ) : (
-            <ul className="m-0 list-none space-y-3 border-0 border-t border-solid border-neutral-100 p-3 sm:p-4">
+        {loading && leads.length === 0 && attributions.length === 0 ? <Waiting label="Loading claims" /> : open === "queue" ? (
+          leads.length === 0 ? <p className={pay.none}>{query ? "No request matches. Try another property, partner or contact." : "No request waits. New ones from partners show here."}</p> : (
+            <ul className="m-0 list-none p-0">
               {leads.map((lead) => {
                 const flagged = lead.duplicateReviewStatus === "POSSIBLE_DUPLICATE";
                 const selected = selectedProperty[lead.id];
@@ -628,9 +509,9 @@ export default function SalesReviewPage() {
                 const partnerName = tidyName(lead.salesPartner.user.name) || lead.salesPartner.user.email || "Partner";
                 let stepNo = 0;
                 return (
-                  <li key={lead.id} className={`overflow-hidden rounded-xl border border-solid bg-white ${flagged ? "border-amber-200" : "border-neutral-200"}`}>
+                  <li key={lead.id} className="border-0 border-t border-solid border-[#dfebe7]">
                     {flagged && (
-                      <div className="flex items-center gap-2 bg-amber-50 px-4 py-1.5 text-xs font-medium text-amber-800">
+                      <div className="flex items-center gap-2 bg-[#fdf2ea] px-5 py-2 text-[13px] font-semibold text-[#8a4526]">
                         <AlertTriangle className="h-3.5 w-3.5" /> Possible duplicate: decide before verifying or returning
                       </div>
                     )}
@@ -638,9 +519,9 @@ export default function SalesReviewPage() {
                       {/* Claim */}
                       <div className="min-w-0 p-4 sm:p-5">
                         <div className="flex items-start gap-3">
-                          <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-neutral-900 text-white"><Building2 className="h-4 w-4" /></span>
+                          <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-[#e3f3ed] text-[#02665e]"><Building2 className="h-4 w-4" /></span>
                           <div className="min-w-0 flex-1">
-                            <h3 className="m-0 truncate text-base font-bold text-neutral-900">{lead.propertyName}</h3>
+                            <h3 className="m-0 truncate text-base font-semibold text-[#063f3a]">{lead.propertyName}</h3>
                             <p className="m-0 mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-neutral-400">
                               <span title={new Date(lead.conversionRequestedAt).toLocaleString("en-GB")}>Requested {ago(lead.conversionRequestedAt)}</span>
                             </p>
@@ -670,7 +551,7 @@ export default function SalesReviewPage() {
                         </dl>
                         <LeadVisitEvidence leadId={lead.id} summary={lead.visitSummary} />
                         {lead.assistedListing ? (
-                          <p className="m-0 mt-3 rounded-lg border border-solid border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                          <p className="m-0 mt-3 rounded-lg bg-[#edf8f4] px-3 py-2 text-xs text-[#063f3a]">
                             Assisted listing: the partner listed &quot;{lead.assistedListing.property?.title || lead.propertyName}&quot; for the owner
                             (property {lead.assistedListing.property?.status?.toLowerCase() || "draft"}). It is preselected below.
                           </p>
@@ -678,7 +559,7 @@ export default function SalesReviewPage() {
                       </div>
 
                       {/* Decision panel */}
-                      <div className="min-w-0 space-y-4 border-0 border-t border-solid border-neutral-100 bg-neutral-50/70 p-4 sm:p-5 lg:border-l lg:border-t-0">
+                      <div className="min-w-0 space-y-4 border-0 border-t border-solid border-neutral-100 bg-[#f7fbf9] p-4 sm:p-5 lg:border-l lg:border-t-0 lg:border-[#dfebe7]">
                         {flagged && (
                           <div>
                             <Step n={++stepNo} done={decided}>Duplicate decision</Step>
@@ -702,7 +583,7 @@ export default function SalesReviewPage() {
                         )}
 
                         <div>
-                          <Step n={++stepNo} done={Boolean(selected)}>Bind the existing property</Step>
+                          <Step n={++stepNo} done={Boolean(selected)}>Choose the property</Step>
                           {selected ? (
                             <div className="mt-2 flex items-center gap-2 rounded-lg border border-solid border-emerald-200 bg-emerald-50 px-3 py-2">
                               <CheckCircle2 className="h-4 w-4 flex-shrink-0 text-emerald-600" />
@@ -815,68 +696,29 @@ export default function SalesReviewPage() {
             </ul>
           )
         ) : visibleAttributions.length === 0 ? (
-          <div className="border-0 border-t border-solid border-neutral-100 px-6 py-14 text-center">
-            <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0b2420] text-emerald-300">
-              <Layers3 className="h-5 w-5" />
-            </span>
-            <p className="m-0 mt-3 text-sm font-semibold text-neutral-800">{stageFilter ? `No ${stageOf(stageFilter).label.toLowerCase()} attributions` : "No attributions yet"}</p>
-            <p className="m-0 mt-1 text-xs text-neutral-500">Verified property bindings will appear here.</p>
-          </div>
+          <p className={pay.none}>{query ? "No property matches that search." : open ? `Nothing stands at "${titles[open]}".` : "Properties tied to a partner show here."}</p>
         ) : (
-          <div className="border-0 border-t border-solid border-neutral-100">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[880px] border-collapse text-left">
-                <thead className="bg-neutral-50/70">
-                  <tr>
-                    {attrHead("property", "Property", "pl-4 sm:pl-5")}
-                    {attrHead("product", "Product")}
-                    {attrHead("stage", "Stage")}
-                    {attrHead("owner", "Owner answer")}
-                    {attrHead("partner", "Sales partner")}
-                    {attrHead("ends", "Earning window")}
-                    <th scope="col" className="w-10 px-3 py-2.5" aria-label="Open" />
-                  </tr>
-                </thead>
+          <>
+            <div className={css.scroll} data-sheet>
+              <table>
+                <thead><tr>{attrHead("property", "Property")}{attrHead("product", "Product")}{attrHead("stage", "Stage")}{attrHead("owner", "Owner's answer")}{attrHead("partner", "Partner")}{attrHead("ends", "Earns until")}</tr></thead>
                 <tbody>
                   {pagedAttributions.map((item) => {
-                    const stage = stageOf(item.status);
-                    const owner = ownerAnswer(item.ownerConfirmation);
+                    const stage = stageOf(item.status), owner = ownerAnswer(item.ownerConfirmation);
                     const partnerName = tidyName(item.salesPartner.user.name) || item.salesPartner.user.email || "Partner";
                     const start = item.commissionStartsAt ? new Date(item.commissionStartsAt).getTime() : null;
                     const end = item.commissionEndsAt ? new Date(item.commissionEndsAt).getTime() : null;
                     const progress = start && end && end > start ? Math.min(Math.max(((Date.now() - start) / (end - start)) * 100, 0), 100) : 0;
                     const daysLeft = end ? Math.max(Math.ceil((end - Date.now()) / 86400000), 0) : null;
+                    const waits = item.status === "VERIFIED" || item.status === "DISPUTED", off = ENDED.includes(item.status);
                     return (
-                      <tr
-                        key={item.id}
-                        onClick={() => setOpenAttributionId(item.id)}
-                        className="cursor-pointer border-0 border-t border-solid border-neutral-100 transition-colors hover:bg-neutral-50"
-                      >
-                        <td className="py-3 pl-4 pr-3 sm:pl-5">
-                          <div className="flex min-w-0 items-center gap-3">
-                            <span className={`inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg bg-neutral-900 text-white ring-2 ring-offset-1 ${stage.ring}`}><Building2 className="h-4 w-4" /></span>
-                            <span className="min-w-0">
-                              <span className="block max-w-[240px] truncate text-[13px] font-semibold text-neutral-900">{tidyName(item.property.title)}</span>
-                              <span className="block text-[11px] text-neutral-400">{humanize(item.property.status)} property</span>
-                            </span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-3"><span className="whitespace-nowrap rounded border border-dashed border-neutral-300 px-1.5 py-0.5 text-[11px] font-medium text-neutral-700">{productLabel(item.productType)}</span></td>
-                        <td className="px-3 py-3">
-                          <span className={`inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold ${stage.text}`}><span className={`h-1.5 w-1.5 rounded-full ${stage.dot}`} />{stage.label}</span>
-                        </td>
-                        <td className="px-3 py-3">
-                          <span className={`inline-flex whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold ${owner.tone}`}>{owner.label}</span>
-                        </td>
-                        <td className="px-3 py-3">
-                          <span className="block max-w-[180px] truncate text-[13px] text-neutral-800">{partnerName}</span>
-                          <span className="block font-mono text-[11px] text-neutral-500">{item.salesPartner.agentCode}</span>
-                        </td>
-                        <td className="px-3 py-3">
-                          <span className="block whitespace-nowrap text-[12px] text-neutral-700">{item.status === "ACTIVE" && daysLeft != null ? `${daysLeft} days left` : end ? `Until ${day(item.commissionEndsAt)}` : "Not started"}</span>
-                          <span className="mt-1 block h-1 w-28 overflow-hidden rounded-full bg-neutral-100"><span className={`block h-full rounded-full ${item.status === "ACTIVE" ? "bg-emerald-500" : "bg-neutral-300"}`} style={{ width: `${progress}%` }} /></span>
-                        </td>
-                        <td className="px-3 py-3 text-neutral-300"><ChevronRight className="h-4 w-4" aria-hidden /></td>
+                      <tr key={item.id} data-open-row onClick={() => setOpenAttributionId(item.id)}>
+                        <td data-wide><div className={css.name}><i data-held={waits || undefined} data-off={off || undefined} aria-hidden><Building2 /></i><div><button type="button">{tidyName(item.property.title)}</button><small>{humanize(item.property.status)} property</small></div></div></td>
+                        <td data-name="Product">{productLabel(item.productType)}</td>
+                        <td data-name="Stage"><Dot tone={waits ? "held" : item.status === "ACTIVE" ? "good" : undefined}>{stage.label}</Dot></td>
+                        <td data-name="Owner's answer" data-bad={["DENIED", "UNKNOWN_PARTNER"].includes(owner.status) || undefined}>{owner.label}</td>
+                        <td data-name="Partner"><b>{partnerName}</b><small>{item.salesPartner.agentCode}</small></td>
+                        <td data-name="Earns until">{end ? day(item.commissionEndsAt) : "Not started"}{item.status === "ACTIVE" && daysLeft != null ? <><Meter percent={progress} /><small>{daysLeft} days left</small></> : null}</td>
                       </tr>
                     );
                   })}
@@ -891,9 +733,10 @@ export default function SalesReviewPage() {
               onPage={setAttrPage}
               onPageSize={(size) => { setAttrPageSize(size); setAttrPage(1); }}
             />
-          </div>
+          </>
         )}
-      </section>
+        </section>
+      </SalesCard>
 
       {openAttribution ? (() => {
         const item = openAttribution;
@@ -921,17 +764,17 @@ export default function SalesReviewPage() {
               className="flex max-h-[calc(100dvh-24px)] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white shadow-2xl sm:max-h-[calc(100dvh-48px)]"
               onMouseDown={(event) => event.stopPropagation()}
             >
-              <header className="flex shrink-0 items-start gap-3 bg-[#0b2420] px-5 py-4 text-white">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-white/10"><Building2 className="h-5 w-5" /></span>
+              <header className="flex shrink-0 items-start gap-3 border-0 border-b border-solid border-[#dfebe7] px-5 py-4">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#e3f3ed] text-[#02665e]"><Building2 className="h-5 w-5" /></span>
                 <div className="min-w-0 flex-1">
-                  <h2 id="attribution-record-title" className="m-0 truncate text-lg font-bold">{tidyName(item.property.title)}</h2>
+                  <h2 id="attribution-record-title" className="m-0 truncate text-lg font-semibold text-[#063f3a]">{tidyName(item.property.title)}</h2>
                   <p className="m-0 mt-1 flex flex-wrap items-center gap-1.5 text-[12px]">
-                    <span className="rounded bg-white/10 px-1.5 py-0.5 font-semibold text-white/80">{productLabel(item.productType)}</span>
-                    <span className="inline-flex items-center gap-1 rounded bg-white/10 px-1.5 py-0.5 font-semibold text-white/80"><span className={`h-1.5 w-1.5 rounded-full ${stage.dot}`} />{stage.label}</span>
-                    <span className="text-white/55">{humanize(item.property.status)} property</span>
+                    <span className="rounded bg-[#edf5f2] px-1.5 py-0.5 font-semibold text-[#40564f]">{productLabel(item.productType)}</span>
+                    <span className="inline-flex items-center gap-1 rounded bg-[#edf5f2] px-1.5 py-0.5 font-semibold text-[#40564f]"><span className={`h-1.5 w-1.5 rounded-full ${stage.dot}`} />{stage.label}</span>
+                    <span className="text-[#566b65]">{humanize(item.property.status)} property</span>
                   </p>
                 </div>
-                <button type="button" onClick={() => setOpenAttributionId(null)} aria-label="Close attribution" className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-solid border-white/15 bg-white/[0.04] text-white/80 hover:bg-white/10 hover:text-white">
+                <button type="button" onClick={() => setOpenAttributionId(null)} aria-label="Close attribution" className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-solid border-[#cfe2dc] bg-white text-[#02665e] hover:bg-[#f1f8f5]">
                   <X className="h-4 w-4" />
                 </button>
               </header>
@@ -978,13 +821,13 @@ export default function SalesReviewPage() {
                       <dt className="flex items-center gap-1 text-[11px] text-neutral-400"><Clock3 className="h-3 w-3" /> Earning window</dt>
                       <dd className="m-0 text-sm text-neutral-800">{item.status === "ACTIVE" && daysLeft != null ? `${daysLeft} days left` : day(item.commissionStartsAt) || "Not started"}</dd>
                       <dd className="m-0 mt-1 h-1 w-full overflow-hidden rounded-full bg-neutral-100"><span className={`block h-full rounded-full ${item.status === "ACTIVE" ? "bg-emerald-500" : "bg-neutral-300"}`} style={{ width: `${progress}%` }} /></dd>
-                      <dd className="m-0 mt-1 text-[11px] text-neutral-500">{day(item.commissionStartsAt) || "Not started"} to {day(item.commissionEndsAt) || "no end date"}</dd>
+                      <dd className="m-0 mt-1 text-[11px] text-neutral-500">{item.commissionStartsAt ? `${day(item.commissionStartsAt)} to ${day(item.commissionEndsAt) || "no end date"}` : "Starts when activated"}</dd>
                     </div>
                   </dl>
                 </div>
                 <div className="grid">
                     {/* Actions */}
-                    <div className="min-w-0 space-y-3 border-0 border-t border-solid border-neutral-100 bg-neutral-50/70 p-5">
+                    <div className="min-w-0 space-y-3 border-0 border-t border-solid border-neutral-100 bg-[#f7fbf9] p-5">
                       {item.status === "REVOKED" && !reassigning ? (
                         <p className="m-0 text-xs text-neutral-500">This attribution is revoked. You can still reassign the property to another partner.</p>
                       ) : null}
@@ -1008,7 +851,7 @@ export default function SalesReviewPage() {
                             onChange={(partner) => setTargetPartner((current) => ({ ...current, [item.id]: partner }))}
                             excludeIds={[item.salesPartner.id]}
                           />
-                          <p className="m-0 mt-1.5 text-[11px] text-neutral-500">It returns to Verified and must be activated again.</p>
+                          <p className="m-0 mt-1.5 text-[11px] text-neutral-500">It goes back to "To activate" and must be activated again.</p>
                           <div className="mt-2 flex gap-2">
                             <button type="button" className={`${primaryButton} flex-1`} onClick={() => void attributionAction(item, "reassign")} disabled={Boolean(busy) || note.length < 5 || !targetPartner[item.id]}>
                               {busy === `reassign-${item.id}` ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRightLeft className="h-4 w-4" />} Confirm reassign

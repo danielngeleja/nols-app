@@ -13,6 +13,8 @@
  * payment, guest alert, dispute and payout-account checks still apply.
  */
 
+import { agreedStay } from "../../lib/agreedStay.js";
+import { closeRequestsOfUsedStay } from "../stayCancellation.js";
 import { prisma } from "@nolsaf/prisma";
 import { Prisma } from "@prisma/client";
 import {
@@ -123,6 +125,8 @@ export async function ensureOwnerClaimDraft(bookingId: number) {
   const invoiceNumber = ownerClaimNumber(booking.id, booking.code.id, new Date());
   const commissionPercent = await getEffectiveCommissionPercent(booking.property.services);
   const ownerPayout = resolveOwnerPayoutAmount({
+    // A moved guest: the payout agreed at the move, not a share of what was first paid.
+    netPayable: (await agreedStay(booking.id))?.ownerNet,
     invoiceNumber,
     invoiceTotal: accommodationGross,
     bookingTotalAmount: booking.totalAmount,
@@ -239,6 +243,8 @@ export const USE_WITHDRAW_RESPONSE = {
  */
 export function onBookingCheckedIn(bookingId: number): void {
   void (async () => {
+    // First, so an old cancel request does not hold back a stay that went ahead.
+    await closeRequestsOfUsedStay(prisma, bookingId).catch((err) => console.error("[cancellation] could not close the request of a used stay", { bookingId, message: err?.message }));
     await ensureGuestCheckInConfirmation(bookingId);
     if (!payoutReleaseEnabled()) return;
     const release = await ensurePayoutRelease(bookingId);

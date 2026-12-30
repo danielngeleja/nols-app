@@ -33,6 +33,11 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   operator_support_request: act("attention", "support"),
   // Money in
   payment_unmatched: act("critical", "money"),
+  // Moving a guest: the same names again, an owner who says it is not true, a full refund to approve.
+  stay_moves_pattern: act("critical", "security"),
+  stay_move_started: act("critical", "bookings"),
+  stay_move_disputed: act("critical", "bookings"),
+  stay_move_refund: act("critical", "money"),
   payment_amount_mismatch: act("critical", "money"),
   payment_stuck_unsettled: act("critical", "money"),
   // A payment or payout job has not finished a good pass; closes itself once it does.

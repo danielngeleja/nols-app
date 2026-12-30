@@ -20,6 +20,10 @@ import { z } from "zod";
 import { StayReviewError, createStayReview, guestReviewSelect, guestReviewView, isFinishedStay } from "../lib/stayReviews.js";
 import { stayBookingStyle } from "../lib/stayBookingStyle.js";
 import { movedFrom } from "../lib/movedStay.js";
+import { guestAct, guestMove, movePlaces, moveView, ownBooking, placesFor } from "../lib/selfMove.js";
+import { refusalOf } from "../lib/bookingRelocation.js";
+import { pickImages } from "../lib/publicPropertyDto.js";
+import rateLimit from "express-rate-limit";
 
 export const router = Router();
 
@@ -259,6 +263,8 @@ router.get("/", (async (req: AuthedRequest, res) => {
               status: true,
               roomsSpec: true,
               totalBedrooms: true,
+              photos: true,
+              images: { where: { status: "READY" }, take: 4, select: { url: true, thumbnailUrl: true, status: true } },
             },
           },
           code: {
@@ -306,6 +312,8 @@ router.get("/", (async (req: AuthedRequest, res) => {
       ).map((row) => row.propertyId),
     );
     const moves = await movedFrom(bookings.map((b) => b.id));
+    // Stays being moved right now, so the list can point at the one that needs an answer.
+    const moving = new Set((await prisma.bookingRelocation.findMany({ where: { bookingId: { in: bookings.map((b) => b.id) }, active: true }, select: { bookingId: true } })).map((row) => row.bookingId));
     type BookingRow = (typeof bookings)[number];
     const bookingsWithValidity = await Promise.all(bookings.map(async (booking: BookingRow) => {
       const checkOut = new Date(booking.checkOut);
@@ -363,6 +371,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
             district: booking.property.district,
             city: booking.property.city,
             slug: buildPropertySlug(String(booking.property.title || ""), booking.property.nrmsBookingKey),
+            photo: pickImages({ images: booking.property.images as any, photos: booking.property.photos, limit: 1 })[0] ?? null,
           }
         : null;
 
@@ -371,6 +380,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
         bookingReference: customerBookingReference(booking.id),
         property,
         movedFrom: moves.get(booking.id) ?? null,
+        moving: moving.has(booking.id),
         checkIn: booking.checkIn,
         checkOut: booking.checkOut,
         status: booking.status,
@@ -491,6 +501,7 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
       include: {
         property: {
           include: {
+            images: { where: { status: "READY" }, take: 4, select: { url: true, thumbnailUrl: true, status: true } },
             owner: {
               select: {
                 id: true,
@@ -540,6 +551,8 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
       ...booking,
       bookingReference: customerBookingReference(booking.id),
       movedFrom: (await movedFrom([booking.id])).get(booking.id) ?? null,
+      photo: pickImages({ images: (booking.property as any)?.images, photos: (booking.property as any)?.photos, limit: 1 })[0] ?? null,
+      propertySlug: buildPropertySlug(String(booking.property?.title || ""), (booking.property as any)?.nrmsBookingKey),
       // Same shape as the list: the stored count plus how the stay is sold.
       rooms: Number((booking as any).roomsQty ?? 1) || 1,
       bookingStyle: stayBookingStyle((booking.property as any)?.roomsSpec),
@@ -586,6 +599,30 @@ router.post("/:id/review", blockImpersonated as RequestHandler, (async (req: Aut
     return res.status(500).json({ error: "Your review was not saved. Please try again." });
   }
 }) as RequestHandler);
+
+/* The guest's own move: where it stands, the places left, and each step they take. */
+const moveLimit = (limit: number) => rateLimit({
+  windowMs: 60_000, limit, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req: any) => String(req.user?.id ?? "none"),
+  message: { error: "Please wait a minute, then try again." },
+});
+const moveRoute = (work: (req: AuthedRequest, bookingId: number) => Promise<unknown>): RequestHandler => (async (req: AuthedRequest, res) => {
+  try {
+    const bookingId = await ownBooking(req.user!.id, String(req.params.id || ""));
+    if (!bookingId) return res.status(404).json({ error: "Booking not found" });
+    return res.json(await work(req, bookingId));
+  } catch (error: any) {
+    if (error instanceof z.ZodError) return res.status(400).json({ error: "Check what you entered and try again." });
+    const no = refusalOf(error);
+    if (no) return res.status(no.status).json({ error: no.error });
+    console.error("customer booking move error:", error?.message || error);
+    return res.status(500).json({ error: "This did not work. Please try again." });
+  }
+}) as RequestHandler;
+router.get("/:id/move", moveLimit(40), moveRoute((_req, bookingId) => moveView(bookingId)));
+// A search checks many rooms, so it has the tighter limit.
+router.get("/:id/move/places", moveLimit(12), moveRoute(async (req, bookingId) => ({ places: await movePlaces(bookingId, placesFor.parse(req.query)) })));
+router.post("/:id/move", blockImpersonated as RequestHandler, moveLimit(10), moveRoute((req, bookingId) => guestMove(req as any, bookingId, guestAct.parse(req.body))));
 
 /**
  * GET /api/customer/bookings/:reference/pdf

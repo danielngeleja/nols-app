@@ -11,22 +11,28 @@ import { maskPhone } from "./guestCodeRequests.js";
 import { getRoomTypeAvailability, lockPropertyInventory } from "./nrmsAvailability.js";
 import { resolveMarketplaceRoomType, syncNoLsafBookingToNrms } from "./nolsafMarketplaceNrms.js";
 import { computeDraftBookingAvailability } from "./draftBookingAvailability.js";
-import { bedsToCodePart, effectiveRoomSelectionCode, roomsSpecEntries, roomTypeNameFor } from "./roomSelectionCode.js";
+import { effectiveRoomSelectionCode, roomsSpecEntries } from "./roomSelectionCode.js";
 import { accommodationTotals, nightlyNetFor } from "./stayPrice.js";
-import { normalizeCommissionPercent, resolveOwnerPayoutAmount } from "./accommodationPayout.js";
+import { extractOwnerPayoutFromAccommodationGross, normalizeCommissionPercent, roundMoney } from "./accommodationPayout.js";
+import { alike, kmBetween, moveMoney, MOST_PLACES, stepsFrom, type MoveMoney } from "./movePolicy.js";
+import { recognizeInvoiceRevenue } from "./revenueRecognition.js";
+import { restateRevenue } from "./revenueLedger.js";
 import { monthlyPriorityRefusal } from "./longStay/leaseBlock.js";
 import { addedRideRef } from "./rideAddon.js";
-import { publishTold, sendToOwners, tellAsked, tellGuest, tellMoved, tellNotNeeded, type Told } from "./bookingRelocationNotices.js";
+import { askFirstOwner, publishTold, sendMoveCode, sendToOwners, tellAsked, tellCheck, tellGuest, tellMoved, tellNotNeeded, type Told } from "./bookingRelocationNotices.js";
+import { answerBy, destinationOf, MOST_SKIPS, MOVE_FAILED, MoveConflict as Conflict, ownerHolds, ownerWords, raisedLately, referenceUsed, refundMark, refundTo, secondPerson, startedBy, USED_REFERENCE, VOUCHED, watchMoves } from "./moveGuards.js";
+import { checkVisitCode, newVisitCode, VisitCodeUnavailable } from "./visitPhoneCode.js";
+import { registerOtpAttempt } from "./otpAttempts.js";
+import { notifyAdmins } from "./notifications.js";
 
 type Db = Prisma.TransactionClient;
-class Conflict extends Error {}
+/** This property has no pin, so nothing can be looked for near it. */
+export class NoPin extends Conflict {}
 
 const search = z.object({
   guests: z.coerce.number().int().min(1).max(500),
   children: z.coerce.number().int().min(0).max(499).default(0),
-  radius: z.coerce.number().min(1).max(100),
-  q: z.string().trim().max(100).default(""),
-  page: z.coerce.number().int().min(0).max(1000).default(0),
+  radius: z.coerce.number().min(1).max(25),
 });
 const id = z.number().int().positive();
 export const moveRequest = search
@@ -76,15 +82,14 @@ const destination = {
   },
 } as const;
 type Place = Prisma.PropertyGetPayload<{ select: typeof destination }>;
-type Offer = Pick<Place, "title" | "type" | "hotelStar" | "ownerId" | "owner"> & {
+export type Offer = MoveMoney & {
   propertyId: number;
-  area: string;
-  km: number | null;
+  title: string;
+  ownerId: number;
+  km: number;
   roomCode: string | null;
-  room: string;
-  free: number;
   listTotal: number;
-  ownerNet: number;
+  commissionPercent: number;
 };
 type Point = { latitude: unknown; longitude: unknown };
 
@@ -97,16 +102,13 @@ function pin(p: Point) {
 export function distanceKm(a: Point, b: Point) {
   const x = pin(a),
     y = pin(b);
-  if (!x || !y) return null;
-  const r = Math.PI / 180;
-  const h =
-    Math.sin(((x.lat - y.lat) * r) / 2) ** 2 +
-    Math.cos(x.lat * r) * Math.cos(y.lat * r) * Math.sin(((x.lon - y.lon) * r) / 2) ** 2;
-  return 12742 * Math.asin(Math.sqrt(Math.min(1, h)));
+  return x && y ? kmBetween(x, y) : null;
 }
 
 const stayInclude = {
-  property: { select: { ...location, title: true, ownerId: true, currency: true } },
+  property: { select: { ...location, title: true, ownerId: true, currency: true, type: true, hotelStar: true, basePrice: true, roomsSpec: true, maxGuests: true } },
+  // An earlier move may have made the stay cheaper. What is left is what it is worth now.
+  relocations: { where: { status: "RELOCATED" }, orderBy: { id: "desc" }, take: 1, select: { settlement: { select: { agreedTotal: true } } } },
   invoices: {
     select: {
       id: true,
@@ -120,7 +122,7 @@ const stayInclude = {
   code: true,
   payoutReleases: { select: { id: true } },
   paymentReconciliationCase: { select: { status: true } },
-  cancellationRequests: { where: { status: { not: "REJECTED" } }, select: { id: true } },
+  cancellationRequests: { where: { NOT: { status: "REJECTED" }, status: { not: "WITHDRAWN" } }, select: { id: true } },
   nrmsReservation: {
     select: {
       id: true,
@@ -136,11 +138,11 @@ const stayInclude = {
 } as const;
 type Stay = Prisma.BookingGetPayload<{ include: typeof stayInclude }>;
 
-async function loadStay(db: Db, bookingId: number) {
+export async function loadStay(db: Db, bookingId: number) {
   const b = await db.booking.findUnique({ where: { id: bookingId }, include: stayInclude });
   if (!b) throw new Conflict("Booking not found.");
   const invoice = verifiedInvoice(b);
-  return { b, invoice };
+  return { b, invoice, paid: new Prisma.Decimal(b.relocations?.[0]?.settlement?.agreedTotal ?? b.totalAmount) };
 }
 export function verifiedInvoice(b: Stay) {
   const r = b.nrmsReservation;
@@ -196,210 +198,122 @@ function targetFilter(b: Stay): Prisma.PropertyWhereInput {
     owner: { role: "OWNER", deletedAt: null, suspendedAt: null, OR: [{ isDisabled: false }, { isDisabled: null }] },
   };
 }
-function sameArea(a: Stay["property"], p: Pick<Place, "district" | "city" | "regionName">) {
-  return Boolean(
-    (a.district && a.district === p.district && a.regionName === p.regionName) || (a.city && a.city === p.city),
-  );
-}
-async function offers(db: Db, b: Stay, p: Place, query: z.infer<typeof search>, chosen?: string | null) {
-  const km = distanceKm(b.property, p);
-  if ((km === null ? !sameArea(b.property, p) : km > query.radius) || (p.maxGuests && query.guests > p.maxGuests))
-    return [];
+export type Party = { guests: number; children: number };
+type Priced = Offer & { place: Place };
+/** Rooms at one place that the rules allow, with their money. Says nothing about who is staying there. */
+function allowed(b: Stay, paid: number, p: Place, query: z.infer<typeof search>, systemPercent: unknown): Priced[] {
+  const from = pin(b.property),
+    to = pin(p);
+  if (!from || !to || !alike(b.property, from, p, to) || (p.maxGuests && query.guests > p.maxGuests)) return [];
+  const km = kmBetween(from, to);
+  if (km > query.radius) return [];
+  const own = (p.services as { commissionPercent?: number } | null)?.commissionPercent;
+  const commissionPercent = normalizeCommissionPercent(own ?? systemPercent);
   const entries = roomsSpecEntries(p.roomsSpec);
-  const options = entries.length ? entries : [null];
-  const result: Offer[] = [];
-  const pct = (p.services as { commissionPercent?: number } | null)?.commissionPercent;
-  const commissionPercent = normalizeCommissionPercent(
-    pct ??
-      (await db.systemSetting.findUnique({ where: { id: 1 }, select: { commissionPercent: true } }))?.commissionPercent,
-  );
-  const ownerNet = resolveOwnerPayoutAmount({ bookingTotalAmount: b.totalAmount, commissionPercent });
-  for (const entry of options) {
+  return (entries.length ? entries : [null]).flatMap((entry) => {
     const roomCode = entry ? effectiveRoomSelectionCode(entry) : null;
-    if ((chosen !== undefined && chosen !== roomCode) || (roomCode && roomCode.length > 60)) continue;
-    if (monthlyPriorityRefusal(p.longStayListing, { checkOut: b.checkOut, roomCode }, p.roomsSpec)) continue;
-    const price = nightlyNetFor({ ...p, roomCode });
+    if (roomCode && roomCode.length > 60) return [];
+    if (monthlyPriorityRefusal(p.longStayListing, { checkOut: b.checkOut, roomCode }, p.roomsSpec)) return [];
     const totals = accommodationTotals({
-      ...price,
+      ...nightlyNetFor({ ...p, roomCode }),
       roomsQty: b.roomsQty,
       guestCount: query.guests,
       commissionPercent,
       nights: Math.max(1, Math.ceil((+b.checkOut - +b.checkIn) / 86400000)),
     });
-    if (totals.overCapacity || !ownerNet) continue;
-    const availability = await computeDraftBookingAvailability(
-      { ...b, property: p, propertyId: p.id, roomCode },
-      { db },
-    );
-    if (!availability.available) continue;
-    let free = availability.availableRooms;
-    if (p.nrmsActivatedAt) {
-      const typeId = await resolveMarketplaceRoomType(db, p.id, p.roomsSpec, roomCode);
-      if (
-        !typeId ||
-        !(await db.roomType.findFirst({
-          where: { id: typeId, propertyId: p.id, status: "ACTIVE" },
-          select: { id: true },
-        }))
-      )
-        continue;
-      const inventory = await getRoomTypeAvailability(db, p.id, typeId, b.checkIn, b.checkOut);
-      free = Math.min(free, inventory.available);
-      if (free < b.roomsQty) continue;
-    }
-    result.push({
-      propertyId: p.id,
-      title: p.title,
-      type: p.type,
-      hotelStar: p.hotelStar,
-      ownerId: p.ownerId,
-      owner: p.owner,
-      area: [p.ward, p.district, p.regionName].filter(Boolean).join(", "),
-      km,
-      roomCode,
-      room: roomTypeNameFor(entry) || roomCode || "Entire property",
-      free,
-      listTotal: Math.round(totals.accommodationGross),
-      ownerNet,
-    });
-  }
-  return result;
-}
-
-function values(...lists: unknown[]) {
-  return [
-    ...new Set(
-      lists
-        .flatMap((list) => (Array.isArray(list) ? list : []))
-        .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
-        .map((item) => item.trim()),
-    ),
-  ];
-}
-
-function gallery(...lists: unknown[]) {
-  return values(...lists)
-    .filter((url) => /^(https?:\/\/|\/(?![\/\\]))/i.test(url))
-    .slice(0, 12);
-}
-
-function description(value: unknown) {
-  return typeof value === "string" ? value.trim().slice(0, 2000) : "";
-}
-
-// Fetch photos and room descriptions only for the opened property. Reuse the
-// same inventory, location and pricing checks as search and confirmation.
-export async function inspectReplacement(db: Db, bookingId: number, propertyId: number, query: z.infer<typeof search>) {
-  const { b } = await loadStay(db, bookingId);
-  checkGuests(b, query);
-  const p = await db.property.findFirst({
-    where: { AND: [targetFilter(b), { id: propertyId }] },
-    select: {
-      ...destination,
-      description: true,
-      street: true,
-      photos: true,
-      images: {
-        where: { status: "READY" },
-        select: { url: true, thumbnailUrl: true },
-        orderBy: { id: "asc" },
-        take: 12,
-      },
-    },
+    const listTotal = Math.round(totals.accommodationGross),
+      money = totals.overCapacity ? null : moveMoney(paid, listTotal, commissionPercent);
+    return money ? [{ ...money, place: p, propertyId: p.id, title: p.title, ownerId: p.ownerId, km, roomCode, listTotal, commissionPercent }] : [];
   });
-  if (!p) throw new Conflict("This property is no longer available. Search again.");
-  const available = await offers(db, b, p, query);
-  if (!available.length)
-    throw new Conflict("No rooms are available for this stay at this property. Choose another property.");
-  const entries = roomsSpecEntries(p.roomsSpec);
-  const rooms = available.map((o) => {
-    const spec = (entries.find((entry) => effectiveRoomSelectionCode(entry) === o.roomCode) ?? {}) as Record<
-      string,
-      unknown
-    >;
-    const capacity = Number(spec.maxGuestsPerUnit);
-    return {
-      ...o,
-      description: description(spec.roomDescription || spec.description),
-      beds: bedsToCodePart(spec.beds) || description(spec.bedsSummary || spec.beds),
-      capacity: Number.isInteger(capacity) && capacity > 0 ? capacity : null,
-      amenities: values(
-        spec.amenities,
-        spec.otherAmenities,
-        spec.bathPrivate === "yes" ? ["Private bathroom"] : spec.bathPrivate === "no" ? ["Shared bathroom"] : [],
-      ),
-      photos: gallery(spec.roomImages, spec.photos, spec.images),
-    };
-  });
-  return {
-    version: b.updatedAt.toISOString(),
-    checkIn: b.checkIn,
-    checkOut: b.checkOut,
-    description: p.description,
-    address: values([p.street, p.ward, p.district, p.city, p.regionName, p.country]).join(", "),
-    amenities: values(p.services, (p.services as { tags?: unknown } | null)?.tags),
-    photos: gallery(
-      p.images.map((image) => image.url || image.thumbnailUrl),
-      p.photos,
-    ),
-    rooms,
-  };
 }
 
-export async function nearby(db: Db, bookingId: number, query: z.infer<typeof search>) {
-  const { b, invoice } = await loadStay(db, bookingId);
+/** Whether that room is really free for the same dates, in the marketplace and at the desk. */
+async function isFree(db: Db, b: Stay, { place: p, roomCode }: Priced) {
+  const availability = await computeDraftBookingAvailability({ ...b, property: p, propertyId: p.id, roomCode }, { db });
+  if (!availability.available) return false;
+  if (!p.nrmsActivatedAt) return true;
+  const typeId = await resolveMarketplaceRoomType(db, p.id, p.roomsSpec, roomCode);
+  if (!typeId || !(await db.roomType.findFirst({ where: { id: typeId, propertyId: p.id, status: "ACTIVE" }, select: { id: true } }))) return false;
+  return (await getRoomTypeAvailability(db, p.id, typeId, b.checkIn, b.checkOut)).available >= b.roomsQty;
+}
+const systemPercentOf = async (db: Db) =>
+  (await db.systemSetting.findUnique({ where: { id: 1 }, select: { commissionPercent: true } }))?.commissionPercent;
+
+/** The one room asked for, if the rules still allow it and it is still free. */
+async function offerFor(db: Db, b: Stay, paid: number, p: Place, query: z.infer<typeof search>, roomCode: string | null) {
+  const found = allowed(b, paid, p, query, await systemPercentOf(db)).find((one) => one.roomCode === roomCode);
+  return found && (await isFree(db, b, found)) ? found : null;
+}
+
+/** Never ask about more rooms than this in one search. */
+const MOST_CHECKS = 60;
+/**
+ * The system's own choice: nearest step first, and in it a place that costs no more than the
+ * guest paid before a dearer one, then the closest. One room for each place, at most `most` of them.
+ * Empty when nothing within reach is allowed and free.
+ */
+export async function pickPlaces(db: Db, bookingId: number, party: Party, seen: number[] = [], most: number = MOST_PLACES): Promise<Array<Offer & { radius: number }>> {
+  const { b, paid } = await loadStay(db, bookingId);
+  const origin = pin(b.property);
+  if (!origin) throw new NoPin("This property has no place on the map, so the system cannot look near it. Offer the guest a refund.");
+  const steps = stepsFrom(origin),
+    reach = steps[steps.length - 1],
+    query = { ...party, radius: reach };
   checkGuests(b, query);
-  const a = b.property,
-    origin = pin(a);
-  const area: Prisma.PropertyWhereInput[] = [];
-  if (a.district) area.push({ district: a.district, regionName: a.regionName });
-  if (a.city) area.push({ city: a.city });
-  if (origin) {
-    const delta = query.radius / 110;
-    const width = delta / Math.max(0.001, Math.cos(((Math.abs(origin.lat) + delta) * Math.PI) / 180));
-    area.push({
-      latitude: { gte: origin.lat - delta, lte: origin.lat + delta },
-      longitude: { gte: origin.lon - width, lte: origin.lon + width },
-    });
-  }
-  if (!area.length) throw new Conflict("The original property has no usable location.");
+  const high = reach / 110,
+    wide = high / Math.max(0.001, Math.cos(((Math.abs(origin.lat) + high) * Math.PI) / 180));
   const places = await db.property.findMany({
-    where: { ...targetFilter(b), OR: area, ...(query.q ? { title: { contains: query.q } } : {}) },
-    select: { id: true, ...location },
-  });
-  const ranked = places
-    .map((p) => ({ id: p.id, km: distanceKm(a, p), local: sameArea(a, p) }))
-    .filter((p) => (p.km === null ? p.local : p.km <= query.radius))
-    .sort((x, y) => (x.km ?? Infinity) - (y.km ?? Infinity) || x.id - y.id);
-  const start = query.page * 10;
-  const ids = ranked.slice(start, start + 10).map((p) => p.id);
-  const rows = await db.property.findMany({
-    where: { AND: [targetFilter(b), { id: { in: ids } }] },
+    where: {
+      AND: [
+        targetFilter(b),
+        {
+          id: { notIn: seen },
+          type: b.property.type,
+          latitude: { gte: origin.lat - high, lte: origin.lat + high },
+          longitude: { gte: origin.lon - wide, lte: origin.lon + wide },
+        },
+      ],
+    },
     select: destination,
   });
-  const options: Offer[] = [];
-  for (const key of ids) {
-    const p = rows.find((row) => row.id === key);
-    if (p) options.push(...(await offers(db, b, p, query)));
+  const percent = await systemPercentOf(db),
+    amount = Number(paid);
+  // Nobody earns NoLSAF's half by putting a price up just before a move.
+  const raised = await raisedLately(db, places.map((p) => p.id));
+  const rooms = places.filter((p) => !raised.has(p.id)).flatMap((p) => allowed(b, amount, p, query, percent));
+  const dearer = (one: Priced) => Number(one.listTotal > amount);
+  let checks = 0;
+  const found: Array<Offer & { radius: number }> = [];
+  for (const [n, radius] of steps.entries()) {
+    const ring = rooms
+      .filter((one) => one.km <= radius && (n === 0 || one.km > steps[n - 1]))
+      .sort((x, y) => dearer(x) - dearer(y) || x.km - y.km || Math.abs(x.listTotal - amount) - Math.abs(y.listTotal - amount) || x.propertyId - y.propertyId);
+    for (const room of ring) {
+      if (found.length >= most) return found;
+      if (found.some((one) => one.propertyId === room.propertyId)) continue;
+      if (++checks > MOST_CHECKS) return found;
+      if (await isFree(db, b, room)) {
+        const { place: _place, ...offer } = room;
+        found.push({ ...offer, radius });
+      }
+    }
   }
-  return {
-    options,
-    more: ranked.length > start + 10,
-    fromId: b.propertyId,
-    invoiceId: invoice.id,
-    version: b.updatedAt.toISOString(),
-    paid: Number(b.totalAmount),
-    rooms: b.roomsQty,
-  };
+  return found;
 }
+/** The first of them, for an admin who offers one place at a time. */
+export const pickPlace = async (db: Db, bookingId: number, party: Party, seen: number[] = []) => (await pickPlaces(db, bookingId, party, seen, 1))[0] ?? null;
 
-function checkGuests(b: Stay, input: z.infer<typeof search>) {
+function checkGuests(b: Stay, input: Party) {
   const r = b.nrmsReservation;
   if (
     input.children >= input.guests ||
     (r && (input.children < r.children || input.guests - input.children < r.adults))
   )
     throw new Conflict("Include every adult and child on the original reservation.");
+  // Too many guests would make every place look too small and open the way to a full refund.
+  const booked = accommodationTotals({ ...nightlyNetFor({ ...b.property, roomCode: b.roomCode }), roomsQty: b.roomsQty, guestCount: input.guests, commissionPercent: 0, nights: 1 });
+  if (booked.overCapacity || (b.property.maxGuests && input.guests > b.property.maxGuests))
+    throw new Conflict("That is more guests than the booked room can take.");
 }
 
 /**
@@ -428,20 +342,20 @@ export async function relocate(db: Db, req: Request, bookingId: number, input: M
   if (input.propertyId === input.fromId) throw new Conflict("Select a different property.");
   for (const key of [input.fromId, input.propertyId].sort((a, b) => a - b)) await lockPropertyInventory(db, key);
   await db.$queryRaw`SELECT id FROM booking WHERE id = ${bookingId} FOR UPDATE`;
-  const { b, invoice } = await loadStay(db, bookingId);
+  const { b, invoice, paid } = await loadStay(db, bookingId);
   checkGuests(b, input);
   if (
     input.fromId !== b.propertyId ||
     input.version !== b.updatedAt.toISOString() ||
     invoice.id !== input.invoiceId ||
-    !b.totalAmount.eq(input.paid)
+    !paid.eq(input.paid)
   )
     throw new Conflict("Booking changed. Refresh the booking and search again.");
   const p = await db.property.findFirst({
     where: { AND: [targetFilter(b), { id: input.propertyId, ownerId: input.ownerId }] },
     select: destination,
   });
-  const offer = p && (await offers(db, b, p, input, input.roomCode))[0];
+  const offer = p && (await offerFor(db, b, input.paid, p, input, input.roomCode));
   if (!p || !offer || offer.ownerNet !== input.ownerNet || offer.listTotal !== input.listTotal)
     throw new Conflict("Availability, ownership or price changed. Search again.");
 
@@ -471,10 +385,12 @@ export async function relocate(db: Db, req: Request, bookingId: number, input: M
     where: { id: b.id },
     data: { propertyId: p.id, roomCode: offer.roomCode, status: "CONFIRMED" },
   });
-  // Retain the original receipt, provider events, payment reference and amount.
+  // The payment must be in the revenue book as it came in, before its split changes.
+  await recognizeInvoiceRevenue(db, invoice.id);
+  // Retain the original receipt, provider events, payment reference and amount. Only who earns what changes.
   await db.invoice.updateMany({
     where: { bookingId: b.id, ownerId: b.property.ownerId, invoiceNumber: { startsWith: "INV-" } },
-    data: { ownerId: p.ownerId },
+    data: { ownerId: p.ownerId, netPayable: offer.ownerNet, commissionAmount: offer.commission, commissionPercent: offer.commissionPercent },
   });
   const reservation = await syncNoLsafBookingToNrms(db, b.id);
   if (
@@ -526,13 +442,12 @@ export async function relocate(db: Db, req: Request, bookingId: number, input: M
     { ...input, title: p.title, km: offer.km },
     b.id,
   );
-  await tellMoved(db, told, b, b.property, p);
-  return [b.property.ownerId, p.ownerId];
+  await tellMoved(db, told, b, b.property, p, offer.refund);
+  return { owners: [b.property.ownerId, p.ownerId], money: offer };
 }
 
 const note = z.string().trim().min(5).max(500);
 const stamp = { caseId: id, revision: z.number().int().nonnegative() };
-const amount = z.number().min(0).max(9999999999.99).multipleOf(0.01);
 export const caseAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("OPEN"), reason: note, refusal: z.boolean(), version: z.string().datetime() }).strict(),
   z.object({ action: z.literal("SEARCH"), ...stamp }).strict(),
@@ -545,7 +460,7 @@ export const caseAction = z.discriminatedUnion("action", [
       roomCode: z.string().max(60).nullable(),
       guests: z.number().int().min(1).max(500),
       children: z.number().int().min(0).max(499),
-      radius: z.number().int().min(1).max(100),
+      radius: z.number().int().min(1).max(25),
       listTotal: z.number().nonnegative(),
       ownerNet: z.number().positive(),
     })
@@ -557,19 +472,48 @@ export const caseAction = z.discriminatedUnion("action", [
       offerId: id,
       party: z.enum(["OWNER", "GUEST"]),
       accepted: z.boolean(),
+      /** Read to us by the person who says yes, from their own phone. */
+      code: z.string().regex(/^\d{6}$/).optional(),
       note,
     })
     .strict(),
-  z.object({ action: z.literal("WITHDRAW"), ...stamp, offerId: id }).strict(),
+  z.object({ action: z.literal("VOUCH"), ...stamp, note }).strict(),
+  z.object({ action: z.literal("WITHDRAW"), ...stamp, offerId: id, note }).strict(),
   z.object({ action: z.literal("CONFIRM"), ...stamp, offerId: id }).strict(),
   z
     .object({ action: z.literal("REVIEW"), ...stamp, finding: z.enum(["JUSTIFIED", "UNJUSTIFIED", "DISMISSED"]), note })
     .strict(),
-  z.object({ action: z.literal("RECONCILE"), ...stamp, compensation: amount, recovery: amount, note }).strict(),
-  z.object({ action: z.literal("REFUND"), ...stamp, note }).strict(),
+  z.object({ action: z.literal("RECONCILE"), ...stamp, reference: z.string().trim().regex(/^$|^[A-Za-z0-9][A-Za-z0-9._\/-]{3,79}$/).default(""), note }).strict(),
+  z.object({ action: z.literal("REFUND"), ...stamp, note, guests: z.number().int().min(1).max(500), children: z.number().int().min(0).max(499) }).strict(),
   z.object({ action: z.literal("CLOSE"), ...stamp, note }).strict(),
 ]);
-type Action = z.infer<typeof caseAction>;
+export type Action = z.infer<typeof caseAction>;
+/** An admin asks the system for a place. The place itself is never theirs to send. */
+const pickRequest = z
+  .object({ action: z.literal("PICK"), ...stamp, guests: z.number().int().min(1).max(500), children: z.number().int().min(0).max(499) })
+  .strict();
+/** Sends the code that turns a yes into a proof. Nothing about the move changes. */
+const codeRequest = z.object({ action: z.literal("SEND_CODE"), ...stamp, offerId: id }).strict();
+/** What the route already made sure of, never taken from the request. */
+export type Proof = {
+  code?: boolean;
+  nothingFits?: boolean;
+  /** The guest or the owner does this signed in to their own account, so their word needs no code. */
+  self?: boolean;
+};
+const codeKey = (caseId: number, offerId: number, party: string) => `move:${caseId}:${offerId}:${party}`;
+const CODE_SENDS = 5;
+
+/** What a booking has used up, over every move that was started for it. */
+export async function spent(db: Db, bookingId: number) {
+  const rows = await db.bookingRelocation.findMany({ where: { bookingId }, select: { status: true, offers: { select: { propertyId: true, status: true } } } });
+  const offers = rows.flatMap((row) => row.offers), many = (status: string) => offers.filter((one) => one.status === status).length;
+  return { moved: rows.some((row) => row.status === "RELOCATED"), refused: many("GUEST_DECLINED"), skipped: many("WITHDRAWN"), seen: offers.map((one) => one.propertyId) };
+}
+const onceOnly = "This guest was already moved once. Offer them a refund.";
+
+/** The owner is asked only when they must give up part of their price. */
+const wasAsked = (offer: { status: string; ownerRecordedBy?: number | null }) => offer.status === "PENDING" || offer.ownerRecordedBy != null;
 const stale = "This case changed. Refresh the booking and review the latest decision.";
 
 export async function caseHistory(db: Db, bookingId: number) {
@@ -590,7 +534,9 @@ export async function caseHistory(db: Db, bookingId: number) {
         _count: { _all: true },
       })
     : [];
-  const staff = [...new Set(cases.flatMap((c) => [c.openedBy, c.closedBy, ...c.offers.flatMap((o) => [o.ownerRecordedBy, o.guestRecordedBy])]))].filter(
+  const words = cases.length ? await ownerWords(db, bookingId) : new Map();
+  const stay = cases.length ? await db.booking.findUnique({ where: { id: bookingId }, select: { checkIn: true, userId: true } }) : null;
+  const staff = [...new Set(cases.flatMap((c) => [c.openedBy, c.closedBy, words.get(c.id)?.checkedBy ?? null, ...c.offers.flatMap((o) => [o.ownerRecordedBy, o.guestRecordedBy])]))].filter(
     (key): key is number => key != null,
   );
   const names = staff.length ? await db.user.findMany({ where: { id: { in: staff } }, select: { id: true, name: true } }) : [];
@@ -598,13 +544,19 @@ export async function caseHistory(db: Db, bookingId: number) {
   return cases.map((c) => ({
     ...c,
     openedByName: nameOf(c.openedBy),
+    startedBy: startedBy(c.openedBy, stay?.userId, c.fromOwnerId),
     closedByName: nameOf(c.closedBy),
     offers: c.offers.map((o) => ({ ...o, ownerRecordedByName: nameOf(o.ownerRecordedBy), guestRecordedByName: nameOf(o.guestRecordedBy) })),
+    firstOwner: {
+      said: words.get(c.id)?.said ?? null, at: words.get(c.id)?.at ?? null, checkedByName: nameOf(words.get(c.id)?.checkedBy ?? null),
+      until: c.active && stay ? answerBy(c.createdAt, stay.checkIn) : null,
+      holds: c.active && stay ? ownerHolds(words.get(c.id), c.createdAt, stay.checkIn, new Date(), c.openedBy === stay.userId) : null,
+    },
     unjustifiedCount: counts.find((n) => n.ownerId === c.fromOwnerId)?._count._all ?? 0,
   }));
 }
 
-type Dispatch = {
+export type Dispatch = {
   owners: number[];
   requestId: number;
   codeId: number;
@@ -620,13 +572,14 @@ export async function changeCase(
   bookingId: number,
   input: Action,
   told: Told = [],
+  proof: Proof = {},
 ): Promise<Dispatch | null> {
   const actor = Number(req.user?.id);
   if (!Number.isSafeInteger(actor) || actor < 1) throw new Conflict("Sign in again.");
   const now = new Date();
   if (input.action === "OPEN") {
     await db.$queryRaw`SELECT id FROM booking WHERE id = ${bookingId} FOR UPDATE`;
-    const { b, invoice } = await loadStay(db, bookingId);
+    const { b, invoice, paid } = await loadStay(db, bookingId);
     if (b.updatedAt.toISOString() !== input.version) throw new Conflict(stale);
     const row = await db.bookingRelocation.create({
       data: {
@@ -637,7 +590,7 @@ export async function changeCase(
         fromTitle: b.property.title,
         fromRoomCode: b.roomCode,
         bookingVersion: b.updatedAt,
-        paid: b.totalAmount,
+        paid,
         openedBy: actor,
         reason: input.reason,
       },
@@ -652,6 +605,8 @@ export async function changeCase(
           reportedBy: actor,
         },
       });
+    // The first owner hears of it at once, so nobody can say "they refused" behind their back.
+    if (actor !== b.property.ownerId) await tellCheck(db, told, b, { ownerId: b.property.ownerId, title: b.property.title });
     await auditOrThrow(db, req, "RELOCATION_OPEN", "BOOKING", null, { ...input, caseId: row.id }, bookingId);
     return null;
   }
@@ -674,6 +629,13 @@ export async function changeCase(
   if ("offerId" in input && (!current || current.id !== input.offerId)) throw new Conflict(stale);
   let dispatch: Dispatch | null = null;
   const data: Prisma.BookingRelocationUpdateInput = {};
+  /** Kept with the decision: the one admin there was did a step that wants two people. */
+  let alone = false;
+  /** The guest leaves the first owner only once that owner agreed, was checked with, or let their time pass. */
+  const firstOwnerClear = async (stay: { checkIn: Date; userId: number | null }) => {
+    const holds = ownerHolds((await ownerWords(db, bookingId)).get(c.id), c.createdAt, stay.checkIn, now, c.openedBy === stay.userId);
+    if (holds) throw new Conflict(holds);
+  };
   const moving = () =>
     db.booking.findUniqueOrThrow({
       where: { id: bookingId },
@@ -682,6 +644,7 @@ export async function changeCase(
   switch (input.action) {
     case "REVIEW":
       if (!c.refusal || c.refusal.finding !== "REPORTED") throw new Conflict(stale);
+      ({ alone } = await secondPerson(db, actor, [c.openedBy], "You started this move, so another admin has to judge the refusal."));
       await db.ownerRefusal.update({
         where: { relocationId: c.id },
         data: { finding: input.finding, reviewNote: input.note, reviewedBy: actor, reviewedAt: now },
@@ -689,16 +652,36 @@ export async function changeCase(
       break;
     case "RECONCILE":
       if (c.status !== "RELOCATED" || !c.settlement || c.settlement.reconciledAt) throw new Conflict(stale);
-      await db.relocationSettlement.update({
-        where: { relocationId: c.id },
-        data: {
-          compensation: input.compensation,
-          recovery: input.recovery,
-          reconciliationNote: input.note,
-          reconciledBy: actor,
-          reconciledAt: now,
-        },
-      });
+      if (c.refusal?.finding === "REPORTED") throw new Conflict("Judge the refusal first. It decides who carries the cost.");
+      {
+        const s = c.settlement,
+          refund = roundMoney(Number(s.paid) - Number(s.agreedTotal));
+        if (refund > 0 && input.reference.length < 4) throw new Conflict("Enter the payment reference of the refund you sent.");
+        if (input.reference && (await referenceUsed(db, input.reference))) throw new Conflict(USED_REFERENCE);
+        ({ alone } = await secondPerson(db, actor, [c.openedBy, c.closedBy, (await ownerWords(db, bookingId)).get(c.id)?.checkedBy], "You had a hand in this move, so another admin has to close its money."));
+        const sentTo = refund > 0 ? destinationOf(await refundTo(db, bookingId)) : "";
+        // What NoLSAF added, worked out from the agreed payout and never typed in.
+        const bill = await db.invoice.findUnique({ where: { id: c.invoiceId }, select: { commissionPercent: true } });
+        const usual = (gross: unknown) => extractOwnerPayoutFromAccommodationGross(Number(gross), Number(bill?.commissionPercent ?? 0)).ownerPayout;
+        const dearer = Number(s.listTotal) > Number(s.paid);
+        await db.relocationSettlement.update({
+          where: { relocationId: c.id },
+          data: {
+            compensation: dearer ? roundMoney(Math.max(0, Number(s.estimatedOwnerNet) - usual(s.paid))) : 0,
+            // An owner with no good reason owes the whole gap. Recorded here; nothing is taken by itself.
+            recovery: dearer && c.refusal?.finding === "UNJUSTIFIED" ? roundMoney(usual(s.listTotal) - usual(s.paid)) : 0,
+            reconciliationNote: [refund > 0 && `${refundMark(input.reference)}${sentTo}.`, input.note].filter(Boolean).join(" ").slice(0, 500),
+            reconciledBy: actor,
+            reconciledAt: now,
+          },
+        });
+        if (refund > 0) await tellGuest(db, told, await moving(), c.fromTitle, null, "REFUNDED", refund);
+      }
+      break;
+    case "VOUCH":
+      ({ alone } = await secondPerson(db, actor, [c.openedBy], "You started this move, so another admin has to check with the first owner."));
+      // From here the guest can choose, in their own account.
+      if (!current && ["INVESTIGATING", "SEARCHING"].includes(c.status)) await tellGuest(db, told, await moving(), c.fromTitle, null, "CHOOSE");
       break;
     case "SEARCH":
       if (c.status !== "INVESTIGATING") throw new Conflict(stale);
@@ -706,13 +689,13 @@ export async function changeCase(
       break;
     case "OFFER": {
       if (c.status !== "SEARCHING" || current) throw new Conflict(stale);
-      const { b, invoice } = await loadStay(db, bookingId);
+      const { b, invoice, paid } = await loadStay(db, bookingId);
       if (
         +b.updatedAt !== +c.bookingVersion ||
         invoice.id !== c.invoiceId ||
         b.propertyId !== c.fromPropertyId ||
         b.property.ownerId !== c.fromOwnerId ||
-        !c.paid.eq(b.totalAmount)
+        !c.paid.eq(paid)
       )
         throw new Conflict("Original booking changed. Close this case and reopen with current details.");
       const query = search.parse(input);
@@ -721,7 +704,7 @@ export async function changeCase(
         where: { AND: [targetFilter(b), { id: input.propertyId, ownerId: input.ownerId }] },
         select: destination,
       });
-      const o = p && (await offers(db, b, p, query, input.roomCode))[0];
+      const o = p && (await offerFor(db, b, Number(paid), p, query, input.roomCode));
       if (!o || o.listTotal !== input.listTotal || o.ownerNet !== input.ownerNet)
         throw new Conflict("Room or price changed. Search again.");
       await db.bookingRelocationOffer.create({
@@ -738,10 +721,14 @@ export async function changeCase(
           radius: input.radius,
           listTotal: o.listTotal,
           ownerNet: o.ownerNet,
+          // A full price is like any other paid booking, so there is nothing to ask the owner.
+          ...(o.gives > 0 ? {} : { status: "OWNER_ACCEPTED" as const, ownerRespondedAt: now }),
         },
       });
-      await tellAsked(db, told, b, { ...o, guests: input.guests });
-      data.status = "AWAITING_OWNER";
+      if (o.gives > 0) await tellAsked(db, told, b, { ...o, guests: input.guests });
+      // A guest who chose it on their own does not need to be told of it.
+      else if (!proof.self) await tellGuest(db, told, b, c.fromTitle, o, "PROPOSED", o.refund);
+      data.status = o.gives > 0 ? "AWAITING_OWNER" : "AWAITING_GUEST";
       break;
     }
     case "RESPOND": {
@@ -752,6 +739,9 @@ export async function changeCase(
           : c.status !== "AWAITING_GUEST" || current.status !== "OWNER_ACCEPTED"
       )
         throw new Conflict(stale);
+      // An admin can write down a no. A yes needs the code from that person's own phone.
+      if (input.accepted && !proof.code && !proof.self) throw new Conflict("A yes needs the code we sent to their phone.");
+      const stay = await moving(), guestChose = owner && stay.userId != null && current.createdBy === stay.userId;
       await db.bookingRelocationOffer.update({
         where: { id: current.id },
         data: owner
@@ -760,6 +750,8 @@ export async function changeCase(
               ownerNote: input.note,
               ownerRecordedBy: actor,
               ownerRespondedAt: now,
+              // The guest already said yes when they chose this place.
+              ...(input.accepted && guestChose ? { status: "ACCEPTED" as const, guestRespondedAt: current.createdAt, guestRecordedBy: stay.userId, guestNote: "Chosen by the guest in their account" } : {}),
             }
           : {
               status: input.accepted ? "ACCEPTED" : "GUEST_DECLINED",
@@ -768,20 +760,51 @@ export async function changeCase(
               guestRespondedAt: now,
             },
       });
-      data.status = !input.accepted ? "SEARCHING" : owner ? "AWAITING_GUEST" : "READY";
-      if (owner && input.accepted) await tellGuest(db, told, await moving(), c.fromTitle, current, "PROPOSED");
-      if (!owner && !input.accepted) await tellNotNeeded(db, told, await moving(), current);
+      data.status = !input.accepted ? "SEARCHING" : owner && !guestChose ? "AWAITING_GUEST" : "READY";
+      if (guestChose && !input.accepted) await tellGuest(db, told, stay, c.fromTitle, current, "TAKEN");
+      if (owner && input.accepted && !guestChose) await tellGuest(db, told, stay, c.fromTitle, current, "PROPOSED", Math.max(0, Number(c.paid) - Number(current.listTotal)));
+      if (!owner && !input.accepted && wasAsked(current)) await tellNotNeeded(db, told, stay, current);
       break;
     }
     case "WITHDRAW":
     case "REFUND":
     case "CLOSE":
-      if (input.action === "REFUND" && c.status === "REFUND_REQUIRED") throw new Conflict(stale);
-      if (current) await db.bookingRelocationOffer.update({ where: { id: current.id }, data: { status: "WITHDRAWN" } });
+      if (input.action === "WITHDRAW" && (await spent(db, bookingId)).skipped >= MOST_SKIPS)
+        throw new Conflict(`${MOST_SKIPS} places were already skipped. Write down their answer, or offer the guest a refund.`);
+      if (input.action === "REFUND") {
+        if (c.status === "REFUND_REQUIRED") throw new Conflict(stale);
+        const used = await spent(db, bookingId), over = used.moved || used.refused >= MOST_PLACES || used.skipped >= MOST_SKIPS;
+        if (!over && current) throw new Conflict("A place is on offer. Get the answer first.");
+        if (!over && !proof.nothingFits) throw new Conflict("The system still has a place that fits. Offer it to the guest first.");
+        const { b } = await loadStay(db, bookingId);
+        await firstOwnerClear(b);
+        if (!b.userId) throw new Conflict("This booking has no guest account, so a refund cannot be recorded. Link the guest's account first.");
+        // An ordinary refund request from here on: another admin approves it, with a finance code.
+        await db.cancellationRequest.create({
+          data: {
+            bookingId, userId: b.userId, bookingCode: b.code?.codeVisible ?? b.code?.code ?? "", status: "SUBMITTED",
+            policyEligible: true, policyRefundPercent: 100, policyRule: MOVE_FAILED,
+            reason: `NoLSAF could not move this stay (${input.guests} guests). ${input.note}`,
+          },
+        });
+      }
+      if (input.action === "CLOSE" && c.status === "REFUND_REQUIRED") {
+        const asked = await db.cancellationRequest.findFirst({ where: { bookingId, policyRule: MOVE_FAILED, status: { notIn: ["REJECTED", "WITHDRAWN"] } }, orderBy: { id: "desc" }, select: { id: true, status: true } });
+        if (asked && !["SUBMITTED", "REVIEWING", "NEED_INFO"].includes(asked.status)) throw new Conflict("The refund is already approved, so the stay cannot be kept.");
+        if (asked) {
+          const dropped = await db.cancellationRequest.updateMany({ where: { id: asked.id, status: asked.status }, data: { status: "REJECTED", decisionNote: input.note, reviewedBy: actor, reviewedAt: now } });
+          if (dropped.count !== 1) throw new Conflict(stale);
+        }
+      }
+      if (current)
+        await db.bookingRelocationOffer.update({
+          where: { id: current.id },
+          data: { status: "WITHDRAWN", ...(input.action === "WITHDRAW" ? { [current.status === "PENDING" ? "ownerNote" : "guestNote"]: input.note } : {}) },
+        });
       {
         const stay = await moving(),
-          guestKnew = !!current && current.status !== "PENDING";
-        if (current) await tellNotNeeded(db, told, stay, current);
+          guestKnew = !proof.self && ((!!current && current.status !== "PENDING") || c.openedBy === stay.userId);
+        if (current && wasAsked(current)) await tellNotNeeded(db, told, stay, current);
         if (input.action === "REFUND") await tellGuest(db, told, stay, c.fromTitle, null, "REFUND");
         else if (guestKnew)
           await tellGuest(db, told, stay, c.fromTitle, current, input.action === "WITHDRAW" ? "WITHDRAWN" : "CLOSED");
@@ -802,6 +825,8 @@ export async function changeCase(
         !current.guestRespondedAt
       )
         throw new Conflict(stale);
+      if ((await spent(db, bookingId)).moved) throw new Conflict(onceOnly);
+      await firstOwnerClear(await moving());
       const move = moveRequest.parse({
         fromId: c.fromPropertyId,
         invoiceId: c.invoiceId,
@@ -819,7 +844,7 @@ export async function changeCase(
         guestAccepted: true,
         ownerAccepted: true,
       });
-      const owners = await relocate(db, req, bookingId, move, told);
+      const { owners, money } = await relocate(db, req, bookingId, move, told);
       if (owners[0] !== c.fromOwnerId) throw new Conflict(stale);
       const recipient = await db.booking.findUniqueOrThrow({
         where: { id: bookingId },
@@ -855,11 +880,18 @@ export async function changeCase(
           paid: c.paid,
           listTotal: current.listTotal,
           difference: current.listTotal.minus(c.paid),
-          agreedTotal: c.paid,
+          agreedTotal: c.paid.minus(money.refund),
           estimatedOwnerNet: current.ownerNet,
           guestDue: 0,
           recordedBy: actor,
         },
+      });
+      await restateRevenue(db, {
+        original: { stream: "ACCOMMODATION", sourceType: "INVOICE", sourceId: c.invoiceId },
+        sourceType: "STAY_MOVE",
+        sourceId: c.id,
+        now: { gross: Number(c.paid) - money.refund, commission: money.commission, partnerNet: money.ownerNet },
+        reason: `Guest moved to another place (case ${c.id})`,
       });
       Object.assign(data, { status: "RELOCATED", closedAt: now, closedBy: actor, active: null });
       break;
@@ -872,7 +904,8 @@ export async function changeCase(
     "RELOCATION_" + input.action,
     "BOOKING",
     { status: c.status },
-    { ...input, status: data.status ?? c.status },
+    // The code is spent and never kept. That it was right is.
+    { ...input, ...("code" in input ? { code: undefined, provedByCode: Boolean(proof.code) } : {}), ...(alone ? { alone } : {}), ...(proof.self ? { inOwnAccount: true } : {}), status: data.status ?? c.status },
     bookingId,
   );
   return dispatch;
@@ -911,21 +944,38 @@ export async function deliverRelocation(bookingId: number, job: Dispatch) {
   };
 }
 
-export function registerRelocation(router: Router, blockImpersonated: RequestHandler, finance: RequestHandler) {
-  router.get("/:id/relocation/properties/:propertyId", async (req, res, next) => {
-    const query = search.safeParse(req.query);
-    const booking = Number(req.params.id),
-      property = Number(req.params.propertyId);
-    if (!query.success || !id.safeParse(booking).success || !id.safeParse(property).success)
-      return res.status(400).json({ error: "Check the property, guest count and search radius." });
-    try {
-      res.set("Cache-Control", "no-store");
-      return res.json(await inspectReplacement(prisma, booking, property, query.data));
-    } catch (e) {
-      if (e instanceof Conflict) return res.status(409).json({ error: e.message });
-      next(e);
-    }
+/** The code goes to the person's own contact. An admin can change the phone on a booking, so for a guest that one comes last. */
+async function sendCode(req: Request, bookingId: number, { caseId, revision, offerId }: z.infer<typeof codeRequest>) {
+  const row = await prisma.bookingRelocation.findFirst({
+    where: { id: caseId, bookingId, revision, active: true, status: { in: ["AWAITING_OWNER", "AWAITING_GUEST"] } },
+    select: {
+      status: true, paid: true,
+      booking: { select: { checkIn: true, checkOut: true, guestPhone: true, user: { select: { phone: true, email: true } } } },
+      offers: { where: { id: offerId, status: { in: ["PENDING", "OWNER_ACCEPTED"] } }, select: { title: true, listTotal: true, ownerNet: true, guests: true, owner: { select: { phone: true, email: true } } } },
+    },
   });
+  const offer = row?.offers[0];
+  if (!row || !offer) throw new Conflict(stale);
+  const party = row.status === "AWAITING_OWNER" ? "OWNER" : "GUEST", key = codeKey(caseId, offerId, party);
+  const to = party === "OWNER" ? offer.owner : { phone: row.booking.user?.phone || (await refundTo(prisma, bookingId))?.number || row.booking.guestPhone, email: row.booking.user?.email ?? null };
+  if (!to.phone && !to.email) throw new Conflict("There is no phone or email to send a code to.");
+  if ((await registerOtpAttempt(`${key}:sent`, 30 * 60)) > CODE_SENDS) throw new Conflict("Too many codes were sent. Wait half an hour.");
+  const code = await newVisitCode(key);
+  const sent = await sendMoveCode({ party, code, to, stay: row.booking, title: offer.title, ownerNet: Number(offer.ownerNet), refund: Math.max(0, Number(row.paid) - Number(offer.listTotal)), guests: offer.guests });
+  await auditOrThrow(prisma, req, "RELOCATION_SEND_CODE", "BOOKING", null, { caseId, offerId, party, sentTo: sent }, bookingId);
+  if (!sent) throw new Conflict("The code could not be sent. Check their phone number, or try again.");
+  return { ok: true, sentTo: sent };
+}
+
+/** What a failed step means to whoever asked for it. Null when it is not a refusal. */
+export function refusalOf(e: unknown): { status: number; error: string } | null {
+  if (e instanceof Conflict) return { status: 409, error: e.message };
+  if (e instanceof VisitCodeUnavailable) return { status: 503, error: "Codes cannot be sent or checked right now. Try again in a moment." };
+  if (["P2034", "P2002", "P2025"].includes((e as any)?.code)) return { status: 409, error: "Booking changed. Refresh before trying again." };
+  return null;
+}
+
+export function registerRelocation(router: Router, blockImpersonated: RequestHandler, finance: RequestHandler) {
   router.get("/relocation-cases", async (req, res, next) => {
     const page = z.coerce
       .number()
@@ -982,43 +1032,84 @@ export function registerRelocation(router: Router, blockImpersonated: RequestHan
     }
   });
 
-  router.get("/:id/relocation", async (req, res, next) => {
-    const query = search.safeParse(req.query);
-    const key = Number(req.params.id);
-    if (!query.success || !id.safeParse(key).success)
-      return res.status(400).json({ error: "Check the guest count and radius." });
+  // The whole number, so only with a finance code, and every look is kept.
+  router.get("/:id/relocation/refund-to", blockImpersonated, finance, async (req, res, next) => {
+    const key = id.safeParse(Number(req.params.id));
+    if (!key.success) return res.status(400).json({ error: "Booking not found." });
     try {
-      return res.json(await nearby(prisma, key, query.data));
+      const to = await refundTo(prisma, key.data);
+      if (!to) return res.status(404).json({ error: "No payment was found for this stay." });
+      await auditOrThrow(prisma, req, "REFUND_DESTINATION_VIEW", "BOOKING", null, { to: destinationOf(to) }, key.data);
+      return res.json(to);
     } catch (e) {
-      if (e instanceof Conflict) return res.status(409).json({ error: e.message });
       next(e);
     }
   });
+
   router.post(
     "/:id/relocation",
     blockImpersonated,
     // Both change who receives money, so both need a fresh finance code.
     (req, res, next) => (["RECONCILE", "CONFIRM"].includes(req.body?.action) ? finance(req, res, next) : next()),
     async (req, res, next) => {
-      const input = caseAction.safeParse(req.body);
       const key = Number(req.params.id);
-      if (!input.success || !id.safeParse(key).success)
+      const ask = pickRequest.safeParse(req.body), wantsCode = codeRequest.safeParse(req.body);
+      let input = caseAction.safeParse(ask.success || wantsCode.success || req.body?.action === "OFFER" ? null : req.body);
+      if (!(ask.success || wantsCode.success || input.success) || !id.safeParse(key).success)
         return res.status(400).json({ error: "Check the case details, amounts and required notes." });
       try {
+        if (wantsCode.success) return res.json(await sendCode(req, key, wantsCode.data));
+        const proof: Proof = {};
+        if (input.success && input.data.action === "RESPOND" && input.data.accepted) {
+          const { caseId, offerId, party, code } = input.data;
+          if (!code) throw new Conflict("Enter the code they read to you.");
+          const answer = await checkVisitCode(codeKey(caseId, offerId, party), code);
+          if (answer !== "VALID") throw new Conflict(answer === "WRONG" ? "That code is not right. Ask them to read it again." : "That code has ended. Send a new one.");
+          proof.code = true;
+        }
+        if (input.success && input.data.action === "REFUND") {
+          const { guests, children } = input.data, { seen } = await spent(prisma as unknown as Db, key);
+          proof.nothingFits = await pickPlace(prisma as unknown as Db, key, { guests, children }, seen).then((found) => !found, (e) => {
+            if (e instanceof NoPin) return true;
+            throw e;
+          });
+        }
+        // The search only reads, so it stays outside the locked change. The change checks the place again.
+        if (ask.success) {
+          const { caseId, revision, guests, children } = ask.data;
+          const row = await prisma.bookingRelocation.findFirst({
+            where: { id: caseId, bookingId: key, revision, active: true, status: "SEARCHING" },
+            select: { id: true },
+          });
+          if (!row) throw new Conflict(stale);
+          const used = await spent(prisma as unknown as Db, key);
+          if (used.moved) throw new Conflict(onceOnly);
+          if (used.refused >= MOST_PLACES)
+            throw new Conflict(`The guest has said no to ${MOST_PLACES} places. Offer them a refund.`);
+          const found = await pickPlace(prisma as unknown as Db, key, { guests, children }, used.seen);
+          if (!found) return res.json({ ok: true, found: false });
+          input = caseAction.safeParse({
+            action: "OFFER", caseId, revision, guests, children, radius: found.radius,
+            propertyId: found.propertyId, ownerId: found.ownerId, roomCode: found.roomCode, listTotal: found.listTotal, ownerNet: found.ownerNet,
+          });
+        }
+        if (!input.success) throw new Conflict(stale);
+        const change = input.data;
         const told: Told = [];
-        const job = await prisma.$transaction((tx: Db) => changeCase(tx, req, key, input.data, told), {
+        const job = await prisma.$transaction((tx: Db) => changeCase(tx, req, key, change, told, proof), {
           isolationLevel: "Serializable",
           timeout: 20000,
         });
         publishTold(told);
-        if (!job) return res.json({ ok: true });
+        if (change.action === "OPEN") void askFirstOwner(key);
+        if (change.action === "OPEN" || change.action === "CONFIRM") void watchMoves(key, Number(req.user?.id));
+        if (change.action === "REFUND") void notifyAdmins("stay_move_refund", { bookingReference: adminBookingReference(key) });
+        if (!job) return res.json({ ok: true, found: ask.success || undefined });
         job.owners.forEach(invalidateOwnerReports);
         return res.json(await deliverRelocation(key, job));
       } catch (e) {
-        if (e instanceof Conflict) return res.status(409).json({ error: e.message });
-        if (["P2034", "P2002", "P2025"].includes((e as any)?.code))
-          return res.status(409).json({ error: "Booking changed. Refresh before trying again." });
-        next(e);
+        const no = refusalOf(e);
+        return no ? res.status(no.status).json({ error: no.error }) : next(e);
       }
     },
   );

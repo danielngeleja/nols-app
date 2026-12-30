@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, BedDouble, CalendarPlus, Car, Check, Copy, FileText, Globe2, KeyRound, LogOut, Phone, UserRound, Wallet } from "lucide-react";
+import { ArrowLeft, BedDouble, CalendarPlus, Car, Check, CircleSlash, Copy, FileText, Globe2, KeyRound, LogOut, Phone, UserRound, Wallet } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import GuestCodeRequestDialog from "@/components/owner-bookings/GuestCodeRequestDialog";
+import CannotHost from "@/components/owner-bookings/CannotHost";
 import PageProblem from "@/components/ui/PageProblem";
 import { checkoutHref, daysAway, groupOf, initialsOf, shortDay, standing, type OwnerBooking } from "@/components/owner/bookingRow";
 import { easyName, plural, tzs } from "@/components/owner/lineDays";
@@ -43,6 +44,7 @@ export default function OwnerStayPage() {
   const [problem, setProblem] = useState<unknown>(null);
   const [now, setNow] = useState(() => Date.now());
   const [lost, setLost] = useState(false);
+  const [cannot, setCannot] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const load = useCallback(async (alive: () => boolean = () => true) => {
@@ -138,6 +140,7 @@ export default function OwnerStayPage() {
             {copied ? <Check aria-hidden /> : <Copy aria-hidden />}<span aria-live="polite">{copied ? "Copied" : booking.bookingReference}</span>
           </button>
           <div className={css.buttons}>
+            {(atDoor || group === "coming") && <button type="button" className={css.ghost} onClick={() => setCannot(true)}><CircleSlash aria-hidden /> I cannot host them</button>}
             {(atDoor || group === "coming") && <button type="button" className={css.ghost} onClick={() => setLost(true)}><KeyRound aria-hidden /> Guest lost the code</button>}
             {atDoor && <Link href="/owner/bookings/validate" className={css.go}>Check in {name.split(" ")[0]}</Link>}
             {inside && invoice && (invoice.exists
@@ -148,6 +151,7 @@ export default function OwnerStayPage() {
           </div>
         </footer>
       </article>
+      <CannotHost open={cannot} onClose={() => setCannot(false)} reference={booking.bookingReference} guest={name} />
       <GuestCodeRequestDialog
         open={lost}
         onClose={() => setLost(false)}

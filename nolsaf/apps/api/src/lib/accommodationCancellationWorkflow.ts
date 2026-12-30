@@ -6,6 +6,8 @@ export const ACCOMMODATION_CANCELLATION_STATUSES = [
   "REFUND_PENDING",
   "REFUNDED",
   "REJECTED",
+  // The guest took it back, or checked in after all. Never set by an admin.
+  "WITHDRAWN",
 ] as const;
 
 export type AccommodationCancellationStatus = (typeof ACCOMMODATION_CANCELLATION_STATUSES)[number];
@@ -18,6 +20,7 @@ export const ACCOMMODATION_CANCELLATION_TRANSITIONS: Record<AccommodationCancell
   REFUND_PENDING: ["REFUNDED"],
   REFUNDED: [],
   REJECTED: [],
+  WITHDRAWN: [],
 };
 
 export function normalizeAccommodationCancellationStatus(input: unknown): AccommodationCancellationStatus | null {
@@ -54,6 +57,7 @@ export function accommodationCancellationMessage(status: AccommodationCancellati
     REFUND_PENDING: "Your accommodation refund has been added to the payment queue and is awaiting provider completion.",
     REFUNDED: "Your accommodation refund has been confirmed. The refund reference is available in your cancellation details.",
     REJECTED: `Your accommodation cancellation request was rejected after verification.${note ? ` ${note}` : ""}`,
+    WITHDRAWN: "Your cancellation request was taken back. Your booking stays as it was.",
   };
   return messages[status];
 }

@@ -7,7 +7,7 @@ import type { SecurityScope } from "./securityData"
 
 const EXTRA_ICONS = { notifications: Bell, privacy: LockKeyhole } as const
 
-const sectionsFor = (scope: SecurityScope) => [
+export const sectionsFor = (scope: SecurityScope) => [
   { href: scope.base, label: "Overview", Icon: LayoutGrid, title: "Account security", blurb: scope.overviewBlurb },
   { href: `${scope.base}/password`, label: "Password", Icon: KeyRound, title: "Password", blurb: "Change the password you use to sign in." },
   { href: `${scope.base}/2fa`, label: "Two-step verification", Icon: Smartphone, title: "Two-step verification", blurb: "Ask for a code after your password, so a stolen password alone cannot get in." },

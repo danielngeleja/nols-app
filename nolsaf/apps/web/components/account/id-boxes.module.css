@@ -1,0 +1,13 @@
+.id { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; } .id p { margin: 0; font-size: 12px; }
+.kinds { display: inline-flex; justify-self: start; gap: 2px; padding: 3px; border-radius: 8px; background: #e6f1ed; } .kinds button { display: inline-flex; align-items: center; gap: 6px; height: 32px; white-space: nowrap; margin: 0; padding: 0 12px; border: 0; border-radius: 6px; background: none; color: #566b65; font: inherit; font-weight: 600; cursor: pointer; } .kinds button[aria-pressed="true"] { background: #fff; color: #02665e; box-shadow: 0 1px 3px rgb(6 63 58 / .16); } .kinds svg { width: 15px; height: 15px; }
+.line { display: flex; align-items: center; gap: 8px; }
+
+/* One box a digit, grouped as on the card. The real input lies over them. */
+.boxes { position: relative; } .boxes > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .boxes span { display: flex; gap: 4px; } .boxes u { width: 8px; height: 2px; background: #a9cfc3; text-decoration: none; }
+.boxes i { display: grid; width: 30px; height: 40px; place-items: center; border: 1px solid #a9cfc3; border-radius: 6px; background: #fff; color: #02665e; font-size: 17px; font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; } .boxes i[data-full] { border-color: #2f8573; background: #f1f8f5; } .boxes i[data-now] { border-color: #02665e; box-shadow: 0 0 0 2px #dff2ec; }
+.id .boxes input, .id .boxes input:focus { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; outline: 0 !important; box-shadow: none !important; background: transparent !important; color: transparent; caret-color: transparent; font-size: 16px; cursor: text; } .boxes input::selection { background: transparent; }
+.line { min-width: 0; } .id .one { flex: 0 1 300px; min-width: 0; width: 100%; margin: 0; letter-spacing: .08em; }
+.eye { flex: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 8px; background: none; color: #566b65; cursor: pointer; } .eye:hover { background: #e3f3ed; color: #02665e; } .eye svg { width: 18px; height: 18px; }
+
+/* On a phone the birth date has its own row. */
+@media (max-width: 760px) { .boxes > div { max-width: 330px; gap: 7px 4px; } .boxes span { gap: 3px; } .boxes i { width: 18px; height: 34px; border-radius: 5px; font-size: 14px; } .boxes span:first-child i { width: 27px; } .boxes u { width: 5px; } .boxes span:first-child + u { display: none; } }

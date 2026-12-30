@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { BadgeCheck, Ban, FileText, HandCoins, MessageCircleQuestion, Send, ThumbsUp } from "lucide-react";
 import api from "@/lib/apiClient";
 import { useNameThisRecord } from "@/lib/adminRecordName";
+import { useFinanceRetry } from "@/lib/useFinanceRetry";
 import AdminRecordGate from "@/components/admin/AdminRecordGate";
 import PageProblem from "@/components/ui/PageProblem";
 import { cash, day, plain, reason, time, type Charges, type Payment, type Step } from "../../model";
@@ -49,6 +50,7 @@ function TourCancellation({ id }: { id: number }) {
   const [note, setNote] = useState(""), [reference, setReference] = useState(""), [bank, setBank] = useState(""), [percent, setPercent] = useState("0"), [ours, setOurs] = useState(false), [left, setLeft] = useState<number[]>([]);
   useNameThisRecord(item?.booking.title);
 
+  const { keep, drop } = useFinanceRetry();
   const load = useCallback(async () => {
     setBusy(true);
     try { setItem((await api.get<{ case: TourCase }>(`/api/admin/cancellations/tours/${id}`)).data.case); setFailed(null); } catch (error) { setFailed(error); } finally { setBusy(false); }
@@ -61,7 +63,7 @@ function TourCancellation({ id }: { id: number }) {
   // The server repeats this sum; a cost that was not told before payment is not taken off there either.
   const taken = ours ? 0 : kept.filter((cost) => cost.kind !== "NON_REFUNDABLE_COMPONENT" || cost.disclosedBeforePayment).reduce((sum, cost) => sum + Number(cost.amount), 0), back = Math.max(0, Math.round(payment.paid * share) / 100 - taken);
   const choose = (key: string) => { setNote(""); setReference(""); setBank(""); setPercent(String(item.policy.percent)); setOurs(false); setLeft([]); setWrong(null); setChosen(key as Act); };
-  const send = async (action: Act) => {
+  const send = async (action: Act): Promise<void> => {
     setBusy(true);
     setWrong(null);
     try {
@@ -71,7 +73,7 @@ function TourCancellation({ id }: { id: number }) {
       });
       setChosen(null);
       await load();
-    } catch (error) { setWrong(reason(error)); setBusy(false); }
+    } catch (error) { setWrong(keep(error, () => void send(action)) ? "Enter your finance code to go on." : reason(error)); setBusy(false); }
   };
   const acts: Act[] = [...(undecided ? (["APPROVE_CANCELLATION", "REQUEST_EVIDENCE", ...(operator.toldAt || !payment.proved ? [] : ["DELIVER_TO_OPERATOR"]), "REJECT"] as Act[]) : step === "refund" ? (["RECORD_REFUND"] as Act[]) : []), ...(recovery?.open ? (["RECORD_RECOVERY"] as Act[]) : [])];
   const choices = acts.map((key): Choice => ({ key, ...ACTS[key], stop: busy ? "One moment" : key === "APPROVE_CANCELLATION" && !payment.proved ? "The payment is not proved yet" : null }));
@@ -124,7 +126,7 @@ function TourCancellation({ id }: { id: number }) {
       </div>
 
       {chosen && ask && (
-        <Popup key={chosen} Icon={ask.Icon} title={ask.title} says={ask.tells} action={ask.action} hot={ask.hot} busy={busy} off={!ready} wrong={wrong} onClose={() => setChosen(null)} onSend={() => void send(chosen)}>
+        <Popup key={chosen} Icon={ask.Icon} title={ask.title} says={ask.tells} action={ask.action} hot={ask.hot} busy={busy} off={!ready} wrong={wrong} onClose={() => { drop(); setChosen(null); }} onSend={() => void send(chosen)}>
           {chosen === "APPROVE_CANCELLATION" && (
             <>
               <p className={css.sum} aria-live="polite"><b>{money(back)}</b>{share}% of {money(payment.paid)}{taken > 0 && `, less ${money(taken)}`}</p>

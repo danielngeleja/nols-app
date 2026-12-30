@@ -4,6 +4,16 @@ import { customerBookingReference } from "./customerBookingReference.js";
 import { adminKindOf } from "./adminNotificationKinds.js";
 import { longStayAdminNotificationHref } from "./longStay/adminNotificationHref.js";
 
+/** What a guest reads when their cancellation moves: words, never our own status names. */
+function cancellationWords(status: unknown, note: unknown): string {
+  const words: Record<string, string> = {
+    REVIEWING: "NoLSAF is looking at your request to cancel.", NEED_INFO: "NoLSAF needs an answer from you before deciding on your cancellation.",
+    APPROVED: "Your cancellation is approved. The booking is closed and your refund is next.", REFUND_PENDING: "Your refund is being sent back the way you paid. Most arrive in 5 to 10 business days.",
+    REFUNDED: "Your refund was sent. The reference is in your cancellation.", REJECTED: "Your cancellation was not approved. Your booking stays as it was.",
+  };
+  return [words[String(status || "").toUpperCase()] ?? "There is news about your cancellation.", String(note || "").trim()].filter(Boolean).join(" ");
+}
+
 function withdrawalRequestLabel(data: any): string {
   const id = data.challengeId ?? data.releaseId;
   return id == null || String(id).trim() === "" ? "withdrawal request" : `withdrawal request #${id}`;
@@ -346,6 +356,24 @@ export async function notifyAdmins(template: string, data: any) {
         payment_stuck_unsettled: {
           title: "Paid but not settled, needs a human",
           body: `${data.target || "A payment"} received ${Number(data.amount || 0).toLocaleString("en-US")} TZS but has stayed unsettled for ${data.stuckMinutes || 0} minutes. The customer has paid. Settle or refund it manually.`
+        },
+        stay_moves_pattern: {
+          title: "The same name in many moves",
+          body: `${data.who || "Someone"} (${data.name || "name not saved"}) is in ${data.count || 3} guest moves in the last ${data.days || 30} days. Look at those moves before the next refund.`
+        },
+        stay_move_started: {
+          title: data.by === "OWNER" ? "An owner cannot host their guest" : "A guest says their host cannot take them",
+          body: data.by === "OWNER"
+            ? `${data.propertyTitle || "A place"} cannot host the guest of booking ${data.bookingReference || ""}. The guest was asked to choose another place. Judge the owner's reason.`
+            : `Booking ${data.bookingReference || ""} at ${data.propertyTitle || "their place"}. We asked the owner. Call them now if they do not answer: the guest cannot choose another place before that.`
+        },
+        stay_move_disputed: {
+          title: "An owner says they can host the guest",
+          body: `${data.ownerName || "The first owner"} says they never refused the guest at ${data.propertyTitle || "their place"}. The move is stopped until another admin checks with both of them.`
+        },
+        stay_move_refund: {
+          title: "A full refund waits for a second admin",
+          body: `A guest could not be moved${data.bookingReference ? ` (booking ${data.bookingReference})` : ""}. The full refund is in Cancellations. The admin who ran the move cannot approve it.`
         },
         security_account_locked: {
           title: "Account locked after failed sign-ins",
@@ -840,12 +868,12 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
         body: `Your property "${data.propertyTitle || 'Property'}" has been reinstated and is now live again.`
       },
       cancellation_status_update: {
-        title: "Cancellation Claim Update",
-        body: `Your cancellation claim${data.requestId ? ` #${data.requestId}` : ""}${data.bookingCode ? ` (code: ${data.bookingCode})` : ""} is now "${data.status || "UPDATED"}". ${data.decisionNote ? `Note: ${data.decisionNote}` : ""}`
+        title: "About your cancellation",
+        body: cancellationWords(data.status, data.decisionNote)
       },
       cancellation_message: {
-        title: "New Message on Cancellation Claim",
-        body: `You have a new message on your cancellation claim${data.requestId ? ` #${data.requestId}` : ""}${data.bookingCode ? ` (code: ${data.bookingCode})` : ""}.`
+        title: "A message about your cancellation",
+        body: "NoLSAF wrote to you about your cancellation. Open it to read and answer."
       },
       tour_cancellation_evidence_requested: {
         title: "Evidence requested for your tour cancellation",
@@ -873,6 +901,10 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       cancellation_refunded: {
         title: "Guest Refund Completed",
         body: `The refund for the cancelled booking${bookingReference ? ` ${bookingReference}` : ""}${data.propertyTitle ? ` at "${data.propertyTitle}"` : ""} has been completed. The guest has received their payment.`
+      },
+      cancellation_withdrawn: {
+        title: "The guest is coming after all",
+        body: `The guest took back their request to cancel booking${bookingReference ? ` ${bookingReference}` : ""}${data.propertyTitle ? ` at "${data.propertyTitle}"` : ""}. The booking stays active and the check-in code is still valid.`
       },
       cancellation_rejected: {
         title: "Cancellation Request Rejected",
@@ -1650,12 +1682,12 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         body: `${data.guestName || data.reference || "A guest inquiry"} at ${data.propertyTitle || "your property"} is ready for follow-up.`,
       },
       cancellation_status_update: {
-        title: "Cancellation Claim Update",
-        body: `Your cancellation claim${data.requestId ? ` #${data.requestId}` : ""}${data.bookingCode ? ` (code: ${data.bookingCode})` : ""} is now "${data.status || "UPDATED"}". ${data.decisionNote ? `Note: ${data.decisionNote}` : ""}`
+        title: "About your cancellation",
+        body: cancellationWords(data.status, data.decisionNote)
       },
       cancellation_message: {
-        title: "New Message on Cancellation Claim",
-        body: `You have a new message on your cancellation claim${data.requestId ? ` #${data.requestId}` : ""}${data.bookingCode ? ` (code: ${data.bookingCode})` : ""}.`
+        title: "A message about your cancellation",
+        body: "NoLSAF wrote to you about your cancellation. Open it to read and answer."
       },
       group_stay_update: {
         title: data.title || "Group Stay Update",

@@ -5,15 +5,18 @@ import { prisma } from "@nolsaf/prisma";
 type Db = Pick<typeof prisma, "bookingRelocation" | "auditLog">;
 const DAY = 86_400_000;
 
-/** Where each of these stays was before. Only the name and the time, nothing about why or who. */
-export async function movedFrom(bookingIds: number[], db: Pick<Db, "bookingRelocation"> = prisma): Promise<Map<number, { title: string; at: Date | null }>> {
+/** Where each of these stays was before, and what goes back to the guest. Nothing about why or who. */
+export async function movedFrom(bookingIds: number[], db: Pick<Db, "bookingRelocation"> = prisma): Promise<Map<number, { title: string; at: Date | null; back: number; backSent: boolean }>> {
   if (!bookingIds.length) return new Map();
   const rows = await db.bookingRelocation.findMany({
     where: { bookingId: { in: bookingIds }, status: "RELOCATED" },
-    select: { bookingId: true, fromTitle: true, closedAt: true },
+    select: { bookingId: true, fromTitle: true, closedAt: true, settlement: { select: { paid: true, agreedTotal: true, reconciledAt: true } } },
     orderBy: { id: "asc" },
   });
-  return new Map(rows.map((row) => [row.bookingId, { title: row.fromTitle, at: row.closedAt }]));
+  return new Map(rows.map((row) => {
+    const s = row.settlement, back = s ? Math.max(0, Number(s.paid) - Number(s.agreedTotal)) : 0;
+    return [row.bookingId, { title: row.fromTitle, at: row.closedAt, back, backSent: back > 0 && !!s?.reconciledAt }];
+  }));
 }
 
 /**

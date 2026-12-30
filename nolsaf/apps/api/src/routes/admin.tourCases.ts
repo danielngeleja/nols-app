@@ -2,7 +2,9 @@ import { Router } from "express";
 import type { RequestHandler } from "express";
 import { z } from "zod";
 import { prisma } from "@nolsaf/prisma";
-import { requireAuth, requireRole } from "../middleware/auth.js";
+import { blockImpersonated, requireAuth, requireRole } from "../middleware/auth.js";
+import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
+import { referenceUsed, USED_REFERENCE } from "../lib/moveGuards.js";
 import { calculateFinalTourRefund, calculatePayoutRecovery } from "../lib/tourCancellationPolicy.js";
 import { notifyUser } from "../lib/notifications.js";
 import { notifyTourOperatorCase } from "../lib/tourCaseNotifications.js";
@@ -64,7 +66,11 @@ router.get("/:id", asyncHandler(async (req, res) => {
   return res.json({ ok: true, case: tourCaseView(item) });
 }));
 
-router.post("/:id/action", asyncHandler(async (req: any, res) => {
+/** Approving a refund or recording money wants a fresh finance code. */
+const financeForMoney: RequestHandler = (req, res, next) =>
+  ["APPROVE_CANCELLATION", "RECORD_REFUND", "RECORD_RECOVERY"].includes(String(req.body?.action)) ? void requireAdminFinanceGrant(req, res, next) : next();
+
+router.post("/:id/action", blockImpersonated, financeForMoney, asyncHandler(async (req: any, res) => {
   const parsed = actionSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: "Invalid action", details: parsed.error.flatten() });
   const caseId = Number(req.params.id);
@@ -234,6 +240,7 @@ router.post("/:id/action", asyncHandler(async (req: any, res) => {
 
   if (action === "RECORD_REFUND") {
     if (!refundReference) return res.status(400).json({ error: "Refund reference is required" });
+    if (await referenceUsed(prisma, refundReference)) return res.status(409).json({ error: USED_REFERENCE });
     const approvedRefund = await prisma.tourFinancialTransaction.findFirst({ where: { tourBookingId: item.booking.id, kind: "REFUND", status: "APPROVED" }, orderBy: { createdAt: "desc" } });
     const refundConsistency = validateTourCancellationDecision({
       action,

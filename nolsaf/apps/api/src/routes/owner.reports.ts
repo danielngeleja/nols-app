@@ -1,4 +1,5 @@
 // apps/api/src/routes/owner.reports.ts
+import { agreedStays } from "../lib/agreedStay.js";
 import { Router } from "express";
 import { prisma } from "@nolsaf/prisma";
 import { Prisma } from "@prisma/client";
@@ -151,13 +152,14 @@ router.get(
       }
 
       const defaultCommissionPercent = await getEffectiveCommissionPercent(null);
+      const moves = await agreedStays(bookings.map((b: any) => b.id));
       const bookingsWithPayout = bookings.map((b: any) => {
         const accommodationGross = Math.max(0, Number(b.totalAmount ?? 0) - Number(b.transportFare ?? 0));
         const commissionPercent = (() => {
           const v = Number(b.property?.services?.commissionPercent);
           return Number.isFinite(v) && v >= 0 ? Math.min(100, v) : defaultCommissionPercent;
         })();
-        const { ownerPayout } = extractOwnerPayoutFromAccommodationGross(accommodationGross, commissionPercent);
+        const ownerPayout = moves.get(b.id)?.ownerNet ?? extractOwnerPayoutFromAccommodationGross(accommodationGross, commissionPercent).ownerPayout;
         return { ...b, ownerBaseAmount: ownerPayout };
       });
 
@@ -409,6 +411,8 @@ const bookingsHandler: RequestHandler = async (req, res, next) => {
 
       const defaultCommissionPercent = await getEffectiveCommissionPercent(null);
 
+      const moves = await agreedStays(bs.map((b: any) => b.id));
+
       return {
         series: Object.entries(series).map(([key, v]) => ({ key, ...v })),
         stacked,
@@ -418,7 +422,7 @@ const bookingsHandler: RequestHandler = async (req, res, next) => {
             const v = Number((b as any).property?.services?.commissionPercent);
             return Number.isFinite(v) && v >= 0 ? Math.min(100, v) : defaultCommissionPercent;
           })();
-          const { ownerPayout } = extractOwnerPayoutFromAccommodationGross(accommodationGross, commissionPercent);
+          const ownerPayout = moves.get(b.id)?.ownerNet ?? extractOwnerPayoutFromAccommodationGross(accommodationGross, commissionPercent).ownerPayout;
           return {
             id: b.id,
             bookingReference: customerBookingReference(b.id),
@@ -859,13 +863,14 @@ const staysHandler: RequestHandler = async (req, res) => {
       }
 
       const defaultCommissionPercent = await getEffectiveCommissionPercent(null);
+      const moves = await agreedStays(bookings.map((b: any) => b.id));
       const bookingsWithPayout = bookings.map((b: any) => {
         const accommodationGross = Math.max(0, Number(b.totalAmount ?? 0) - Number(b.transportFare ?? 0));
         const cp = (() => {
           const v = Number(b.property?.services?.commissionPercent);
           return Number.isFinite(v) && v >= 0 ? Math.min(100, v) : defaultCommissionPercent;
         })();
-        const { ownerPayout } = extractOwnerPayoutFromAccommodationGross(accommodationGross, cp);
+        const ownerPayout = moves.get(b.id)?.ownerNet ?? extractOwnerPayoutFromAccommodationGross(accommodationGross, cp).ownerPayout;
         return { ...b, ownerBaseAmount: String(ownerPayout) };
       });
 

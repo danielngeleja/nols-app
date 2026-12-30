@@ -557,7 +557,8 @@ router.get("/", (async (req: AuthedRequest, res) => {
 
     return res.json({
       items: filtered,
-      total: filtered.length,
+      // The bucket is worked out after reading, so only an unfiltered list knows its full count.
+      total: bucketFilter ? filtered.length : total,
       page: pageNum,
       pageSize: pageSizeNum,
     });

@@ -7,17 +7,16 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlarmClock, ArrowRight, ArrowUpDown, BadgeCheck, CalendarCheck, CalendarRange, ChevronRight, ClipboardCheck, FileSignature, Home, KeyRound, Loader2, ReceiptText, Search, SlidersHorizontal, Wallet } from "lucide-react";
+import { AlarmClock, ArrowRight, BadgeCheck, CalendarCheck, CalendarRange, ChevronRight, ClipboardCheck, FileSignature, Home, KeyRound, Loader2, Search, Wallet } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { HomesAtAGlance, useOwnerHomes } from "./LongStayHomes";
 import { homeProgress } from "./homeProgress";
 import OwnerLongStayHeader from "./OwnerLongStayHeader";
-import TablePagination from "@/components/TablePagination";
 
 type Side = "TENANT" | "LANDLORD";
 import { ownerNextStep } from "./ownerNextStep";
 
-type Item = {
+export type Item = {
   landlordMoveInConfirmed?: boolean;
   needsHandover?: boolean;
   replyBy?: string | null;
@@ -50,7 +49,7 @@ const TONE: Record<string, string> = {
   ENDED: "bg-slate-100 text-slate-600",
   CANCELLED: "bg-slate-100 text-slate-500",
 };
-const LABEL: Record<Side, Record<string, string>> = {
+export const LABEL: Record<Side, Record<string, string>> = {
   LANDLORD: {
     OFFERED: "To confirm", ACCEPTED: "Lease to sign", AWAITING_PAYMENT: "Tenant paying", RESERVED: "Reserved", MOVE_IN: "Moving in",
     ACTIVE: "Let", ENDING: "Ending", OVERDUE: "Overdue", DISPUTED: "Under review", ENDED: "Ended", CANCELLED: "Closed",
@@ -61,7 +60,7 @@ const LABEL: Record<Side, Record<string, string>> = {
   },
 };
 
-function dayLabel(iso: string | null) {
+export function dayLabel(iso: string | null) {
   return iso ? new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "";
 }
 function left(iso: string | null) {
@@ -71,12 +70,12 @@ function left(iso: string | null) {
   const h = Math.floor(ms / 3_600_000);
   return h >= 1 ? `${h}h left` : `${Math.max(1, Math.round(ms / 60_000))}m left`;
 }
-function money(value: number | null, currency: string | null) {
+export function money(value: number | null, currency: string | null) {
   return value == null || !currency ? "" : `${currency} ${value.toLocaleString("en-US", { maximumFractionDigits: currency === "TZS" ? 0 : 2 })}`;
 }
 
 /** What the reader should do next on this stay, if anything. */
-function nextStep(item: Item, side: Side): { text: string; urgent: boolean } | null {
+export function nextStep(item: Item, side: Side): { text: string; urgent: boolean } | null {
   const s = item.status;
   if (side === "LANDLORD") {
     const step = ownerNextStep(item);
@@ -95,135 +94,8 @@ function nextStep(item: Item, side: Side): { text: string; urgent: boolean } | n
 type ListProps = { side: Side; detailBase: string; intro?: string; extra?: React.ReactNode; hideHeading?: boolean; ownerActions?: boolean };
 
 export default function TenancyList(props: ListProps) {
-  if (props.side === "TENANT" && props.hideHeading) return <TenantBookings detailBase={props.detailBase} />;
   return <TenancyOverview {...props} />;
 }
-
-const bookingFilters = {
-  open: [
-    ["all", "All statuses"], ["action", "Needs my action"], ["waiting", "Waiting for landlord"], ["moving", "Move-in"], ["active", "In progress"],
-  ],
-  closed: [["all", "All statuses"], ["ended", "Ended"], ["cancelled", "Closed"]],
-} as const;
-const bookingSorts = [["priority", "Needs action first"], ["recent", "Recently updated"], ["move-in", "Move-in date"]] as const;
-type BookingScope = keyof typeof bookingFilters;
-type BookingFilter = (typeof bookingFilters)[BookingScope][number][0];
-type BookingSort = (typeof bookingSorts)[number][0];
-type BookingResults = { items: Item[]; pagination: { page: number; pageSize: number; total: number }; counts: Record<BookingScope, number> };
-
-function TenantBookings({ detailBase }: { detailBase: string }) {
-  const [scope, setScope] = useState<BookingScope>("open");
-  const [search, setSearch] = useState("");
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<BookingFilter>("all");
-  const [sort, setSort] = useState<BookingSort>("priority");
-  const [page, setPage] = useState(1);
-  const [retry, setRetry] = useState(0);
-  const [result, setResult] = useState<BookingResults | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const searching = Boolean(query || filter !== "all");
-  const appliedSort = scope === "closed" && sort === "priority" ? "recent" : sort;
-
-  useEffect(() => {
-    if (search.trim() === query) return;
-    const timer = window.setTimeout(() => { setQuery(search.trim()); setPage(1); }, 250);
-    return () => window.clearTimeout(timer);
-  }, [search, query]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setError("");
-    apiClient.get<BookingResults>("/api/customer/long-stay/tenancies", {
-      params: { scope, page, q: query, filter, sort: appliedSort }, signal: controller.signal,
-    }).then(({ data }) => {
-      if (!controller.signal.aborted) setResult(data);
-    }).catch(() => {
-      if (!controller.signal.aborted) setError("Could not load your long stays.");
-    }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
-    });
-    return () => controller.abort();
-  }, [scope, page, query, filter, appliedSort, retry]);
-
-  const control = "box-border flex min-h-9 min-w-0 items-center gap-2 rounded-md border border-solid border-slate-200 bg-white px-2.5 focus-within:border-[#02665e]";
-  return (
-    <section aria-labelledby="tenant-stays-title" className="@container min-w-0 overflow-hidden rounded-lg border border-solid border-[#d9e7e2] bg-white">
-      <header className="flex flex-wrap items-center justify-between gap-3 bg-[#f8fbfa] px-4 py-3.5 sm:px-5">
-        <h2 id="tenant-stays-title" className="m-0 text-lg font-bold tracking-tight text-slate-950">Reservations</h2>
-        <div role="group" aria-label="Booking period" className="inline-flex gap-0.5 rounded-md bg-[#eaf3ef] p-0.5">
-          {(["open", "closed"] as const).map((key) => (
-            <button key={key} type="button" aria-pressed={scope === key} onClick={() => {
-              if (key !== scope) { setScope(key); setFilter("all"); setPage(1); }
-            }} className={`inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded border-0 px-2.5 text-xs font-semibold [font-family:inherit] ${scope === key ? "bg-white text-[#165c51] shadow-sm" : "bg-transparent text-slate-600 hover:text-slate-900"}`}>
-              {key === "open" ? "Current" : "History"}
-              {result && <span className="tabular-nums text-slate-600">{result.counts[key]}</span>}
-            </button>
-          ))}
-        </div>
-      </header>
-      <div className="grid grid-cols-2 gap-2 border-0 border-y border-solid border-[#e5efeb] px-4 py-3 @2xl:grid-cols-[minmax(0,1fr)_auto_auto] sm:px-5">
-        <label className={`${control} col-span-2 @2xl:col-span-1`}>
-          <Search className="size-4 shrink-0 text-[#02665e]" aria-hidden />
-          <input type="search" value={search} maxLength={100} onChange={(event) => setSearch(event.target.value)} aria-label="Search long-stay bookings" placeholder="Search property or booking reference" className="min-h-9 w-full min-w-0 border-0 bg-transparent p-0 text-sm focus:outline-none" />
-        </label>
-        <label className={control}>
-          <SlidersHorizontal className="size-3.5 shrink-0 text-[#02665e]" aria-hidden />
-          <select aria-label="Filter by booking status" value={filter} onChange={(event) => { setFilter(event.target.value as BookingFilter); setPage(1); }}
-            className="min-h-9 w-full min-w-0 cursor-pointer border-0 bg-transparent text-xs text-slate-800 focus:outline-none">
-            {bookingFilters[scope].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
-        <label className={control}>
-          <ArrowUpDown className="size-3.5 shrink-0 text-[#02665e]" aria-hidden />
-          <select aria-label="Sort long-stay bookings" value={appliedSort} onChange={(event) => { setSort(event.target.value as BookingSort); setPage(1); }}
-            className="min-h-9 w-full min-w-0 cursor-pointer border-0 bg-transparent text-xs text-slate-800 focus:outline-none">
-            {bookingSorts.filter(([value]) => scope === "open" || value !== "priority").map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
-        {(search || filter !== "all") && <button type="button" onClick={() => { setSearch(""); setQuery(""); setFilter("all"); setPage(1); }}
-          className="col-span-2 w-fit cursor-pointer border-0 bg-transparent p-0 text-xs font-semibold text-[#02665e] hover:underline">Clear search and filters</button>}
-      </div>
-      <div aria-busy={loading}>
-        {loading ? <p role="status" className="m-0 flex min-h-24 items-center justify-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 animate-spin" aria-hidden />Loading long stays</p>
-          : error ? <div className="px-5 py-4"><p role="alert" className="m-0 text-sm text-red-700">{error}</p><button type="button" onClick={() => setRetry((value) => value + 1)} className="mt-2 cursor-pointer rounded-md border border-solid border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-[#02665e]">Try again</button></div>
-          : !result?.items.length ? <EmptyState side="TENANT" scope={scope} searching={searching} />
-          : <>
-            <ul className="m-0 list-none divide-y divide-[#e5efeb] p-0">
-              {result.items.map((item) => {
-                const step = nextStep(item, "TENANT");
-                const href = `${detailBase}/${encodeURIComponent(item.ref)}`;
-                return (
-                  <li key={item.ref} className="grid min-w-0 @2xl:grid-cols-[minmax(0,1fr)_auto]">
-                    <Link href={href} className="group grid min-w-0 grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3.5 text-slate-900 no-underline hover:bg-[#f8fbfa] hover:no-underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#02665e] @2xl:grid-cols-[2.25rem_minmax(0,1fr)_minmax(0,0.85fr)_auto] sm:px-5">
-                      <span className="grid size-9 shrink-0 place-items-center rounded-md bg-[#e9f4f0] text-[#02665e]"><Home className="size-4.5" aria-hidden /></span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                          <span className="break-words text-sm font-bold text-slate-950">{item.homeTitle || "Long stay"}</span>
-                          <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${TONE[item.status] ?? "bg-slate-100 text-slate-700"}`}>{LABEL.TENANT[item.status] ?? item.status}</span>
-                        </span>
-                        {step && <span className={`mt-1 block text-xs font-medium ${step.urgent ? "text-amber-900" : "text-slate-600"}`}>{step.text}</span>}
-                      </span>
-                      <span className="col-start-2 row-start-2 -mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 @2xl:col-start-3 @2xl:row-start-1 @2xl:mt-0">
-                        {item.moveInDate && <span><time dateTime={item.moveInDate}>{dayLabel(item.moveInDate)}</time>{item.endDate && <> to <time dateTime={item.endDate}>{dayLabel(item.endDate)}</time></>}</span>}
-                        {item.termMonths ? <span>{item.termMonths} {item.termMonths === 1 ? "month" : "months"}</span> : null}
-                        {item.monthlyRent != null && item.currency && <span>{money(item.monthlyRent, item.currency)} / month</span>}
-                      </span>
-                      <span className="col-start-3 row-start-1 flex items-center gap-1 text-xs font-semibold text-[#02665e] @2xl:col-start-4"><span className="sr-only">Open booking</span><ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden /></span>
-                    </Link>
-                    {item.receiptAvailable && <Link href={`${href}/receipt`} aria-label={`View receipt for ${item.homeTitle || "long stay"}`} className="mb-3 ml-[3.9rem] inline-flex min-h-8 w-fit items-center gap-1.5 self-center rounded-md border border-solid border-[#c5ded4] px-2.5 text-xs font-semibold text-[#02665e] no-underline hover:bg-[#edf6f2] @2xl:my-0 @2xl:ml-0 @2xl:mr-4 sm:ml-[4.25rem]"><ReceiptText className="size-3.5" aria-hidden />Receipt</Link>}
-                  </li>
-                );
-              })}
-            </ul>
-            <TablePagination {...result.pagination} onPageChange={setPage} />
-          </>}
-      </div>
-    </section>
-  );
-}
-
 
 const actionFilters = [
   { key: "all", label: "All actions", Icon: CalendarCheck },
@@ -594,7 +466,7 @@ function EmptyState({ side, scope, searching }: { side: Side; scope: "open" | "c
   );
 }
 
-export function HowItWorks({ side, compact = false }: { side: Side; compact?: boolean }) {
+function HowItWorks({ side }: { side: Side }) {
   const steps = side === "LANDLORD"
     ? [
       { Icon: ClipboardCheck, title: "Inspected", text: "A NoLSAF Sales Partner checks the home once a year." },
@@ -609,9 +481,9 @@ export function HowItWorks({ side, compact = false }: { side: Side; compact?: bo
       { Icon: KeyRound, title: "Move in", text: "Pay the balance to the landlord when you get the keys." },
     ];
   return (
-    <section className={compact ? "px-3.5 pb-3" : "mt-5 rounded-lg border border-solid border-slate-200 bg-white px-4 py-3.5"} aria-label="How long stays work">
-      {!compact && <p className="m-0 text-[12px] font-bold uppercase tracking-wide text-slate-400">How it works</p>}
-      <ol className={`m-0 grid list-none gap-3 p-0 ${compact ? "" : "mt-2 sm:grid-cols-2 lg:grid-cols-4"}`}>
+    <section className="mt-5 rounded-lg border border-solid border-slate-200 bg-white px-4 py-3.5" aria-label="How long stays work">
+      <p className="m-0 text-[12px] font-bold uppercase tracking-wide text-slate-400">How it works</p>
+      <ol className="m-0 mt-2 grid list-none gap-3 p-0 sm:grid-cols-2 lg:grid-cols-4">
         {steps.map(({ Icon, title, text }, i) => (
           <li key={title} className="flex items-start gap-2.5">
             <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[#02665e]/10 text-[12px] font-bold text-[#02665e]">{i + 1}</span>

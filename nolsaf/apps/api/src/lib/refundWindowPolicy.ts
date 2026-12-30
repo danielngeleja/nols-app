@@ -35,3 +35,11 @@ export function evaluateRefundWindow(input: { bookedAt: Date; startsAt: Date; re
     hoursBeforeStart,
   };
 }
+
+/** Until when each refund holds. Null when the booking was made too late to ever have it. */
+export function refundDeadlines(bookedAt: Date, startsAt: Date): { full: Date | null; half: Date | null } {
+  const p = REFUND_WINDOW_POLICY, hour = 3_600_000;
+  const full = Math.min(bookedAt.getTime() + p.fullGraceMaxHoursSinceBooking * hour, startsAt.getTime() - p.fullGraceMinHoursBeforeStart * hour);
+  const half = startsAt.getTime() - p.partialMinHoursBeforeStart * hour;
+  return { full: full >= bookedAt.getTime() ? new Date(full) : null, half: half >= bookedAt.getTime() ? new Date(half) : null };
+}

@@ -7,14 +7,13 @@ import { ArrowRight, CalendarClock, Check, ChevronDown, Clock3, CreditCard, Hand
 import apiClient from "@/lib/apiClient";
 import { useSocket } from "@/hooks/useSocket";
 import DateTimeField from "@/components/ui/DateTimeField";
-import EventRequestForm from "./EventRequestForm";
 import EventVenueRecommendations, { ClientVenueRecommendations, type RecommendedVenue } from "./EventVenueRecommendations";
 import { ALLOWED, endLabel, EVENT_TYPES, tsh, type EventTerms } from "./eventHireTypes";
 import { formatRequestCountdown, requestDeadline, useRequestClock } from "./eventRequestTiming";
 import s from "./event-request-desk.module.css";
 
 type Audience = "customer" | "owner" | "sales" | "admin";
-type RequestRow = {
+export type RequestRow = {
   reference: string; version: number; status: string; propertyTitle?: string;
   startsAt: string; endsAt: string; people: number; eventType: string;
   assisted: boolean; partnerAssigned: boolean; partnerApprovedAt?: string | null; confirmationVia?: string;
@@ -69,7 +68,7 @@ function requestNext(row: RequestRow) {
   if (row.status === "WAITING_OWNER") return row.needsAssistance ? "NoLSAF is following up on availability." : "The venue owner is checking availability.";
   if (row.status === "OWNER_CONFIRMED") return "The owner confirmed. NoLSAF is completing the availability check.";
   if (row.status === "READY_TO_PAY") return row.canPay ? "Review the venue rules and pay to confirm your booking." : "Online checkout is currently unavailable for this request.";
-  if (row.status === "PAYMENT_PENDING") return "NoLSAF is checking your payment status. You can track it under Bookings.";
+  if (row.status === "PAYMENT_PENDING") return "NoLSAF is checking your payment.";
   return "";
 }
 
@@ -134,7 +133,13 @@ function RequestOverview({ row, owner, ownerAction, hold }: {
   </div>;
 }
 
-export default function EventRequestDesk({ audience, propertyId, embedded = false, paymentsEnabled = false, requestRef }: { audience: Audience; propertyId?: number; embedded?: boolean; paymentsEnabled?: boolean; requestRef?: string }) {
+export default function EventRequestDesk({ audience, propertyId, embedded = false, paymentsEnabled = false, requestRef, show, onRows }: {
+  audience: Audience; propertyId?: number; embedded?: boolean; paymentsEnabled?: boolean; requestRef?: string;
+  /** Which rows to list, when the page around this one sorts them. */
+  show?: (row: RequestRow) => boolean;
+  /** Hands every row to the page around this one; null when they did not load. */
+  onRows?: (rows: RequestRow[] | null) => void;
+}) {
   const base = `/api/${audience}/event-requests`;
   const isCustomer = audience === "customer";
   const isOwner = audience === "owner";
@@ -144,6 +149,7 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
   const [rows, setRows] = useState<RequestRow[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [unread, setUnread] = useState(false);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [opened, setSelected] = useState<RequestRow | null>(null);
@@ -185,11 +191,13 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
       const response = await apiClient.get<{ requests: RequestRow[] }>(base, { params: propertyId ? { propertyId } : undefined });
       if (sequence !== latestLoad.current) return;
       setRows(response.data.requests);
+      setUnread(false);
       setError("");
-    } catch (e) { if (sequence === latestLoad.current) setError(errorText(e)); }
+    } catch (e) { if (sequence === latestLoad.current) { setUnread(true); setError(errorText(e)); } }
     finally { if (sequence === latestLoad.current) setLoading(false); }
   }, [base, propertyId]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (!loading) onRows?.(unread && !rows.length ? null : rows); }, [loading, onRows, rows, unread]);
   useEffect(() => {
     const refresh = () => { void load(); };
     window.addEventListener("event-hire-refresh", refresh);
@@ -397,19 +405,15 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
     {!styled && <p className="m-0 flex gap-2 rounded-lg border border-solid border-teal-200 bg-teal-50 px-3 py-3 text-sm text-teal-900"><ShieldCheck className="h-4 w-4 shrink-0" />{paymentsEnabled ? "Availability must be confirmed before checkout. A booking is confirmed only after NoLSAF verifies the payment." : "Availability must be confirmed first. Online event checkout is awaiting activation."}</p>}
     {error && !needsOwnerDecision && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
     {notice && <p role="status" className="text-sm text-teal-800">{notice}</p>}
-    {isCustomer && <div className={s.toolbar}>
-      <div><h2>Venue requests</h2><p>Availability is confirmed before payment.</p></div>
-      {!trackedRef && !loading && !error && <div className={s.newRequest}><EventRequestForm onCreated={load} /></div>}
-    </div>}
     {isOwner && <div className={s.toolbar}><div><h2>Date requests</h2><p>Confirm availability or decline the requested time.</p></div></div>}
     {isSales && <div className={s.toolbar}>
       <div><h2>Assigned event requests</h2><p>Review the brief, check availability, or recommend another venue.</p></div>
       <Link className={s.detailsButton} href="/public/properties?rental=events">Browse approved venues</Link>
     </div>}
     {isOwner && propertyId && <EventAvailability propertyId={propertyId} />}
-    {loading ? <p role="status">Loading requests…</p> : <div className="space-y-3">
-      {!rows.length && !error && <p className="rounded-lg border border-solid border-slate-200 bg-white p-5 text-sm text-slate-600">No event requests yet.</p>}
-      {rows.map(row => {
+    {loading ? !show && <p role="status">Loading requests…</p> : <div className={isCustomer ? undefined : "space-y-3"}>
+      {!rows.length && !error && !show && <p className="rounded-lg border border-solid border-slate-200 bg-white p-5 text-sm text-slate-600">No event requests yet.</p>}
+      {(show ? rows.filter(show) : rows).map(row => {
         if (styled) {
           const expanded = selected?.reference === row.reference;
           const occasion = EVENT_TYPES.find(event => event.key === row.eventType)?.label;

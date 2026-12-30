@@ -1,4 +1,7 @@
 // apps/api/src/routes/owner.bookings.ts
+import { agreedStay, agreedStays } from "../lib/agreedStay.js";
+import { auditOrThrow } from "../lib/audit.js";
+import { answerBy, OWNER_SAYS, ownerWords } from "../lib/moveGuards.js";
 import { Router } from "express";
 import type { RequestHandler, Response } from 'express';
 import { Prisma } from "@prisma/client";
@@ -33,6 +36,10 @@ import {
   nrmsReservationReference,
 } from "../lib/customerBookingReference.js";
 
+import { answerGuest, newOwnerAnswers, offerToOwner, ownerCannotHost, ownerNo } from "../lib/selfMove.js";
+import { askGuest, publishTold, type Told } from "../lib/bookingRelocationNotices.js";
+import { refusalOf } from "../lib/bookingRelocation.js";
+
 export const router = Router();
 router.use(
   requireAuth as RequestHandler,
@@ -56,6 +63,95 @@ const bookingUserSelect = {
   email: true,
   phone: true,
 } as const;
+
+/** A move this owner's guest is part of. Theirs only, and only while the answer still matters. */
+async function moveToCheck(ownerId: number, reference: string) {
+  if (!isCustomerBookingReference(reference)) return null;
+  const rows = await prisma.bookingRelocation.findMany({
+    where: { fromOwnerId: ownerId, createdAt: { gte: new Date(Date.now() - 90 * 86400000) } }, orderBy: { id: "desc" }, take: 200,
+    select: { id: true, bookingId: true, fromTitle: true, createdAt: true, active: true, refusal: { select: { finding: true } }, booking: { select: { guestName: true, checkIn: true, checkOut: true, roomsQty: true } } },
+  });
+  const row = rows.find((one) => matchesCustomerBookingReference(reference, one.bookingId));
+  if (!row) return null;
+  const word = (await ownerWords(prisma, row.bookingId)).get(row.id);
+  return { row, view: {
+    place: row.fromTitle, guest: row.booking.guestName, checkIn: row.booking.checkIn, checkOut: row.booking.checkOut, rooms: row.booking.roomsQty,
+    until: row.active ? answerBy(row.createdAt, row.booking.checkIn) : null, said: word?.said ?? null, at: word?.at ?? null,
+    open: !word?.said && Boolean(row.active || row.refusal?.finding === "REPORTED"),
+  } };
+}
+
+router.get("/move-check/:reference", (async (req: AuthedRequest, res: Response) => {
+  try {
+    const reference = String(req.params.reference || ""), found = (await moveToCheck(req.user!.id, reference)) ?? (await offerToOwner(req.user!.id, reference));
+    return found ? res.json(found.view) : res.status(404).json({ error: "This question is no longer open." });
+  } catch (error: any) {
+    console.error("GET /owner/bookings/move-check error:", error?.message || error);
+    return res.status(500).json({ error: "Could not load the question" });
+  }
+}) as RequestHandler);
+
+/** The first owner's own word on a move. Given once, kept in the audit log. */
+router.post("/move-check/:reference", blockImpersonated as RequestHandler, (async (req: AuthedRequest, res: Response) => {
+  const canHost = req.body?.canHost;
+  if (typeof canHost !== "boolean") return res.status(400).json({ error: "Say whether you can host the guest." });
+  try {
+    const found = await moveToCheck(req.user!.id, String(req.params.reference || ""));
+    if (!found) {
+      // Not a guest leaving them: a paid guest who chose their place.
+      const offer = await offerToOwner(req.user!.id, String(req.params.reference || ""));
+      if (!offer) return res.status(404).json({ error: "This question is no longer open." });
+      if (!offer.view.open) return res.status(409).json({ error: "You already answered, or the guest went elsewhere." });
+      await newOwnerAnswers(req as any, offer.bookingId, offer.offerId, canHost);
+      return res.json({ ok: true });
+    }
+    const { id: caseId, bookingId, fromTitle } = found.row;
+    const told: Told = [];
+    let choosing = false;
+    const saved = await prisma.$transaction(async (tx) => {
+      // One answer, also when two phones send it together.
+      await tx.$queryRaw`SELECT id FROM booking_relocation WHERE id = ${caseId} FOR UPDATE`;
+      const now = await tx.bookingRelocation.findUnique({ where: { id: caseId }, select: { active: true, refusal: { select: { finding: true } } } });
+      if ((!now?.active && now?.refusal?.finding !== "REPORTED") || (await ownerWords(tx, bookingId)).get(caseId)?.said) return false;
+      await auditOrThrow(tx, req as any, OWNER_SAYS, "BOOKING", null, { caseId, canHost }, bookingId);
+      choosing = await answerGuest(tx as any, told, bookingId, canHost);
+      return true;
+    });
+    if (!saved) return res.status(409).json({ error: "You already answered, or the move is over." });
+    publishTold(told);
+    if (!canHost && choosing) void askGuest(bookingId);
+    if (canHost) {
+      const owner = await prisma.user.findUnique({ where: { id: req.user!.id }, select: { name: true } });
+      void notifyAdmins("stay_move_disputed", { ownerName: owner?.name, propertyTitle: fromTitle });
+    }
+    return res.json({ ok: true });
+  } catch (error: any) {
+    const no = refusalOf(error);
+    if (no) return res.status(no.status).json({ error: no.error });
+    console.error("POST /owner/bookings/move-check error:", error?.message || error);
+    return res.status(500).json({ error: "Your answer was not saved. Try again." });
+  }
+}) as RequestHandler);
+
+/** "I cannot host this guest": the owner says it first, and the guest chooses another place at once. */
+router.post("/cannot-host/:reference", blockImpersonated as RequestHandler, (async (req: AuthedRequest, res: Response) => {
+  const said = ownerNo.safeParse(req.body), reference = String(req.params.reference || "");
+  if (!said.success) return res.status(400).json({ error: "Choose a reason, and say what happened if it is another one." });
+  try {
+    if (!isCustomerBookingReference(reference)) return res.status(404).json({ error: "Booking not found" });
+    const mine = await prisma.booking.findMany({ where: { property: { ownerId: req.user!.id }, status: { in: ["CONFIRMED", "PENDING_CHECKIN"] }, checkOut: { gte: new Date() } }, select: { id: true } });
+    const booking = mine.find((one) => matchesCustomerBookingReference(reference, one.id));
+    if (!booking) return res.status(404).json({ error: "Booking not found" });
+    if (await prisma.bookingRelocation.findFirst({ where: { bookingId: booking.id, active: true }, select: { id: true } })) return res.status(409).json({ error: "NoLSAF is already looking at this stay. Answer the question in your notifications." });
+    await ownerCannotHost(req as any, booking.id, said.data);
+    return res.json({ ok: true });
+  } catch (error: any) {
+    const no = refusalOf(error);
+    if (no) return res.status(no.status).json({ error: `${no.error} Please call NoLSAF.` });
+    console.error("POST /owner/bookings/cannot-host error:", error?.message || error);
+    return res.status(500).json({ error: "This was not saved. Try again." });
+  }
+}) as RequestHandler);
 
 router.get("/handoff/:reference", (async (req: AuthedRequest, res: Response) => {
   const reference = String(req.params.reference || "").trim();
@@ -309,11 +405,12 @@ const validateBooking: RequestHandler = async (req, res) => {
   // Compute derived fields
   const nights = differenceInCalendarDays(booking.checkOut, booking.checkIn);
 
-  const totalAmount = Number(booking.totalAmount || 0);
+  const moved = await agreedStay(booking.id);
+  const totalAmount = moved?.worth ?? Number(booking.totalAmount || 0);
   const transportFare = Number((booking as any).transportFare || 0);
   const accommodationGross = Math.max(0, totalAmount - transportFare);
   const commissionPercent = await getEffectiveCommissionPercent((booking as any).property?.services);
-  const { ownerPayout: ownerBaseAmount } = extractOwnerPayoutFromAccommodationGross(accommodationGross, commissionPercent);
+  const ownerBaseAmount = moved?.ownerNet ?? extractOwnerPayoutFromAccommodationGross(accommodationGross, commissionPercent).ownerPayout;
 
   // Map details with all booking information
   const details = {
@@ -664,7 +761,7 @@ const getOwnerStayLine: RequestHandler = async (req, res) => {
       getEffectiveCommissionPercent(null),
     ]);
     return res.json({
-      ...buildStayLine({ todayStart, properties, bookings, blocks, defaultCommissionPercent }),
+      ...buildStayLine({ todayStart, properties, bookings, blocks, defaultCommissionPercent, agreed: await agreedStays(bookings.map((b) => b.id)) }),
       cut: bookings.length === LINE_LIMIT || blocks.length === LINE_LIMIT,
     });
   } catch (err: any) {
@@ -711,7 +808,7 @@ const getOwnerBookingList: RequestHandler = async (req, res) => {
       Promise.all(segments.map((s) => prisma.booking.count({ where: { AND: [...base, s.where] } })));
     const inStage = segments.map((s) => stage === "all" || s.stage === stage);
 
-    const [counts, homes, sums, defaultCommissionPercent] = await Promise.all([
+    const [counts, homes, sums, defaultCommissionPercent, movedHere] = await Promise.all([
       countAll(narrow),
       prisma.property.findMany({
         where: { ownerId, bookings: { some: { status: { in: SHOWN } } } },
@@ -724,6 +821,11 @@ const getOwnerBookingList: RequestHandler = async (req, res) => {
         _sum: { totalAmount: true, transportFare: true },
       }),
       getEffectiveCommissionPercent(null),
+      // Guests moved here by NoLSAF: their payout was agreed at the move.
+      stage === "cancelled" ? [] : prisma.booking.findMany({
+        where: { AND: [...narrow, { status: { notIn: CANCELLED }, relocations: { some: { status: "RELOCATED" } } }, { OR: segments.filter((_, i) => inStage[i]).map((s) => s.where) }] },
+        select: { id: true, propertyId: true, totalAmount: true, transportFare: true },
+      }),
     ]);
     // The day itself, whatever the owner is searching for.
     const day = narrow.length === 1 ? counts : await countAll([mine]);
@@ -774,6 +876,12 @@ const getOwnerBookingList: RequestHandler = async (req, res) => {
     };
     const share = (gross: number, services: unknown) =>
       Math.round(extractOwnerPayoutFromAccommodationGross(Math.max(0, gross), percentOf(services)).ownerPayout);
+    const agreed = await agreedStays([...new Set([...movedHere, ...found].map((b) => b.id))]);
+    const servicesOf = (propertyId: number) => commissions.find((home) => home.id === propertyId)?.services;
+    const movedMore = movedHere.reduce((sum, b) => {
+      const deal = agreed.get(b.id);
+      return deal ? sum + Math.round(deal.ownerNet) - share(Number(b.totalAmount ?? 0) - Number(b.transportFare ?? 0), servicesOf(b.propertyId)) : sum;
+    }, 0);
     const byStage = (key: BookingStage) => counts.reduce((sum, n, i) => sum + (key === "all" || segments[i].stage === key ? n : 0), 0);
     const today = (group: string) => day[segments.findIndex((s) => s.group === group)];
 
@@ -784,8 +892,8 @@ const getOwnerBookingList: RequestHandler = async (req, res) => {
       total, page: at, pages, size,
       share: sums.reduce((sum, s) => sum + share(
         Number(s._sum.totalAmount ?? 0) - Number(s._sum.transportFare ?? 0),
-        commissions.find((c) => c.id === s.propertyId)?.services,
-      ), 0),
+        servicesOf(s.propertyId),
+      ), movedMore),
       items: found.map((b) => {
         const release = b.payoutReleases[0] ?? null;
         const claims = b.invoices.filter((i) => String(i.invoiceNumber ?? "").startsWith("OINV-"));
@@ -800,7 +908,7 @@ const getOwnerBookingList: RequestHandler = async (req, res) => {
           rooms: b.roomsQty,
           checkIn: b.checkIn,
           checkOut: b.checkOut,
-          share: share(Number(b.totalAmount ?? 0) - Number(b.transportFare ?? 0), b.property?.services),
+          share: Math.round(agreed.get(b.id)?.ownerNet ?? share(Number(b.totalAmount ?? 0) - Number(b.transportFare ?? 0), b.property?.services)),
           bookedAt: b.createdAt,
           // A shown booking that is not cancelled was paid, also when no receipt date is on record.
           paid: b.group !== "cancelled" || Boolean(guestPaid),
@@ -838,7 +946,7 @@ const getOwnerFinishedMonths: RequestHandler = async (req, res) => {
       prisma.booking.count({ where: { property: { ownerId }, status: "CHECKED_OUT" } }),
       prisma.booking.findMany({
         where: { property: { ownerId }, status: "CHECKED_OUT", checkOut: { gte: monthBounds(months[0])!.start, lt: monthBounds(months[5])!.end } },
-        select: { propertyId: true, checkOut: true, totalAmount: true, transportFare: true },
+        select: { id: true, propertyId: true, checkOut: true, totalAmount: true, transportFare: true },
       }),
       prisma.property.findMany({ where: { ownerId }, select: { id: true, services: true } }),
       getEffectiveCommissionPercent(null),
@@ -847,13 +955,14 @@ const getOwnerFinishedMonths: RequestHandler = async (req, res) => {
       const own = Number((h.services as { commissionPercent?: unknown } | null)?.commissionPercent ?? NaN);
       return [h.id, Number.isFinite(own) && own >= 0 ? Math.min(100, own) : defaultCommissionPercent];
     }));
+    const moves = await agreedStays(stays.map((stay) => stay.id));
     const sums = new Map(months.map((month) => [month, { stays: 0, share: 0 }]));
     for (const stay of stays) {
       const sum = sums.get(monthOf(stay.checkOut));
       if (!sum) continue;
       sum.stays += 1;
       const gross = Math.max(0, Number(stay.totalAmount ?? 0) - Number(stay.transportFare ?? 0));
-      sum.share += extractOwnerPayoutFromAccommodationGross(gross, percent.get(stay.propertyId) ?? defaultCommissionPercent).ownerPayout;
+      sum.share += moves.get(stay.id)?.ownerNet ?? extractOwnerPayoutFromAccommodationGross(gross, percent.get(stay.propertyId) ?? defaultCommissionPercent).ownerPayout;
     }
     return res.json({ total, months: months.map((month) => ({ month, stays: sums.get(month)!.stays, share: Math.round(sums.get(month)!.share) })) });
   } catch (err: any) {
@@ -913,10 +1022,11 @@ const getCheckedInBookings: RequestHandler = async (req, res) => {
     });
 
     // Map to include relevant fields for the UI
+    const moves = await agreedStays(bookings.map((b) => b.id));
     const mapped = bookings.map((b: any) => {
       const gross = Math.max(0, Number(b.totalAmount || 0) - Number((b as any).transportFare || 0));
       const cp = (() => { const v = Number((b as any).property?.services?.commissionPercent); return Number.isFinite(v) && v >= 0 ? Math.min(100, v) : defaultCommissionPercent; })();
-      const { ownerPayout } = extractOwnerPayoutFromAccommodationGross(gross, cp);
+      const ownerPayout = moves.get(b.id)?.ownerNet ?? extractOwnerPayoutFromAccommodationGross(gross, cp).ownerPayout;
       return {
       id: b.id,
       bookingReference: customerBookingReference(b.id),
@@ -933,7 +1043,7 @@ const getCheckedInBookings: RequestHandler = async (req, res) => {
       checkIn: b.checkIn,
       checkOut: b.checkOut,
       status: b.status,
-      totalAmount: b.totalAmount,
+      totalAmount: moves.get(b.id)?.worth ?? b.totalAmount,
       transportFare: (b as any).transportFare ?? null,
       ownerBaseAmount: ownerPayout,
       createdAt: b.createdAt,
@@ -974,10 +1084,11 @@ const getForCheckoutBookings: RequestHandler = async (req, res) => {
       orderBy: { checkOut: "asc" },
     });
 
+    const moves = await agreedStays(bookings.map((b) => b.id));
     const mapped = bookings.map((b: any) => {
       const gross = Math.max(0, Number(b.totalAmount || 0) - Number((b as any).transportFare || 0));
       const cp = (() => { const v = Number((b as any).property?.services?.commissionPercent); return Number.isFinite(v) && v >= 0 ? Math.min(100, v) : defaultCommissionPercent; })();
-      const { ownerPayout } = extractOwnerPayoutFromAccommodationGross(gross, cp);
+      const ownerPayout = moves.get(b.id)?.ownerNet ?? extractOwnerPayoutFromAccommodationGross(gross, cp).ownerPayout;
       return {
       id: b.id,
       bookingReference: customerBookingReference(b.id),
@@ -992,7 +1103,7 @@ const getForCheckoutBookings: RequestHandler = async (req, res) => {
       checkIn: b.checkIn,
       checkOut: b.checkOut,
       status: b.status,
-      totalAmount: b.totalAmount,
+      totalAmount: moves.get(b.id)?.worth ?? b.totalAmount,
       transportFare: (b as any).transportFare ?? null,
       ownerBaseAmount: ownerPayout,
       createdAt: b.createdAt,
@@ -1073,6 +1184,7 @@ const getCheckedOutBookings: RequestHandler = async (req, res) => {
     };
 
     const left = await checkoutRecords(bookings.map((b) => b.id));
+    const moves = await agreedStays(bookings.map((b) => b.id));
     const mapped = bookings.map((b: any) => {
       // Never the booking's last change: a later refund or edit is not a late guest.
       const confirmedAt = left.get(b.id)?.at ?? null;
@@ -1096,9 +1208,9 @@ const getCheckedOutBookings: RequestHandler = async (req, res) => {
       checkIn: b.checkIn,
       checkOut: b.checkOut,
       status: b.status,
-      totalAmount: b.totalAmount,
+      totalAmount: moves.get(b.id)?.worth ?? b.totalAmount,
       transportFare: (b as any).transportFare ?? null,
-      ownerBaseAmount: (() => { const g = Math.max(0, Number(b.totalAmount || 0) - Number((b as any).transportFare || 0)); const cp = (() => { const v = Number((b as any).property?.services?.commissionPercent); return Number.isFinite(v) && v >= 0 ? Math.min(100, v) : defaultCommissionPercent; })(); return extractOwnerPayoutFromAccommodationGross(g, cp).ownerPayout; })(),
+      ownerBaseAmount: (() => { const g = Math.max(0, Number(b.totalAmount || 0) - Number((b as any).transportFare || 0)); const cp = (() => { const v = Number((b as any).property?.services?.commissionPercent); return Number.isFinite(v) && v >= 0 ? Math.min(100, v) : defaultCommissionPercent; })(); return moves.get(b.id)?.ownerNet ?? extractOwnerPayoutFromAccommodationGross(g, cp).ownerPayout; })(),
       createdAt: b.createdAt,
       user: b.user,
       checkoutConfirmedAt: confirmedAt,
@@ -1137,14 +1249,16 @@ const getBooking: RequestHandler = async (req, res) => {
   });
   if (!b) return (res as Response).status(404).json({ error: "Not found" });
 
-  const totalAmount = Number((b as any).totalAmount ?? 0);
+  const moved = await agreedStay(b.id);
+  const totalAmount = moved?.worth ?? Number((b as any).totalAmount ?? 0);
   const transportFare = Number((b as any).transportFare ?? 0);
   const accommodationGross = Math.max(0, totalAmount - transportFare);
   const commissionPercent = await getEffectiveCommissionPercent((b as any).property?.services);
-  const { ownerPayout: ownerBaseAmount } = extractOwnerPayoutFromAccommodationGross(accommodationGross, commissionPercent);
+  const ownerBaseAmount = moved?.ownerNet ?? extractOwnerPayoutFromAccommodationGross(accommodationGross, commissionPercent).ownerPayout;
 
   (res as Response).json({
     ...(b as any),
+    totalAmount,
     bookingReference: customerBookingReference(b.id),
     transportFare: (b as any).transportFare ?? null,
     ownerBaseAmount,
@@ -1351,6 +1465,8 @@ const sendInvoiceFromBooking: RequestHandler = async (req, res) => {
   const invoiceNumber = makeOwnerInvoiceNumber(booking.id, booking.code!.id);
   const commissionPercent = await getEffectiveCommissionPercent((booking.property as any)?.services);
   const ownerPayout = resolveOwnerPayoutAmount({
+    // A moved guest: the payout agreed at the move.
+    netPayable: (await agreedStay(booking.id))?.ownerNet,
     invoiceNumber,
     invoiceTotal: accommodationGross,
     bookingTotalAmount: booking.totalAmount,
