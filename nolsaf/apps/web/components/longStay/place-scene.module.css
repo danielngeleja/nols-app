@@ -1,0 +1,58 @@
+/* A phone shows part of the place at a readable size and slides to the chosen topic. */
+.view { overflow-x: auto; overscroll-behavior-x: contain; background: #eef8f5; scrollbar-width: none; }
+.view::-webkit-scrollbar { display: none; }
+.scene { position: relative; overflow: hidden; contain: layout paint; }
+.wait { min-height: 300px; background: #eef8f5; }
+.enter[aria-busy] { opacity: .75; cursor: progress; }
+.wide { min-width: var(--least); transform-origin: var(--x) var(--y); transition: transform .48s cubic-bezier(.5, 0, .9, .6), opacity .48s ease-in; }
+.wide[data-rest] * { animation-play-state: paused !important; }
+.wide[data-going] { will-change: transform, opacity; transform: scale(2.6); opacity: 0; }
+.enter { position: absolute; bottom: 3px; left: 50%; display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 17px 0 13px; border: 2px solid #fff; border-radius: 21px; background: #02665e; box-shadow: 0 5px 14px rgb(1 58 53 / .28); color: #fff; font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; transform: translateX(-50%); }
+.enter svg { width: 18px; height: 18px; }
+.enter:hover { background: #014d47; }
+.enter:focus-visible, .homes button:focus-visible { outline: 2px solid #02665e; outline-offset: 2px; }
+.homes { scrollbar-width: none; display: flex; gap: 18px; padding: 0 16px; overflow-x: auto; border-bottom: 1px solid #d3e4de; background: #fff; }
+.homes button { flex: none; min-height: 42px; padding: 0 2px; border: 0; border-bottom: 3px solid transparent; background: none; color: #40564f; font: inherit; font-size: 14px; cursor: pointer; }
+.homes [aria-pressed="true"] { border-color: #02665e; color: #02665e; font-weight: 600; }
+/* What the tenant brings, as everywhere on the page: dashed blue. */
+.wide [data-own] * { fill: #f3f9fb; stroke: #2b7389; stroke-width: 1.6; stroke-dasharray: 3.5 2.5; }
+.wide svg { display: block; width: 100%; height: auto; }
+.part { cursor: pointer; transition: opacity .35s; }
+.part[data-off] { opacity: .2; }
+.part[data-lit] { transform-box: fill-box; transform-origin: 50% 100%; animation: hop .55s ease-out; }
+.sway { transform-box: fill-box; transform-origin: 50% 100%; animation: sway 3.5s infinite alternate ease-in-out; }
+.cloud { animation: drift 22s infinite alternate linear; }
+.ripple { animation: ripple 2.4s infinite alternate ease-in-out; }
+.swim { animation: swim 5s infinite alternate ease-in-out; }
+.ball { animation: ball .75s infinite alternate cubic-bezier(.3, 0, .8, .5); }
+.swing { transform-origin: 358px 198px; animation: swing 1.3s infinite alternate ease-in-out; }
+.lift { animation: lift 1.1s infinite alternate ease-in-out; }
+.steam { animation: steam 2.8s infinite ease-in-out; }
+.drops { animation: drops .9s infinite linear; }
+.wave, .blink { animation: blink 1.1s infinite alternate ease-in-out; }
+.scan { opacity: .35; transform-origin: 776px 138px; animation: scan 3.2s infinite alternate ease-in-out; }
+.spin { transform-origin: 0 -16px; animation: spin 1.6s infinite linear; }
+.sweep { transform-origin: -51px -46px; animation: sweep .8s infinite alternate ease-in-out; }
+.hum { animation: hum .14s infinite alternate linear; }
+.bus { transform: translateX(1040px); animation: bus 15s infinite cubic-bezier(.3, 0, .5, 1); }
+@keyframes hop { 0% { transform: none; } 40% { transform: translateY(-7px) scale(1.03); } 100% { transform: none; } }
+@keyframes sway { from { transform: rotate(-2deg); } to { transform: rotate(2.5deg); } }
+@keyframes drift { to { transform: translateX(70px); } }
+@keyframes ripple { from { transform: translateX(-4px); } to { transform: translateX(6px); } }
+@keyframes swim { from { transform: translateX(-26px); } to { transform: translateX(22px); } }
+@keyframes ball { from { transform: none; } to { transform: translateY(44px); } }
+@keyframes swing { from { transform: rotate(-13deg); } to { transform: rotate(13deg); } }
+@keyframes lift { from { transform: translateY(5px); } to { transform: translateY(-3px); } }
+@keyframes steam { 0% { opacity: 0; transform: translateY(3px); } 40% { opacity: 1; } 100% { opacity: 0; transform: translateY(-5px); } }
+@keyframes drops { 0% { opacity: 0; transform: translateY(-3px); } 50% { opacity: 1; } 100% { opacity: 0; transform: translateY(5px); } }
+@keyframes blink { from { opacity: .25; } to { opacity: 1; } }
+@keyframes scan { from { transform: rotate(-7deg); } to { transform: rotate(16deg); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes sweep { from { transform: rotate(9deg); } to { transform: rotate(-12deg); } }
+@keyframes hum { to { transform: translateY(-1px); } }
+@keyframes bus { 0% { transform: translateX(-140px); } 35%, 65% { transform: translateX(1040px); } 100% { transform: translateX(1330px); } }
+/* How much of the street is in view, and where. */
+.track { position: relative; height: 3px; overflow: hidden; background: #d3e4de; }
+.track b { display: block; height: 100%; background: #02665e; }
+@media (min-width: 900px) { .wide { min-width: 0; } .track { display: none; } }
+@media (prefers-reduced-motion: reduce) { .wide, .wide * { animation: none !important; transition: none !important; } }

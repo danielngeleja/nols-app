@@ -23,6 +23,16 @@ describe("browse page titles", () => {
     expect(regionName("PEMBA KUSINI")).toBe("Pemba Kusini");
   });
 
+  it("gives furnished, semi-furnished and unfurnished homes their own address, for long stays only", () => {
+    expect(browseSeo({ rental: "long-stay", types: "APARTMENT", furnishing: "SEMI", region: "arusha" })).toMatchObject({
+      title: "NoLSAF | Semi-furnished Apartments for Rent by the Month, Arusha",
+      heading: "Semi-furnished apartments to rent by the month in Arusha",
+      path: "/public/properties?rental=long-stay&region=arusha&types=APARTMENT&furnishing=SEMI",
+    });
+    expect(browseSeo({ furnishing: "FURNISHED" }).path).toBe("/public/properties");
+    expect(browseSeo({ rental: "long-stay", furnishing: "HALF" }).path).toBe("/public/properties?rental=long-stay");
+  });
+
   it("points every other filter back to one address", () => {
     expect(browseSeo({ region: "arusha", minPrice: "50000", page: "3", sort: "price_asc", types: "HOTEL,LODGE" }).path).toBe("/public/properties?region=arusha");
   });

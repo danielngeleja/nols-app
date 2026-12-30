@@ -1,0 +1,25 @@
+/* The owner's profile menu: who is signed in, then plain rows. */
+.menu { position: absolute; top: calc(100% + 11px); right: 0; z-index: 50; box-sizing: border-box; width: 248px; max-width: calc(100vw - 24px); overflow: hidden; border: 1px solid #9ab7ac; border-radius: 8px; background: #fff; color: #063f3a; box-shadow: 0 16px 34px -12px rgb(6 63 58 / 32%); animation: drop 0.16s ease-out; }
+.menu * { box-sizing: border-box; }
+.who { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-bottom: 1px solid #c9d9d3; background: #f7fbf9; }
+.who > div { min-width: 0; }
+.who b, .who small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who b { font-size: 14px; font-weight: 600; line-height: 1.35; }
+.who small { color: #566b65; font-size: 12.5px; line-height: 1.4; }
+
+.group { padding: 5px; }
+.group + .group { border-top: 1px solid #dde8e4; }
+.group :is(a, button) { position: relative; display: flex; width: 100%; height: 34px; align-items: center; gap: 11px; margin: 0; padding: 0 9px; border: 0; border-radius: 6px; background: none; color: #063f3a; font: inherit; font-size: 13.5px; font-weight: 400; text-align: left; text-decoration: none; cursor: pointer; transition: background 0.15s; }
+.group :is(a, button):hover { background: #eef6f3; color: #063f3a; }
+.group :is(a, button):focus-visible { outline: 2px solid #02665e; outline-offset: -2px; }
+.group svg { width: 16px; height: 16px; flex: none; color: #02665e; }
+.group [aria-current] { background: #e3f3ed; font-weight: 600; }
+.group [aria-current]::before { content: ""; position: absolute; top: 8px; bottom: 8px; left: 0; width: 3px; border-radius: 2px; background: #02665e; }
+.group .out, .group .out svg { color: #9d4031; }
+.group .out:hover { background: #fbeceb; color: #9d4031; }
+.group .out:disabled { opacity: 0.65; cursor: default; }
+.failed { margin: 0; padding: 2px 9px 5px 36px; color: #9d4031; font-size: 12.5px; line-height: 1.4; }
+
+@keyframes drop { from { opacity: 0; transform: translateY(-5px); } }
+@media (max-width: 767px) { .menu { width: 264px; } .group :is(a, button) { height: 42px; font-size: 14.5px; } }
+@media (prefers-reduced-motion: reduce) { .menu { animation: none; } }

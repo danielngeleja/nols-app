@@ -13,6 +13,7 @@ import {
 } from "../schemas/adminPropertySchemas.js";
 import { toAdminPropertyDTO } from "../lib/adminPropertyDto.js";
 import { ensureRoomsSpecCodes } from "../lib/roomSelectionCode.js";
+import { planAdminPricing } from "../lib/adminPricing.js";
 import { smartTitleCase } from "../lib/propertyTitle.js";
 import { emitEvent } from "../lib/events.js";
 import { notifyOwner } from "../lib/notifications.js";
@@ -213,7 +214,10 @@ const adminPropertyDTOSelect = {
   // A nightly listing that also rents monthly: the preview marks its nightly-only parts.
   longStayListing: { select: { kind: true, addonStatus: true, roomCode: true, maxLeases: true, addonRooms: true } },
   ward: true,
+  rentalMode: true,
   photos: true,
+  // Which room each photo shows, as the owner named it.
+  photoAreas: true,
   roomsSpec: true,
   services: true,
   basePrice: true,
@@ -326,7 +330,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
             status: true,
             type: true,
             rentalMode: true,
-            longStayListing: { select: { monthlyRent: true, currency: true } },
+            longStayListing: { select: { monthlyRent: true, currency: true, furnished: true } },
             owner: { select: { id: true, name: true, email: true } },
             regionName: true,
             district: true,
@@ -390,7 +394,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
       status: string;
       type: string | null;
       rentalMode?: string | null;
-      longStayListing?: { monthlyRent: unknown; currency: string } | null;
+      longStayListing?: { monthlyRent: unknown; currency: string; furnished?: string } | null;
       owner: AdminPropertyOwner | null;
       regionName?: string | null;
       district?: string | null;
@@ -408,7 +412,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
       status: string;
       type: string | null;
       rentalMode: string;
-      longStay: { monthlyRent: number; currency: string } | null;
+      longStay: { monthlyRent: number; currency: string; furnished: string | null } | null;
       owner: AdminPropertyOwner | null;
       regionName?: string | null;
       district?: string | null;
@@ -499,7 +503,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
       const monthlyTerms = p?.longStayListing;
       const monthlyRent = Number(monthlyTerms?.monthlyRent);
       const longStay = rentalMode === "LONG_STAY" && monthlyTerms && Number.isFinite(monthlyRent) && monthlyRent > 0
-        ? { monthlyRent, currency: monthlyTerms.currency }
+        ? { monthlyRent, currency: monthlyTerms.currency, furnished: monthlyTerms.furnished ?? null }
         : null;
       try {
         // Manually construct the item to ensure proper serialization
@@ -1113,11 +1117,7 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
     const {
       title,
       description,
-      basePrice,
       currency,
-      commissionPercent,
-      discountRules,
-      roomPrices,
       latitude,
       longitude,
       coordinateCorrectionReason,
@@ -1126,8 +1126,12 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
     const updateData: any = {};
     if (title !== undefined) updateData.title = smartTitleCase(String(title));
     if (description !== undefined) updateData.description = String(description);
-    if (basePrice !== undefined) updateData.basePrice = Number(basePrice);
     if (currency !== undefined) updateData.currency = String(currency);
+
+    // Money is checked as a whole before anything is written.
+    const pricing = planAdminPricing(property, req.body);
+    if (!pricing.ok) return res.status(pricing.status).json({ error: pricing.error });
+    Object.assign(updateData, pricing.data, pricing.data.roomsSpec ? { roomsSpec: ensureRoomsSpecCodes(pricing.data.roomsSpec) } : {});
 
     const coordinatesRequested = latitude !== undefined || longitude !== undefined;
     let correctionReason: string | null = null;
@@ -1162,37 +1166,7 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
       }
     }
 
-    // Store commission and discount rules in services JSON field
-    if (commissionPercent !== undefined || discountRules !== undefined) {
-      // Get existing services or initialize as object
-      const existingServices = property.services && typeof property.services === 'object' 
-        ? property.services as any 
-        : {};
-      
-      const updatedServices = { ...existingServices };
-      
-      // Store commission percent (null means use system default)
-      if (commissionPercent !== undefined) {
-        if (commissionPercent === null) {
-          delete updatedServices.commissionPercent;
-        } else {
-          updatedServices.commissionPercent = Number(commissionPercent);
-        }
-      }
-      
-      // Store discount rules
-      if (discountRules !== undefined) {
-        if (Array.isArray(discountRules) && discountRules.length > 0) {
-          updatedServices.discountRules = discountRules;
-        } else {
-          delete updatedServices.discountRules;
-        }
-      }
-      
-      updateData.services = updatedServices;
-    }
-
-    let updated = await prisma.property.update({
+    const updated = await prisma.property.update({
       where: { id },
       data: updateData,
       select: adminPropertyDTOSelect,
@@ -1205,42 +1179,15 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
       invalidateCache(cacheKeys.adminSummary()),
     ]).catch(() => {}); // Don't fail the request if cache invalidation fails
 
-    // Update room prices if provided
-    // Rooms are stored in the roomsSpec JSON field, not a separate Room table
-    if (roomPrices && typeof roomPrices === 'object') {
-      if (property.roomsSpec && Array.isArray(property.roomsSpec)) {
-        const roomsArray = property.roomsSpec as any[];
-        const updatedRoomsSpec = roomsArray.map((room: any, index: number) => {
-          // Try to match by room ID or index
-          const roomId = room.id ? String(room.id) : null;
-          
-          // Check if this room's price should be updated
-          const priceUpdate = roomId && roomPrices[roomId] !== undefined
-            ? roomPrices[roomId]
-            : roomPrices[index] !== undefined
-            ? roomPrices[index]
-            : null;
-          
-          if (priceUpdate !== null && Number.isFinite(Number(priceUpdate))) {
-            return {
-              ...room,
-              pricePerNight: Number(priceUpdate),
-              price: Number(priceUpdate),
-            };
-          }
-          return room;
-        });
-        
-        // Update roomsSpec in the property
-        updated = await prisma.property.update({
-          where: { id },
-          data: { roomsSpec: ensureRoomsSpecCodes(updatedRoomsSpec) },
-          select: adminPropertyDTOSelect,
-        });
-        
-        // Invalidate cache for this property
-        await invalidateCache(cacheKeys.property(id)).catch(() => {});
-      }
+    // The same price history the owner's own changes are written to.
+    if (pricing.rooms.length) {
+      await (prisma as any).propertyPriceChange.createMany({
+        data: pricing.rooms.map((room) => ({
+          propertyId: id, roomKey: room.roomKey, roomType: room.roomType, currency: String(property.currency || "TZS").slice(0, 3),
+          priceBefore: room.before, priceAfter: room.after, discountBefore: room.discount, discountAfter: room.discount,
+          changePercent: room.changePercent, reason: pricing.reason, flagged: false, flagReason: null, changedById: req.user!.id,
+        })),
+      }).catch((e: unknown) => console.warn("price history not written:", String(e)));
     }
 
     await auditLog({
@@ -1250,7 +1197,7 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
       entity: "PROPERTY",
       entityId: id,
       before: property,
-      after: coordinatesRequested ? { ...updated, reason: correctionReason } : updated,
+      after: coordinatesRequested ? { ...updated, reason: correctionReason } : pricing.rooms.length ? { ...updated, priceReason: pricing.reason } : updated,
       ip: req.ip,
       ua: req.headers["user-agent"] as string,
     });

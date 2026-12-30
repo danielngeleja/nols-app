@@ -54,6 +54,14 @@ export function notificationDestination(meta: Record<string, unknown>): Destinat
   if (kind === "sales_owner_confirmation_requested" || kind === "sales_owner_confirmation_reminder") {
     return { href: "/owner/partner-confirmations", label: "Answer now" };
   }
+  if (kind === "owner_payout_withdrawal_paid") return { href: "/owner/payouts/history", label: "See this payout" };
+  if (kind === "owner_payout_event_paid" || (["owner_payout_delayed", "owner_payout_not_sent"].includes(kind) && meta.source === "EVENT_HIRE")) return { href: "/owner/properties/events?tab=payments", label: "See event money" };
+  if (["owner_payout_delayed", "owner_payout_not_sent"].includes(kind) && meta.source === "TENANCY") return { href: "/owner/long-stays", label: "Open long stays" };
+  if (["owner_payout_delayed", "owner_payout_withdrawal_review"].includes(kind)) return { href: "/owner/payouts/in-progress", label: "Follow my payout" };
+  if (kind === "owner_payout_not_sent") return { href: "/owner/payouts/account", label: "Check my account" };
+  if (["owner_payout_withdrawal_failed", "owner_payout_withdrawal_reset", "owner_payout_unclaimed_reminder"].includes(kind)) return { href: "/owner/payouts", label: kind === "owner_payout_unclaimed_reminder" ? "Withdraw now" : "Withdraw again" };
+  if (kind.startsWith("owner_payout_recovery_")) return { href: "/owner/payouts", label: "Open My payouts" };
+  if (kind === "security_new_sign_in") return { href: "/owner/settings/login-history", label: "Check my sign-ins" };
   // Only known, record-specific URLs are accepted from notification metadata.
   // A section landing page is not a reliable destination for an individual update.
   const actionUrl = typeof meta.actionUrl === "string" ? meta.actionUrl.trim() : "";

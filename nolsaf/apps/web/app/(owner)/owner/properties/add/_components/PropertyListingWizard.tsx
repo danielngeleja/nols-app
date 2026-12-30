@@ -9,7 +9,8 @@ import apiClient from "@/lib/apiClient";
 import { ownerPropertyPath, resolveOwnerPropertyRef } from "@/lib/ownerPropertyRefs";
 import { REGIONS, REGION_BY_ID } from "@/lib/tzRegions";
 import { REGIONS_FULL_DATA } from "@/lib/tzRegionsFull";
-import { aggregateBedroomBeds, bedsRequired, countPropertyBedrooms, declaredGuestCapacity, hasCompleteBedrooms, leaseListingCapacity, leaseUnitCapacity, furnishingGap, suppliedItemsOf, monthlyBathroomItems, monthlyRoomAmenities, monthlyRoomInventory, NO_SUPPLIED_BEDS, sleepingCapacity, type BedKey, type BedroomLayout } from "@/lib/listingInventory";
+import { aggregateBedroomBeds, bedsRequired, countPropertyBedrooms, declaredGuestCapacity, hasCompleteBedrooms, leaseListingCapacity, leaseUnitCapacity, furnishingGap, supplyAnswers, SUPPLY_ITEMS, suppliedItemsOf, tenantBringsOf, type SupplyKey, monthlyBathroomItems, monthlyRoomAmenities, monthlyRoomInventory, NO_SUPPLIED_BEDS, sleepingCapacity, type BedKey, type BedroomLayout } from "@/lib/listingInventory";
+import { floorAnswer, floorsAnswered } from "@/lib/unitFloors";
 import { bookingModeOfEntries, defaultBookingModeForPropertyType, isRoomOnlyPropertyType, isSeparateUnitEntry } from "@/lib/propertyBookingMode";
 import { TotalsStep } from "./TotalsStep";
 import { PhotosStep } from "./PhotosStep";
@@ -197,6 +198,8 @@ type RoomEntry = {
   bathItems: string[];
   towelColor: string;
   otherAmenities: string[];
+  /** Semi-furnished: the main items the tenant brings. Absent when never asked. */
+  tenantBrings?: SupplyKey[];
   amenities?: string[]; // Older saved room inventory can use this field.
   roomDescription: string;
   roomImages: string[];
@@ -849,6 +852,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
   const [towelColor, setTowelColor] = useState("");
   const [otherAmenities, setOtherAmenities] = useState<string[]>([]);
   const [otherAmenitiesText, setOtherAmenitiesText] = useState("");
+  const [tenantBrings, setTenantBrings] = useState<SupplyKey[]>([]);
   const [roomDescription, setRoomDescription] = useState("");
   const [roomImages, setRoomImages] = useState<string[]>([]);
   const [roomPhotoAreas, setRoomPhotoAreas] = useState<Record<string, PhotoArea>>({});
@@ -933,6 +937,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     if (definedRooms.length > 0) return;
     const nextMode = defaultBookingModeForPropertyType(nextType);
     setBookingMode(nextMode);
+    setRoomFloors([]); setRoomFloorDistribution({});
     setRoomType(nextMode === "ENTIRE_UNIT" ? nextType : "Single");
     setRoomsCount(nextMode === "ENTIRE_UNIT" ? 1 : "");
   };
@@ -1569,13 +1574,16 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     } else if (roomImages.length < 3) errs.push("Add at least three photos.");
     if (!isLongStay && Number(pricePerNight) < 5000) errs.push("Nightly price must be at least TZS 5,000.");
     const requireBeds = !isLongStay || bedsRequired(longStayTerms.furnished);
+    const semi = isLongStay && longStayTerms.furnished === "SEMI";
     if (whole && !hasCompleteBedrooms(unitBedrooms, requireBeds)) {
       errs.push(`Give every bedroom a name, ${requireBeds ? "at least one bed, and " : "and "}a declared capacity.`);
     }
     const declaredUnitCapacity = whole ? declaredGuestCapacity(unitBedrooms) : 0;
     if (bookingMode === "ROOM" && requireBeds && Object.values(beds).every((n) => Number(n) <= 0)) errs.push("Add at least one bed.");
-    const amenities = Array.from(new Set([...listedAmenities, ...splitComma(otherAmenitiesText)]));
-    const furnishingNeed = isLongStay ? furnishingGap({ bookingMode: whole ? "ENTIRE_UNIT" : "ROOM", ...(whole ? { bedrooms: unfurnished ? [] : unitBedrooms } : { beds: unfurnished ? undefined : beds }), otherAmenities: amenities }, longStayTerms.furnished) : null;
+    // Each semi-furnished bedroom answers for its own wardrobe; the shared list only says there is one.
+    const amenities = Array.from(new Set([...listedAmenities, ...splitComma(otherAmenitiesText)])).filter(item => !(semi && whole && SUPPLY_ITEMS.WARDROBE.test(item)))
+      .concat(semi && whole && unitBedrooms.some(room => room.wardrobe) ? ["Wardrobes"] : []);
+    const furnishingNeed = isLongStay ? furnishingGap({ tenantBrings, bookingMode: whole ? "ENTIRE_UNIT" : "ROOM", ...(whole ? { bedrooms: unfurnished ? [] : unitBedrooms } : { beds: unfurnished ? undefined : beds }), otherAmenities: amenities }, longStayTerms.furnished) : null;
     if (furnishingNeed) errs.push(furnishingNeed.text);
     if (bookingMode === "ROOM" && (!Number.isInteger(Number(roomMaxGuests)) || Number(roomMaxGuests) < 1 || Number(roomMaxGuests) > 99)) errs.push("Declare how many guests can sleep in one room.");
     const sellableCapacity = whole ? declaredUnitCapacity : Number(roomMaxGuests);
@@ -1590,6 +1598,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         errs.push("Floor distribution must add up to the total number of rooms.");
       }
     }
+    if (whole && buildingType === "multi_storey" && !floorsAnswered({ units: bookingMode === "UNITS", count: Number(roomsCount) || 0, total: Number(totalFloors) || 1, floors: roomFloors, spread: roomFloorDistribution })) errs.push(bookingMode === "UNITS" && Number(roomsCount) > 1 ? "Place every unit on its floor." : "Say which floor it is on.");
     if (errs.length) {
       setSubmitIssue({ kind: "list", title: errs.length === 1 ? "One thing to fix" : `${errs.length} things to fix`, text: "Then save it again.", items: errs });
       return;
@@ -1603,7 +1612,8 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       bookingMode: whole ? "ENTIRE_UNIT" : "ROOM",
       ...(bookingMode === "UNITS" ? { unitStyle: "UNIT" as const } : {}),
       ...(whole ? {
-        bedrooms: unitBedrooms.map((room) => ({ name: room.name.trim(), beds: { ...room.beds }, sleeps: Number(room.sleeps) })),
+        bedrooms: unitBedrooms.map((room) => ({ name: room.name.trim(), beds: { ...room.beds }, sleeps: Number(room.sleeps),
+          ...(semi && { wardrobe: Boolean(room.wardrobe), tenantBrings: room.tenantBrings ?? [] }) })),
         maxGuestsPerUnit: declaredUnitCapacity,
         includedGuests: unitPricingMode === "EXTRA_GUEST" ? Number(unitIncludedGuests) : declaredUnitCapacity,
         extraGuestFee: unitPricingMode === "EXTRA_GUEST" ? Number(unitExtraGuestFee) : 0,
@@ -1616,9 +1626,12 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         ? { floors: roomFloors, floorDistribution: roomFloorDistribution }
         : bookingMode === "ROOM" && buildingType === "single_storey"
           ? { floors: [0], floorDistribution: { 0: Number(roomsCount) } }
-          : {}),
+          : whole && buildingType === "multi_storey"
+            ? { floors: roomFloors, ...(Object.keys(roomFloorDistribution).length ? { floorDistribution: roomFloorDistribution } : {}) }
+            : {}),
       smoking, bathPrivate, bathItems, towelColor,
       otherAmenities: amenities,
+      ...(semi && { tenantBrings: supplyAnswers({ bookingMode: whole ? "ENTIRE_UNIT" : "ROOM", beds: unitBeds, tenantBrings, otherAmenities: amenities }).filter(answer => answer.brings).map(answer => answer.key) }),
       roomDescription, roomImages,
       ...(isLongStay && whole && { roomPhotoAreas: Object.fromEntries(roomImages.filter(src => roomPhotoAreas[src]).map(src => [src, roomPhotoAreas[src]])) }),
       pricePerNight: isLongStay ? 0 : Number(pricePerNight || 0)
@@ -1650,7 +1663,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     setUnitPricingMode("FLAT"); setUnitIncludedGuests(""); setUnitExtraGuestFee("");
     setRoomsCount(""); setSmoking("no"); setBathPrivate("yes");
     setRoomFloors([]); setRoomFloorDistribution({});
-    setBathItems([]); setTowelColor(""); setOtherAmenities([]);
+    setBathItems([]); setTowelColor(""); setOtherAmenities([]); setTenantBrings([]);
     setOtherAmenitiesText(""); setRoomDescription(""); setRoomImages([]); setRoomPhotoAreas({});
     setRoomImageSaved([]); setRoomImageUploading([]);
     setPricePerNight("");
@@ -1658,7 +1671,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
 
   const roomFormPrint = JSON.stringify([
     bookingMode, roomType, roomsCount, beds, unitBedrooms, roomMaxGuests, unitPricingMode, unitIncludedGuests, unitExtraGuestFee,
-    smoking, bathPrivate, roomFloors, roomFloorDistribution, bathItems, towelColor, otherAmenities, otherAmenitiesText,
+    smoking, bathPrivate, roomFloors, roomFloorDistribution, bathItems, towelColor, otherAmenities, otherAmenitiesText, tenantBrings,
     roomDescription, roomImages, roomPhotoAreas, pricePerNight,
   ]);
   const latestRoomFormPrint = useRef(roomFormPrint);
@@ -1673,10 +1686,10 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     // Beds sit in the room itself or in a unit's bedrooms: only the set on screen counts.
     const sleeping = bookingMode === "ROOM"
       ? roomMaxGuests !== "" || Object.values(beds).some((n) => Number(n) > 0)
-      : unitBedrooms.length > 1 || unitBedrooms.some((room) => Number(room.sleeps) > 0 || Object.values(room.beds).some((n) => Number(n) > 0));
+      : unitBedrooms.length > 1 || unitBedrooms.some((room) => Number(room.sleeps) > 0 || room.wardrobe || Boolean(room.tenantBrings?.length) || Object.values(room.beds).some((n) => Number(n) > 0));
     return !startCount || sleeping || roomImages.length > 0 || pricePerNight !== "" ||
       unitPricingMode === "EXTRA_GUEST" || unitIncludedGuests !== "" || unitExtraGuestFee !== "" ||
-      bathItems.length > 0 || otherAmenities.length > 0 || otherAmenitiesText.trim() !== "" || roomDescription.trim() !== "";
+      bathItems.length > 0 || otherAmenities.length > 0 || tenantBrings.length > 0 || otherAmenitiesText.trim() !== "" || roomDescription.trim() !== "";
   };
 
   /** Puts a saved group back into the room form, exactly as it was saved */
@@ -1685,7 +1698,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     setBookingMode(isSeparateUnitEntry(r) ? "UNITS" : r.bookingMode === "ENTIRE_UNIT" ? "ENTIRE_UNIT" : "ROOM");
     setRoomType(r.roomType || (isSeparateUnitEntry(r) ? "" : r.bookingMode === "ENTIRE_UNIT" ? type : "Single"));
     setUnitBedrooms(Array.isArray(r.bedrooms) && r.bedrooms.length
-      ? r.bedrooms.map((bedroom, index) => ({ name: bedroom.name || `Bedroom ${index + 1}`, beds: { twin: Number(bedroom.beds?.twin) || 0, full: Number(bedroom.beds?.full) || 0, queen: Number(bedroom.beds?.queen) || 0, king: Number(bedroom.beds?.king) || 0 }, sleeps: Number(bedroom.sleeps) || 0 }))
+      ? r.bedrooms.map((bedroom, index) => ({ name: bedroom.name || `Bedroom ${index + 1}`, beds: { twin: Number(bedroom.beds?.twin) || 0, full: Number(bedroom.beds?.full) || 0, queen: Number(bedroom.beds?.queen) || 0, king: Number(bedroom.beds?.king) || 0 }, sleeps: Number(bedroom.sleeps) || 0, wardrobe: bedroom.wardrobe, tenantBrings: bedroom.tenantBrings }))
       : [{ name: "Bedroom 1", beds: { twin: 0, full: 0, queen: 0, king: 0 }, sleeps: 0 }]);
     setUnitPricingMode(Number(r.extraGuestFee) > 0 ? "EXTRA_GUEST" : "FLAT");
     setUnitIncludedGuests(Number(r.includedGuests) || "");
@@ -1701,7 +1714,8 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
         const f = Number(k);
         if (Number.isFinite(f) && Number(v) > 0) dist[f] = Number(v);
       }
-      setRoomFloors(Object.keys(dist).map(Number).sort((a, b) => a - b));
+      const { floors, whole } = floorAnswer(r, Number(totalFloors) || 1);
+      setRoomFloors(whole ? floors : Object.keys(dist).map(Number).sort((a, b) => a - b));
       setRoomFloorDistribution(dist);
     } else {
       setRoomFloors([]); setRoomFloorDistribution({});
@@ -1711,6 +1725,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     const amenities = Array.isArray(r.otherAmenities) ? r.otherAmenities : [];
     setOtherAmenities(amenities.filter((a) => ROOM_ITEMS.includes(a) || UNIT_AMENITY_ITEMS.includes(a)));
     setOtherAmenitiesText(amenities.filter((a) => !ROOM_ITEMS.includes(a) && !UNIT_AMENITY_ITEMS.includes(a)).join(", "));
+    setTenantBrings(Array.isArray(r.tenantBrings) ? r.tenantBrings : []);
     setRoomDescription(r.roomDescription || "");
     const imgs = Array.isArray(r.roomImages) ? r.roomImages : [];
     setRoomImages(imgs);
@@ -1780,6 +1795,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
     if (definedRooms.length === 1) {
       const defaultMode = defaultBookingModeForPropertyType(type);
       setBookingMode(defaultMode);
+      setRoomFloors([]); setRoomFloorDistribution({});
       setRoomType(defaultMode === "ENTIRE_UNIT" ? type : "Single");
       setRoomsCount(defaultMode === "ENTIRE_UNIT" ? 1 : "");
     }
@@ -2511,6 +2527,8 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           savedNames={definedRooms.map(room => room.roomType || "Unnamed")}
           onBookingModeChange={(mode) => {
             setBookingMode(mode);
+            // Rooms start on the ground floor; a home must be placed by its owner.
+            setRoomFloors([]); setRoomFloorDistribution({});
             setRoomType(mode === "ENTIRE_UNIT" ? (type || "Villa") : mode === "UNITS" ? "" : "Single");
             setRoomsCount(mode === "ROOM" ? "" : 1);
           }}
@@ -2591,6 +2609,8 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
           setOtherAmenities={setOtherAmenities}
           otherAmenitiesText={otherAmenitiesText}
           setOtherAmenitiesText={setOtherAmenitiesText}
+          tenantBrings={tenantBrings}
+          setTenantBrings={setTenantBrings}
           roomDescription={roomDescription}
           setRoomDescription={setRoomDescription}
           roomImages={roomImages}
@@ -2730,6 +2750,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
               extraGuestFee: r.extraGuestFee,
               roomsCount: r.roomsCount,
               pricePerNight: r.pricePerNight,
+              floors: r.floors,
               floorDistribution: r.floorDistribution || undefined,
             })),
             buildingType: buildingType || "",
@@ -2771,7 +2792,7 @@ export default function PropertyListingWizard({ adapter = OWNER_LISTING_ADAPTER 
       </div>
 
       {/* The full lease, readable from the terms card, the living rules and the review (long stay only). */}
-      {isLongStay ? <LeasePreviewDialog open={leasePreviewOpen} onClose={() => setLeasePreviewOpen(false)} terms={longStayTermsForServer(selectedTerms)} roomLet={selectedRoom?.roomType} supplied={suppliedItemsOf(selectedRoom ?? definedRooms[0])} houseRules={leaseRulesPayload(houseRules)} homeTitle={title} /> : null}
+      {isLongStay ? <LeasePreviewDialog open={leasePreviewOpen} onClose={() => setLeasePreviewOpen(false)} terms={longStayTermsForServer(selectedTerms)} roomLet={selectedRoom?.roomType} supplied={suppliedItemsOf(selectedRoom ?? definedRooms[0])} brings={longStayTerms.furnished === "SEMI" ? tenantBringsOf(selectedRoom ?? definedRooms[0]) : undefined} houseRules={leaseRulesPayload(houseRules)} homeTitle={title} /> : null}
 
       {/* Submission Success Modal */}
       {showSubmissionSuccess && (

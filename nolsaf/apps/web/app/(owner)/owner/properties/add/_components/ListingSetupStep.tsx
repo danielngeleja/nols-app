@@ -18,7 +18,7 @@ export function NightlyOffering() {
 type Supply = "yes" | "some" | "no";
 const FURNISHING_CHOICES: Array<{ value: Furnishing; detail: string; supply: [Supply, Supply, Supply]; list: string }> = [
   { value: "FURNISHED", detail: "Ready to live in", supply: ["yes", "yes", "yes"], list: "A bed in every bedroom, seating, and a stove if there is a kitchen" },
-  { value: "SEMI", detail: "Only what you list stays", supply: ["some", "some", "some"], list: "At least one bed, piece of furniture or appliance" },
+  { value: "SEMI", detail: "Some stays, the tenant brings the rest", supply: ["some", "some", "some"], list: "For each main item: it stays, or the tenant brings it" },
   { value: "UNFURNISHED", detail: "The tenant brings the rest", supply: ["no", "no", "no"], list: "Fixed fittings only, such as built-in wardrobes" },
 ];
 const ROOM_LIST: Partial<Record<Furnishing, string>> = { FURNISHED: "A bed in every room" };
@@ -102,7 +102,7 @@ export function ListingSetupStep({ isVisible, sectionRef, rentalModeSlot, eventH
                 <ol className="ap-setup-path" aria-live="polite">
                   <li><span><ListChecks aria-hidden /></span><p><strong>You list it in Rooms</strong><small>{(bookingMode === "ROOM" && ROOM_LIST[level.value]) || level.list}</small></p></li>
                   <li><span><ClipboardCheck aria-hidden /></span><p><strong>NoLSAF checks it</strong><small>The inspection compares the home with your list</small></p></li>
-                  <li><span><FileSignature aria-hidden /></span><p><strong>It goes in the lease</strong><small>{level.value === "UNFURNISHED" ? "The lease says the tenant brings the rest" : "Each supplied bed and item is named"}</small></p></li>
+                  <li><span><FileSignature aria-hidden /></span><p><strong>It goes in the lease</strong><small>{level.value === "UNFURNISHED" ? "The lease says the tenant brings the rest" : level.value === "SEMI" ? "What stays, and what the tenant brings" : "Each supplied bed and item is named"}</small></p></li>
                 </ol>
               ) : null}
               {furnishingIssues.length ? (

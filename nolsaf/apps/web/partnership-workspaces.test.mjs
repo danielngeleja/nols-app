@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
+// The NRMS menu lives in one file, drawn by the shared SideMenu.
+const nrmsMenu = "./app/(owner)/owner/nrms/_components/NrmsSidebar.tsx";
 
 test("operator partnership discovery is wired into the established Agent shell", async () => {
   const [shell, page] = await Promise.all([
@@ -16,15 +18,16 @@ test("operator partnership discovery is wired into the established Agent shell",
 });
 
 test("hotel partnership and booking queues remain distinct", async () => {
-  const [layout, partnershipPage, bookingPage] = await Promise.all([
-    read("./app/(owner)/owner/nrms/layout.tsx"),
+  const [menu, partnershipPage, bookingPage] = await Promise.all([
+    read(nrmsMenu),
     read("./app/(owner)/owner/nrms/agents/partnerships/page.tsx"),
     read("./app/(owner)/owner/nrms/agents/requests/page.tsx"),
   ]);
-  assert.match(layout, /Partnership requests/);
-  assert.match(layout, /Booking requests/);
-  assert.match(layout, /aria-expanded=\{nestedOpen\}/);
-  assert.match(layout, /nrms-travel-agent-navigation/);
+  assert.match(menu, /Partnership requests/);
+  assert.match(menu, /Booking requests/);
+  assert.match(menu, /\/agents\/partnerships`/);
+  assert.match(menu, /\/agents\/requests`/);
+  assert.match(await read("./components/SideMenu.tsx"), /aria-expanded=/);
   assert.match(partnershipPage, /\/api\/owner\/nrms\/agents\/property/);
   assert.match(partnershipPage, /\/api\/owner\/nrms\/agents\/\$\{link\.id\}\/\$\{action\}/);
   assert.doesNotMatch(partnershipPage, /\/agents\/requests\/\$\{id\}/);
@@ -32,55 +35,59 @@ test("hotel partnership and booking queues remain distinct", async () => {
 });
 
 test("OTA providers are controlled from a collapsible sidebar group", async () => {
-  const [layout, channelsPage] = await Promise.all([
-    read("./app/(owner)/owner/nrms/layout.tsx"),
+  const [menu, channelsPage] = await Promise.all([
+    read(nrmsMenu),
     read("./app/(owner)/owner/nrms/channels/page.tsx"),
   ]);
-  assert.match(layout, /nrms-ota-navigation/);
-  assert.match(layout, /channels\?provider=EXPEDIA/);
-  assert.match(layout, /channels\?provider=BOOKING_COM/);
-  assert.match(layout, /channels\?provider=AIRBNB/);
+  assert.match(menu, /query\(`\$\{N\}\/channels`, "provider"/);
+  assert.match(menu, /channel\("EXPEDIA"/);
+  assert.match(menu, /channel\("BOOKING_COM"/);
+  assert.match(menu, /channel\("AIRBNB"/);
   assert.match(channelsPage, /searchParams\.get\("provider"\)/);
   assert.doesNotMatch(channelsPage, /aria-label="OTA providers"/);
 });
 
 test("hotel control sections are controlled from the sidebar", async () => {
-  const [layout, controlsPage] = await Promise.all([
-    read("./app/(owner)/owner/nrms/layout.tsx"),
+  const [menu, controlsPage] = await Promise.all([
+    read(nrmsMenu),
     read("./app/(owner)/owner/nrms/controls/page.tsx"),
   ]);
-  assert.match(layout, /nrms-hotel-controls-navigation/);
+  assert.match(menu, /query\(`\$\{N\}\/controls`, "section"/);
   for (const section of ["rates", "readiness", "service", "guest", "portfolio", "growth"]) {
-    assert.match(layout, new RegExp(`controls\\?section=${section}`));
+    assert.match(menu, new RegExp(`control\\("${section}"`));
   }
   assert.match(controlsPage, /searchParams\.get\("section"\)/);
   assert.doesNotMatch(controlsPage, /aria-label="Hotel controls"/);
 });
 
 test("finance sections are controlled from a role-scoped sidebar group", async () => {
-  const [layout, financePage] = await Promise.all([
-    read("./app/(owner)/owner/nrms/layout.tsx"),
+  const [menu, financePage] = await Promise.all([
+    read(nrmsMenu),
     read("./app/(owner)/owner/nrms/finance/page.tsx"),
   ]);
-  assert.match(layout, /nrms-finance-navigation/);
+  assert.match(menu, /query\(`\$\{N\}\/finance`, "view"/);
   for (const view of ["audit", "cashiers", "expenses", "ledger", "tax", "nbs"]) {
-    assert.match(layout, new RegExp(`finance\\?view=${view}`));
+    assert.match(menu, new RegExp(`finance\\("${view}"`));
   }
-  assert.match(layout, /child\.roles\.includes\(accessRole\)/);
+  // Only managers see a finance page unless it says otherwise; the front desk gets the first two.
+  assert.match(menu, /const finance = [^\n]+= \{ roles: MANAGERS \}/);
+  assert.equal(menu.match(/finance\("\w+", "[^"]+", \{ roles: DESK/g)?.length, 2);
+  assert.match(menu, /page\.roles\.includes\(role\)/);
   assert.match(financePage, /searchParams\.get\("view"\)/);
   assert.match(financePage, /data\?\.accessRole === "FRONT_DESK"/);
   assert.doesNotMatch(financePage, /tabs\.filter/);
 });
 
 test("property outlets are selected from the role-scoped sidebar", async () => {
-  const [layout, outletsPage] = await Promise.all([
+  const [menu, layout, outletsPage] = await Promise.all([
+    read(nrmsMenu),
     read("./app/(owner)/owner/nrms/layout.tsx"),
     read("./app/(owner)/owner/nrms/outlets/page.tsx"),
   ]);
 
-  assert.match(layout, /nrms-outlet-navigation/);
-  assert.match(layout, /outlets\?outlet=setup/);
-  assert.match(layout, /sidebarOutlets\.map/);
+  assert.match(menu, /query\(`\$\{N\}\/outlets`, "outlet", "setup"/);
+  assert.match(menu, /outlets\.map/);
+  assert.match(layout, /outlets=\{sidebarOutlets\}/);
   assert.match(layout, /nrms-outlets-updated/);
   assert.match(outletsPage, /searchParams\.get\("outlet"\)/);
   assert.match(outletsPage, /new CustomEvent\("nrms-outlets-updated"/);

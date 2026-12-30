@@ -1,0 +1,24 @@
+/* The building the owner is standing in front of: roof, floors, ground. */
+.building, .building * { box-sizing: border-box; }
+.street { background: linear-gradient(#cfe6dd, #cfe6dd) bottom / 100% 22px no-repeat, #eef8f5; padding-bottom: 14px; }
+.building { max-width: 520px; margin: 0 auto; }
+.roof { display: flex; width: 100%; min-height: 14px; align-items: center; justify-content: center; gap: 7px; margin: 0; padding: 0; border: 0; border-radius: 9px 9px 2px 2px; background: #02665e; color: #fff; font: inherit; font-size: 14px; font-weight: 600; }
+.roof[data-pick] { min-height: 44px; border: 1.5px solid #a9cfc3; background: #fff; color: #02665e; cursor: pointer; }
+.roof[aria-checked="true"] { border-color: #02665e; background: #02665e; color: #fff; }
+.roof svg { width: 17px; height: 17px; }
+.floors { max-height: 372px; margin: 0 9px; overflow-y: auto; border: 2px solid #02665e; border-top: 0; background: #fff; }
+.floor { display: grid; width: 100%; min-height: 46px; grid-template-columns: 30px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; margin: 0; padding: 6px 12px; border: 0; background: #fff; color: #40564f; font: inherit; font-size: 14px; text-align: left; }
+button.floor { cursor: pointer; }
+button.floor:hover { background: #f3faf7; }
+.floor + .floor { border-top: 1.5px solid #c6ddd5; }
+.floor b { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 50%; background: #eef6f3; color: #304d46; font-size: 13px; }
+.floor[data-on] { background: #dff2ec; color: #063f3a; font-weight: 600; }
+.floor[data-on] b { background: #02665e; color: #fff; }
+.floor i { display: flex; align-items: center; gap: 5px; color: #02665e; font-style: normal; }
+.floor i svg { width: 18px; height: 18px; }
+.floor i s { width: 13px; height: 15px; border: 1.5px solid #c6ddd5; border-radius: 2px; background: #eef8fb; }
+.floor i small { font-size: 12.5px; font-weight: 600; }
+.count { display: grid; min-width: 30px; place-items: center; color: #063f3a; font-size: 15px; font-weight: 600; }
+.tick { width: 18px; height: 18px; color: #02665e; }
+.building button:focus-visible { outline: 2px solid #02665e; outline-offset: -2px; }
+@media (max-width: 420px) { .floors { margin: 0 4px; } .floor { grid-template-columns: 28px minmax(0, 1fr) auto auto; gap: 8px; padding: 6px 8px; } .floor i svg:nth-of-type(n + 4) { display: none; } }

@@ -51,3 +51,14 @@ test("Hired Events bookings and Long Stay updates open the relevant workspace", 
   assert.equal(notificationDestination({ notificationKind: "event_hire_booking", reference: "../settings" })?.href, "/owner/properties/events?tab=bookings");
   assert.equal(notificationDestination({ notificationKind: "long_stay_lease_signed_owner" })?.href, "/owner/long-stays");
 });
+
+test("payout messages open the payout they talk about", () => {
+  const to = (kind, source) => notificationDestination({ notificationKind: kind, source })?.href;
+  assert.equal(to("owner_payout_withdrawal_paid"), "/owner/payouts/history");
+  assert.equal(to("owner_payout_delayed", "OWNER_WITHDRAWAL"), "/owner/payouts/in-progress");
+  assert.equal(to("owner_payout_not_sent", "OWNER_INVOICE"), "/owner/payouts/account");
+  assert.equal(to("owner_payout_withdrawal_failed"), "/owner/payouts");
+  assert.equal(to("owner_payout_event_paid"), "/owner/properties/events?tab=payments");
+  assert.equal(to("owner_payout_delayed", "EVENT_HIRE"), "/owner/properties/events?tab=payments");
+  assert.equal(to("owner_payout_delayed", "TENANCY"), "/owner/long-stays");
+});

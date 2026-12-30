@@ -37,6 +37,7 @@ import { canonicalAzamPayProvider } from "../azampay/disbursement/providers.js";
 import { azamPayOperatorMatchesPayout } from "../azampay/disbursement/contract.js";
 import type { AzamPayDisburseCallback } from "../azampay/disbursement/types.js";
 import { notifyOwnerWithdrawalPaid } from "./ownerWithdrawalPaid.js";
+import { notifyEventHirePaid, notifyOwnerPayoutNotSent } from "./ownerPayoutNotices.js";
 import { notifyAdmins, notifyOwner, notifyUser } from "../../lib/notifications.js";
 import { retentionFields } from "../../lib/auditRetention.js";
 import { markEventTransferPaid } from "../../lib/eventHireBookings.js";
@@ -1418,7 +1419,7 @@ async function notifyOwnerDisbursementPaid(disbursement: Disbursement): Promise<
   const amount = snapshot.netPayable;
   const title = "Payout disbursed";
   const body =
-    `Your payout of ${amount.toLocaleString("en-US")} ${disbursement.currency} for booking #${invoice.booking.id} has been sent.` +
+    `Your payout of ${amount.toLocaleString("en-US")} ${disbursement.currency} for booking ${customerBookingReference(invoice.booking.id)} has been sent.` +
     ` Receipt: ${invoice.receiptNumber}. Reference: ${paymentReference}.`;
 
   let notificationId: number | null = null;
@@ -1746,6 +1747,11 @@ export async function applyProviderEvent(
         // The balance is already back; a missed message must not fail settlement.
         console.warn(`[payout-ledger] owner withdrawal failure notice not sent for disbursement ${disbursementId}`, err);
       }
+    } else if (["OWNER_INVOICE", "OWNER_WITHDRAWAL", "EVENT_HIRE"].includes(result.disbursement.sourceType)) {
+      // Not back in the owner's balance: finance sends it again.
+      await notifyOwnerPayoutNotSent(result.disbursement).catch((err) => {
+        console.warn(`[payout-ledger] owner payout failure notice not sent for disbursement ${disbursementId}`, err);
+      });
     }
   }
 
@@ -1757,6 +1763,12 @@ export async function applyProviderEvent(
     // The money is already sent; a missed message must not fail settlement.
     await notifyOwnerWithdrawalPaid(result.disbursement).catch((err) => {
       console.error(`[payout-ledger] owner withdrawal paid notice failed for disbursement ${disbursementId}`, err);
+    });
+  }
+
+  if (result.transitionedToPaid && result.disbursement.sourceType === "EVENT_HIRE") {
+    await notifyEventHirePaid(result.disbursement).catch((err) => {
+      console.error(`[payout-ledger] event hire paid notice failed for disbursement ${disbursementId}`, err);
     });
   }
 

@@ -3,7 +3,7 @@ import { addonLivingRulesRefusal, addonRoomRefusal, reviewAddon, saveAddon, subm
 import { monthlyChecks } from "./inspection.js";
 import { livingRulesFor } from "./offerService.js";
 import { furnishingInventoryRefusal, termsToRow, validateRentalMode } from "./listing.js";
-import { suppliedItems } from "./furnishing.js";
+import { furnishingReview, suppliedItems, tenantItems } from "./furnishing.js";
 import { addonContext, addonLineFor, addonLines, monthlyPriorityRefusal, termsForLine } from "./leaseBlock.js";
 
 // The terms below say "furnished", so every sample home supplies its beds.
@@ -126,6 +126,46 @@ describe("what furnished, semi-furnished and unfurnished promise", () => {
     expect(furnishingInventoryRefusal([{ ...home(bare)[0], otherAmenities: ["Refrigerator"] }], "SEMI")).toBeNull();
     expect(furnishingInventoryRefusal(home(bare), "UNFURNISHED")).toBeNull();
     expect(furnishingInventoryRefusal(home(bed), "UNFURNISHED")).toMatch(/cannot list supplied beds/);
+  });
+  it("asks a semi-furnished home to answer every main item once it has started answering", () => {
+    const semi = (over: any = {}) => [{ code: "A", bookingMode: "ENTIRE_UNIT", otherAmenities: ["Private kitchen", "Stove", "Wardrobes"], tenantBrings: ["SEATING", "TABLE", "FRIDGE"],
+      bedrooms: [{ name: "Main", beds: { queen: 1 }, wardrobe: true, tenantBrings: [] }, { name: "Small", beds: {}, tenantBrings: ["BED", "WARDROBE"] }], ...over }];
+    expect(furnishingInventoryRefusal(semi(), "SEMI")).toBeNull();
+    expect(suppliedItems(semi(), "SEMI", "A")).toEqual(["1 queen bed", "1 wardrobe", "Stove"]);
+    expect(tenantItems(semi(), "SEMI", "A")).toEqual(["Bed for Small", "Wardrobe for Small", "Sofa or chairs", "Dining table", "Fridge"]);
+    expect(furnishingInventoryRefusal(semi({ tenantBrings: ["SEATING", "TABLE"] }), "SEMI")).toMatch(/tenant brings it: fridge/);
+    expect(furnishingInventoryRefusal(semi({ bedrooms: [{ name: "Small", beds: {}, tenantBrings: ["BED"] }] }), "SEMI")).toMatch(/wardrobe in Small/);
+    // Never asked: nothing is claimed, and only one main item is needed.
+    expect(furnishingInventoryRefusal(semi({ tenantBrings: undefined }), "SEMI")).toBeNull();
+    expect(tenantItems(semi({ tenantBrings: undefined }), "SEMI", "A")).toBeUndefined();
+    expect(tenantItems(semi(), "FURNISHED", "A")).toBeUndefined();
+  });
+  it("shows the admin every bedroom and every listed item, with nothing dropped", () => {
+    const spec = [{ code: "A", roomType: "Two bedroom", roomsCount: 2, bookingMode: "ENTIRE_UNIT", maxGuestsPerUnit: 4, bathItems: ["Shower"],
+      otherAmenities: ["Private kitchen", "Stove", "Balcony", "Hand-carved mask"], tenantBrings: ["SEATING", "TABLE", "FRIDGE"],
+      bedrooms: [{ name: "Main", beds: { queen: 1 }, sleeps: 2, wardrobe: true }, { name: "Small", beds: {}, tenantBrings: ["BED", "WARDROBE"] }] }];
+    const { homes: [home], refusal } = furnishingReview(spec, "SEMI", undefined, [{ roomCode: null, items: ["Generator"] }]);
+    expect(refusal).toBeNull();
+    expect(home).toMatchObject({ name: "Two bedroom", count: 2, whole: true, sleeps: 4, bathroom: ["Shower"], brings: tenantItems(spec, "SEMI", "A") });
+    expect(home.bedrooms).toEqual([
+      { name: "Main", sleeps: 2, beds: "1 queen", bed: "STAYS", wardrobe: "STAYS" },
+      { name: "Small", sleeps: null, beds: null, bed: "TENANT", wardrobe: "TENANT" }]);
+    for (const item of [...spec[0].otherAmenities, "Generator"]) expect([...home.supplied, ...home.fixed]).toContain(item);
+    // A label the list contradicts is said, and the item that breaks it is still visible.
+    const bare = furnishingReview([{ ...spec[0], tenantBrings: undefined, bedrooms: [{ beds: {} }] }], "UNFURNISHED");
+    expect(bare.refusal).toMatch(/Remove Stove/);
+    expect(bare.homes[0].fixed).toContain("Stove");
+    // Built-in wardrobes stay, so the tenant is not said to bring one.
+    const fitted = furnishingReview([{ ...spec[0], otherAmenities: ["Built-in wardrobes"], bedrooms: [{ beds: {} }] }], "UNFURNISHED");
+    expect(bare.homes[0].bedrooms[0]).toMatchObject({ bed: "TENANT", wardrobe: "TENANT" });
+    expect(fitted.homes[0].bedrooms[0]).toMatchObject({ bed: "TENANT", wardrobe: "BUILT_IN" });
+  });
+  it("lets a supplied item win over an old tenant answer, and does not count built-in wardrobes", () => {
+    const room = { code: "R", bookingMode: "ROOM", beds: {}, otherAmenities: ["Table"], tenantBrings: ["BED", "WARDROBE", "SEATING", "TABLE"] };
+    expect(furnishingInventoryRefusal([room], "SEMI")).toBeNull();
+    expect(tenantItems([room], "SEMI", "R")).toEqual(["Bed", "Wardrobe", "Sofa or chairs"]);
+    expect(furnishingInventoryRefusal([{ ...home(bare)[0], otherAmenities: ["Built-in wardrobes", "Wardrobes"] }], "SEMI")).toMatch(/at least one main item/);
+    expect(tenantItems([{ ...home({ beds: {}, tenantBrings: ["BED"] }, { beds: {}, tenantBrings: ["BED"] })[0], tenantBrings: [] }], "SEMI", "A")).toEqual(["Beds for all bedrooms"]);
   });
   it("looks only at the rooms let by the month", () => {
     const two = [seated(bed)[0], { ...home(bare)[0], code: "B" }];

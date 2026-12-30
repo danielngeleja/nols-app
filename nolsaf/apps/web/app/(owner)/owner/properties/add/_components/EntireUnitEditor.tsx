@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { NightlyPriceDialog } from "./NightlyPriceDialog";
 import { InfoTip } from "./InfoTip";
-import { BedDouble, BedSingle, Banknote, Check, ChevronDown, Copy, DoorClosed, KeyRound, Layers, Minus, Plus, Pencil, Trash2, Users } from "lucide-react";
+import { UnitFloors } from "./UnitFloors";
+import { floorAnswer, floorsAnswered, floorWords } from "@/lib/unitFloors";
+import { SupplyRow, SupplySplit } from "./SupplySplit";
+import split from "./supply-split.module.css";
+import { BedDouble, BedSingle, Banknote, Building2, Check, ChevronDown, Copy, DoorClosed, KeyRound, Layers, Minus, Plus, Pencil, Trash2, Users } from "lucide-react";
 import { RoomPhotoSlots } from "./RoomPhotoSlots";
 import { roomPhotoPending, unitPhotoCoverage, type PhotoArea } from "@/lib/photoAreas";
 import payout from "@/components/owner-payouts/owner-payouts.module.css";
-import { LONG_STAY_BATHROOM_FEATURES, LONG_STAY_BATHROOM_SUPPLIES, LONG_STAY_HOME_FURNISHINGS, LONG_STAY_KITCHEN_APPLIANCES, WATER_HEATER, bedsRequired, declaredGuestCapacity, firstIncompleteBedroomIndex, hasCompleteBedrooms, isLongStaySuppliedFurnishing, furnishingGap, monthlyBathroomItems, monthlyRoomAmenities, type BedKey, type BedroomLayout, type Furnishing } from "@/lib/listingInventory";
+import { LONG_STAY_BATHROOM_FEATURES, LONG_STAY_BATHROOM_SUPPLIES, LONG_STAY_HOME_FURNISHINGS, LONG_STAY_KITCHEN_APPLIANCES, WATER_HEATER, bedsRequired, couldBeFurnished, declaredGuestCapacity, firstIncompleteBedroomIndex, hasCompleteBedrooms, isLongStaySuppliedFurnishing, isMainItem, furnishingGap, monthlyBathroomItems, monthlyRoomAmenities, openBedroomAnswers, supplyAnswers, type BedKey, type BedroomLayout, type Furnishing, type SupplyKey } from "@/lib/listingInventory";
 
 const BED_TYPES: Array<{ key: BedKey; label: string; size: string }> = [
   { key: "twin", label: "Twin", size: "99 × 191 cm" },
@@ -75,14 +79,18 @@ export function EntireUnitEditor({
   roomType, bedrooms, setBedrooms,
   roomDescription, setRoomDescription, bathItems, setBathItems,
   otherAmenities, setOtherAmenities, otherAmenitiesText, setOtherAmenitiesText,
+  tenantBrings, setTenantBrings,
   roomImages, roomPhotoAreas, setRoomPhotoArea, onPickRoomImages, setRoomImages, roomImageSaved, setRoomImageSaved,
   roomImageUploading, setRoomImageUploading, pricePerNight, setPricePerNight,
   commissionPercent,
   pricingMode, setPricingMode, includedGuests, setIncludedGuests, extraGuestFee, setExtraGuestFee,
   addRoomType, editingRoomIndex, onEditRoom, onRemoveRoom, onCancelRoomEdit,
   definedRooms, bathOptions, sharedOptions, monthly = false, furnishing = null,
-  showSavedLayouts = true,
+  showSavedLayouts = true, totalFloors = 1, roomFloors = [], roomFloorDistribution = {}, onFloors,
 }: {
+  /** Floors in the building; the floor is asked from two up. */
+  totalFloors?: number; roomFloors?: number[]; roomFloorDistribution?: Record<number, number>;
+  onFloors?: (floors: number[], spread: Record<number, number>) => void;
   /** Separate units: several unit types, each with its own count of identical units. */
   unitsMode?: boolean;
   /** Property type, used to suggest a name such as "2-bedroom apartment". */
@@ -96,6 +104,8 @@ export function EntireUnitEditor({
   bathItems: string[]; setBathItems: (value: string[]) => void;
   otherAmenities: string[]; setOtherAmenities: (value: string[]) => void;
   otherAmenitiesText: string; setOtherAmenitiesText: (value: string) => void;
+  /** Semi-furnished: the main items the tenant brings, bedrooms aside. */
+  tenantBrings: SupplyKey[]; setTenantBrings: (value: SupplyKey[]) => void;
   roomImages: string[]; onPickRoomImages: (files: FileList, area?: PhotoArea) => void;
   roomPhotoAreas: Record<string, PhotoArea>; setRoomPhotoArea: (src: string, area: PhotoArea) => void;
   setRoomImages: (updater: (prev: string[]) => string[]) => void;
@@ -124,6 +134,7 @@ export function EntireUnitEditor({
   const people = monthly ? "people" : "guests";
   const kitchenChoices = monthly ? HOME_KITCHEN_CHOICES : KITCHEN_CHOICES;
   const unfurnished = monthly && furnishing === "UNFURNISHED";
+  const semi = monthly && furnishing === "SEMI";
   const kitchenEquipment = KITCHEN_EQUIPMENT.filter(item => item !== "Cooking allowed");
   const suppliedFurnishings = Array.from(new Set([
     ...LONG_STAY_HOME_FURNISHINGS,
@@ -134,9 +145,14 @@ export function EntireUnitEditor({
     if (kitchenType && !otherAmenities.includes("Cooking allowed")) setOtherAmenities([...otherAmenities, "Cooking allowed"]);
   }, [kitchenType, otherAmenities, setOtherAmenities]);
   const requireBeds = !monthly || bedsRequired(furnishing);
-  const furnishingNeed = monthly ? furnishingGap({ bookingMode: "ENTIRE_UNIT", bedrooms: unfurnished ? [] : bedrooms, otherAmenities: [...otherAmenities, ...otherAmenitiesText.split(",")] }, furnishing) : null;
-  const incompleteBedroom = firstIncompleteBedroomIndex(bedrooms, requireBeds);
-  const completedBedrooms = bedrooms.filter((bedroom) => firstIncompleteBedroomIndex([bedroom], requireBeds) === -1).length;
+  const layout = { bookingMode: "ENTIRE_UNIT", bedrooms: unfurnished ? [] : bedrooms, tenantBrings, otherAmenities: [...otherAmenities, ...otherAmenitiesText.split(",")] };
+  const furnishingNeed = monthly ? furnishingGap(layout, furnishing) : null;
+  // The shared main items, counted for the drawer: bedrooms answer for themselves.
+  const sharedAnswers = semi ? supplyAnswers(layout).filter(answer => answer.bedroom == null) : [];
+  const sharedOpen = sharedAnswers.filter(answer => !answer.stays && !answer.brings).length;
+  const otherSupplied = semi ? suppliedFurnishings.filter(item => !isMainItem(item) || (item === "Oven" && otherAmenities.includes("Stove"))) : suppliedFurnishings;
+  const incompleteBedroom = firstIncompleteBedroomIndex(bedrooms, requireBeds, semi);
+  const completedBedrooms = bedrooms.filter((bedroom) => firstIncompleteBedroomIndex([bedroom], requireBeds, semi) === -1).length;
   const bedroomsComplete = bedrooms.length > 0 && completedBedrooms === bedrooms.length;
   const selectedBedroomIndex = Math.max(0, Math.min(openBedroom, bedrooms.length - 1));
   const selectedBedroom = bedrooms[selectedBedroomIndex];
@@ -145,7 +161,8 @@ export function EntireUnitEditor({
   const unitCount = Number(roomsCount) || 0;
   const photosUploading = monthly && roomImages.some((src, index) => roomPhotoPending(src, roomImageUploading[index]));
   const photosReady = monthly ? !photosUploading && unitPhotoCoverage(roomImages, roomPhotoAreas, roomImageUploading).ready : roomImages.length >= 3;
-  const canSave = roomType.trim().length > 0 && hasCompleteBedrooms(bedrooms, requireBeds) && !furnishingNeed && photosReady && (monthly || (Number(pricePerNight) >= 5000 && pricingComplete)) && (!unitsMode || unitCount >= 1);
+  const floorsOk = floorsAnswered({ units: unitsMode, count: unitCount, total: totalFloors, floors: roomFloors, spread: roomFloorDistribution });
+  const canSave = floorsOk && roomType.trim().length > 0 && hasCompleteBedrooms(bedrooms, requireBeds, semi) && !furnishingNeed && photosReady && (monthly || (Number(pricePerNight) >= 5000 && pricingComplete)) && (!unitsMode || unitCount >= 1);
   // Entire place: one unit, so the form closes once it is saved. Separate units:
   // the form stays open for the next unit type.
   const hasSavedUnit = !unitsMode && definedRooms.length > 0 && editingRoomIndex === null;
@@ -205,17 +222,19 @@ export function EntireUnitEditor({
   // Same as previous: copy the amenities of the last saved unit type.
   const previousUnit = unitsMode ? definedRooms.filter((_, index) => index !== editingRoomIndex).at(-1) : undefined;
   // What the lists held before copying, so Undo copy puts them back exactly.
-  const [copySnapshot, setCopySnapshot] = useState<{ other: string[]; bath: string[]; text: string } | null>(null);
+  const [copySnapshot, setCopySnapshot] = useState<{ other: string[]; bath: string[]; text: string; brings: SupplyKey[] } | null>(null);
   useEffect(() => { setCopySnapshot(null); }, [definedRooms.length, editingRoomIndex]);
   const undoCopy = () => {
     if (!copySnapshot) return;
     setOtherAmenities(copySnapshot.other);
     setBathItems(copySnapshot.bath);
     setOtherAmenitiesText(copySnapshot.text);
+    setTenantBrings(copySnapshot.brings);
     setCopySnapshot(null);
   };
   const copyFrom = (unit: any) => {
-    setCopySnapshot({ other: otherAmenities, bath: bathItems, text: otherAmenitiesText });
+    setCopySnapshot({ other: otherAmenities, bath: bathItems, text: otherAmenitiesText, brings: tenantBrings });
+    if (semi) setTenantBrings(Array.isArray(unit?.tenantBrings) ? unit.tenantBrings : []);
     const known = new Set([...UNIT_AMENITY_ITEMS, ...sharedOptions]);
     const amenities: string[] = Array.isArray(unit?.otherAmenities) ? unit.otherAmenities : [];
     const saved = monthly ? monthlyRoomAmenities(amenities, unfurnished) : amenities;
@@ -329,6 +348,7 @@ export function EntireUnitEditor({
     !pendingBedroom.name.trim() ? "A name" : null,
     requireBeds && !BED_TYPES.some(bed => Number(pendingBedroom.beds[bed.key]) > 0) ? "A bed" : null,
     !(Number(pendingBedroom.sleeps) > 0) ? "How many people" : null,
+    ...(semi ? openBedroomAnswers(pendingBedroom).map(key => key === "BED" ? pendingBedroom.bedStays ? "Which bed" : "Bed: stays or not" : "Wardrobe: stays or not") : []),
   ].filter((need): need is string => Boolean(need)) : [];
 
   const capacityField = selectedBedroom && (
@@ -363,8 +383,8 @@ export function EntireUnitEditor({
           {bedrooms.map((bedroom, index) => {
             const bedsCount = unfurnished ? 0 : BED_TYPES.reduce((sum, bed) => sum + (Number(bedroom.beds[bed.key]) || 0), 0);
             const declared = Number.isInteger(Number(bedroom.sleeps)) && Number(bedroom.sleeps) > 0 ? Number(bedroom.sleeps) : 0;
-            const ready = bedroom.name.trim() && (!requireBeds || bedsCount > 0) && declared > 0;
-            const status = !bedroom.name.trim() ? "Name needed" : requireBeds && !bedsCount ? "Add a bed" : !declared ? "Set capacity" : unfurnished ? `Up to ${declared} ${people}` : bedsCount ? `${bedsCount} ${bedsCount === 1 ? "bed" : "beds"} · up to ${declared} ${people}` : `No bed supplied · up to ${declared} ${people}`;
+            const ready = firstIncompleteBedroomIndex([bedroom], requireBeds, semi) === -1;
+            const status = !bedroom.name.trim() ? "Name needed" : requireBeds && !bedsCount ? "Add a bed" : !declared ? "Set capacity" : semi && openBedroomAnswers(bedroom).length ? "Stays or not?" : unfurnished ? `Up to ${declared} ${people}` : bedsCount ? `${bedsCount} ${bedsCount === 1 ? "bed" : "beds"} · up to ${declared} ${people}` : `No bed supplied · up to ${declared} ${people}`;
             if (monthly) return (
               <button key={index} type="button" className={payout.stop} aria-pressed={selectedBedroomIndex === index}
                 aria-controls="long-stay-bedroom-details" data-on={ready || undefined} onClick={() => setOpenBedroom(index)}>
@@ -397,8 +417,16 @@ export function EntireUnitEditor({
             <input id={`bedroom-${selectedBedroomIndex}`} className="ap-unit-bedroom-name-input" value={selectedBedroom.name} onChange={(event) => updateBedroom(selectedBedroomIndex, { ...selectedBedroom, name: event.target.value })} placeholder={`Bedroom ${selectedBedroomIndex + 1}`} />
           </div>
           {monthly && capacityField}
-          {!unfurnished && <>
-          <span className="ap-label ap-bedroom-beds-label">Beds in this bedroom</span>
+          {semi && <div className={`${split.rows} ${split.bedroom}`}>
+            <SupplyRow item="BED" whole name={selectedBedroomName} value={selectedBedroom.tenantBrings?.includes("BED") ? "BRINGS" : selectedBedroom.bedStays || BED_TYPES.some(({ key }) => Number(selectedBedroom.beds[key]) > 0) ? "STAYS" : null}
+              onChange={value => updateBedroom(selectedBedroomIndex, value === "STAYS"
+                ? { ...selectedBedroom, bedStays: true, tenantBrings: selectedBedroom.tenantBrings?.filter(key => key !== "BED") }
+                : { ...selectedBedroom, bedStays: false, beds: { twin: 0, full: 0, queen: 0, king: 0 }, tenantBrings: [...(selectedBedroom.tenantBrings ?? []).filter(key => key !== "BED"), "BED"] })} />
+            <SupplyRow item="WARDROBE" whole name={selectedBedroomName} value={selectedBedroom.wardrobe ? "STAYS" : selectedBedroom.tenantBrings?.includes("WARDROBE") ? "BRINGS" : null}
+              onChange={value => updateBedroom(selectedBedroomIndex, { ...selectedBedroom, wardrobe: value === "STAYS", tenantBrings: [...(selectedBedroom.tenantBrings ?? []).filter(key => key !== "WARDROBE"), ...(value === "BRINGS" ? ["WARDROBE" as const] : [])] })} />
+          </div>}
+          {!unfurnished && (!semi || (!selectedBedroom.tenantBrings?.includes("BED") && (selectedBedroom.bedStays || BED_TYPES.some(({ key }) => Number(selectedBedroom.beds[key]) > 0)))) && <>
+          <span className="ap-label ap-bedroom-beds-label">{semi ? "Which bed stays?" : "Beds in this bedroom"}</span>
           <div className="ap-beds">{BED_TYPES.map(({ key, label, size }) => {
             const BedIcon = key === "twin" ? BedSingle : BedDouble;
             const bedCount = Number(selectedBedroom.beds[key]) || 0;
@@ -444,11 +472,12 @@ export function EntireUnitEditor({
       </header>
       {unitNameFields}
     </section>}
+    {totalFloors > 1 && onFloors ? <UnitFloors units={unitsMode} count={unitCount} total={totalFloors} name={unitName} floors={roomFloors} spread={roomFloorDistribution} onChange={onFloors} /> : null}
     <section className="ap-card">
       <header className="ap-card-head">
         <span className="ap-card-head-no">{n(1)}</span>
         <div className="ap-card-head-copy">
-        <h3 className="ap-card-title">{unitsMode ? `Bedrooms in each ${unitName}` : requireBeds ? "Bedrooms and supplied beds" : "Bedrooms and capacity"}</h3>
+        <h3 className="ap-card-title">{unitsMode ? `Bedrooms in each ${unitName}` : requireBeds ? "Bedrooms and supplied beds" : semi ? "Bedrooms, and what stays in them" : "Bedrooms and capacity"}</h3>
         <p className="ap-card-sub">{unitsMode ? unitCount > 1 ? `Set them once. All ${unitCount} units of this layout get the same bedrooms.` : `Set the bedrooms of this unit. One ${monthly ? "lease" : "booking"} includes all of them.`
           : `One ${monthly ? "lease" : "booking"} includes every bedroom in this ${roomType || "place"}.`}</p>
         </div>
@@ -486,13 +515,18 @@ export function EntireUnitEditor({
           <FeatureDrawer title="Kitchen" summary={kitchenChoices.find(choice => choice.value === kitchenType)?.label ?? kitchenType} initiallyOpen>
             {kitchenOptions}
           </FeatureDrawer>
+          {semi && <FeatureDrawer title="Stays, or tenant brings?" initiallyOpen summary={sharedOpen ? `${sharedOpen} to answer` : `${sharedAnswers.filter(answer => answer.stays).length} stay, ${sharedAnswers.filter(answer => answer.brings).length} to bring`}>
+            <SupplySplit keys={kitchenType ? ["SEATING", "TABLE", "COOKING", "FRIDGE"] : ["SEATING", "TABLE"]} whole name={unitName}
+              items={otherAmenities} setItems={setOtherAmenities} text={otherAmenitiesText} setText={setOtherAmenitiesText} brings={tenantBrings} setBrings={setTenantBrings} />
+            {!furnishingNeed && couldBeFurnished(layout) && <p className={split.said} role="status"><Check aria-hidden />Everything stays, so you can list this home as Furnished in Listing setup.</p>}
+          </FeatureDrawer>}
           {renderDrawer("Rooms and outdoor spaces", HOME_SPACES, otherAmenities, setOtherAmenities)}
           {renderDrawer("Fixed fittings", kitchenType ? [...FIXED_FITTINGS, ...KITCHEN_FIXTURES] : FIXED_FITTINGS, otherAmenities, setOtherAmenities)}
           {renderDrawer("Bathroom features", LONG_STAY_BATHROOM_FEATURES, bathItems, setBathItems)}
           {HOME_GROUPS.map(group => renderDrawer(group.title, group.items, otherAmenities, setOtherAmenities, group.hint))}
           {!unfurnished && (
-            <FeatureDrawer title="Supplied furniture and appliances" summary={furnishingNeed ? `Needs ${furnishingNeed.needs}` : `${featureCount(suppliedFurnishings, otherAmenities) + featureCount(LONG_STAY_BATHROOM_SUPPLIES, bathItems)} selected`}>
-              {renderChecks(suppliedFurnishings, otherAmenities, setOtherAmenities, "Supplied furniture and appliances")}
+            <FeatureDrawer title={semi ? "Other things that stay" : "Supplied furniture and appliances"} summary={!semi && furnishingNeed ? `Needs ${furnishingNeed.needs}` : `${featureCount(otherSupplied, otherAmenities) + featureCount(LONG_STAY_BATHROOM_SUPPLIES, bathItems)} selected`}>
+              {renderChecks(otherSupplied, otherAmenities, setOtherAmenities, semi ? "Other things that stay" : "Supplied furniture and appliances")}
               {renderGroup("Bathroom items", LONG_STAY_BATHROOM_SUPPLIES, bathItems, setBathItems)}
             </FeatureDrawer>
           )}
@@ -550,9 +584,10 @@ export function EntireUnitEditor({
               : guestCapacity > 0 ? `Same price for up to ${guestCapacity} guests` : "Same price for every booking";
           const finishChecks = [
             ...(unitsMode ? [{ label: "Unit type and count", done: roomType.trim().length > 0 && unitCount >= 1 }] : []),
-            { label: requireBeds ? "Bedrooms and beds" : "Bedrooms and capacity", done: hasCompleteBedrooms(bedrooms, requireBeds) },
+            ...(totalFloors > 1 ? [{ label: unitsMode && unitCount > 1 ? "Floor of every unit" : "Its floor", done: floorsOk }] : []),
+            { label: requireBeds ? "Bedrooms and beds" : "Bedrooms and capacity", done: hasCompleteBedrooms(bedrooms, requireBeds, semi) },
             { label: monthly ? "2 photos in each required area" : "3 photos", done: photosReady },
-            ...(monthly && (furnishing === "SEMI" || furnishing === "FURNISHED") ? [{ label: furnishing === "SEMI" ? "Something supplied" : "Seating, and a stove if there is a kitchen", done: !furnishingNeed }] : []),
+            ...(monthly && (furnishing === "SEMI" || furnishing === "FURNISHED") ? [{ label: furnishing === "SEMI" ? "Stays or tenant brings, for each item" : "Seating, and a stove if there is a kitchen", done: !furnishingNeed }] : []),
             ...(!monthly ? [
               { label: "Nightly price", done: priceSet },
               { label: "Guest pricing", done: pricingComplete },
@@ -647,6 +682,7 @@ export function EntireUnitEditor({
             <div className="ap-saved-unit-facts">
               <span><BedDouble className="h-3.5 w-3.5" aria-hidden />{bedroomCount} bedroom{bedroomCount === 1 ? "" : "s"}</span>
               <span><Users className="h-3.5 w-3.5" aria-hidden />Sleeps {unit.maxGuestsPerUnit || "?"}</span>
+              {totalFloors > 1 ? (() => { const { floors, whole } = floorAnswer(unit, totalFloors); return <span><Building2 className="h-3.5 w-3.5" aria-hidden />{whole ? "Whole building" : floorWords(floors) || "Floor not set"}</span>; })() : null}
               {monthly ? null : <span className="is-price"><Banknote className="h-3.5 w-3.5" aria-hidden />TZS {nightly.toLocaleString("en-US")}<small>/night{unitsMode ? " each" : ""}</small></span>}
               {!monthly && extraFee ? <span>Covers {unit.includedGuests}, +TZS {Number(unit.extraGuestFee).toLocaleString("en-US")} per extra guest</span> : null}
             </div>

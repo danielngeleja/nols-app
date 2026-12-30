@@ -1,28 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowRight,
-  BedDouble,
-  BookOpen,
-  Building2,
-  CalendarDays,
-  Check,
-  ChevronDown,
-  Clock3,
-  CreditCard,
-  DoorOpen,
-  FileText,
-  KeyRound,
-  LayoutGrid,
-  LifeBuoy,
-  Search,
-  ShieldCheck,
-  Sparkles,
-  Wallet,
-  X,
+  ArrowRight, BookOpen, Building2, Check, ChevronDown, Clock3, CreditCard, DoorOpen, FileText,
+  KeyRound, LayoutGrid, LifeBuoy, Lightbulb, Search, ShieldCheck, Sparkles, Wallet, X,
 } from "lucide-react";
+import { StepLine } from "@/components/account-security/parts";
+import pay from "@/components/owner-payouts/owner-payouts.module.css";
+import css from "./guide.module.css";
 
 /**
  * Owner guide: the handbook for running a property on NoLSAF. Support answers
@@ -44,12 +30,12 @@ type Guide = {
   cta: string;
 };
 
-const CHAPTERS: { key: ChapterKey; label: string; blurb: string; Icon: typeof BookOpen }[] = [
-  { key: "start", label: "Getting started", blurb: "List a property and get it live", Icon: Sparkles },
-  { key: "desk", label: "Front desk", blurb: "Arrivals, codes and departures", Icon: DoorOpen },
-  { key: "rooms", label: "Rooms and availability", blurb: "Floors, blocks and the calendar", Icon: LayoutGrid },
-  { key: "money", label: "Money", blurb: "Payouts, fees and receipts", Icon: Wallet },
-  { key: "account", label: "Account and safety", blurb: "Payout account and policies", Icon: ShieldCheck },
+const CHAPTERS: { key: ChapterKey; label: string; Icon: typeof BookOpen }[] = [
+  { key: "start", label: "Getting started", Icon: Sparkles },
+  { key: "desk", label: "Front desk", Icon: DoorOpen },
+  { key: "rooms", label: "Rooms and availability", Icon: LayoutGrid },
+  { key: "money", label: "Money", Icon: Wallet },
+  { key: "account", label: "Account and safety", Icon: ShieldCheck },
 ];
 
 const GUIDES: Guide[] = [
@@ -129,7 +115,7 @@ const GUIDES: Guide[] = [
     steps: [
       "On Check in a guest, tap Guest lost their code?",
       "Pick the arriving guest from the list",
-      "Press Send code to guest. It goes by SMS to the phone on the booking",
+      "Press Send the code. It goes by SMS to the phone on the booking",
       "Ask the guest to read the code to you, then check them in as usual",
     ],
     tip: "If the guest's phone matches yours, or no phone works, the request goes to the NoLSAF team, who confirm the guest and tell you the outcome.",
@@ -332,22 +318,23 @@ const GUIDES: Guide[] = [
   },
 ];
 
+/** Green is done or yours, amber waits, blue is moving, red is stopped, grey is closed. */
 const BOOKING_STATUSES = [
-  { label: "Awaiting arrival", dot: "bg-amber-500", body: "Paid and confirmed. The guest has not checked in yet." },
-  { label: "Checked in", dot: "bg-emerald-500", body: "Confirmed with the guest's code. The guest is in house." },
-  { label: "Checked out", dot: "bg-slate-500", body: "The stay is closed." },
-  { label: "Cancelled", dot: "bg-rose-500", body: "The booking was cancelled and cannot be checked in." },
+  { label: "Awaiting arrival", dot: "#c4703f", body: "Paid and confirmed. The guest has not checked in yet." },
+  { label: "Checked in", dot: "#02665e", body: "Confirmed with the guest's code. The guest is in house." },
+  { label: "Checked out", dot: "#8fa29c", body: "The stay is closed." },
+  { label: "Cancelled", dot: "#a03a26", body: "The booking was cancelled and cannot be checked in." },
 ];
 
 const PAYOUT_STATUSES = [
-  { label: "Being checked", body: "The code was checked, and the guest's payment is being confirmed." },
-  { label: "Waiting", body: "Waiting on the guest payment, the guest check-in alert or your payout account." },
-  { label: "Ready", body: "Tap Withdraw." },
-  { label: "On its way", body: "Withdrawn and on its way to your account." },
-  { label: "Under review", body: "With the NoLSAF payments team for a quick check." },
-  { label: "On hold", body: "Paused while something is checked. The reason is shown." },
-  { label: "Paid", body: "Sent. Your receipt is ready." },
-  { label: "Settled", body: "Used in full to cover an earlier refund. Nothing was sent." },
+  { label: "Being checked", dot: "#2b7389", body: "The code was checked, and the guest's payment is being confirmed." },
+  { label: "Waiting", dot: "#c4703f", body: "Waiting on the guest payment, the guest check-in alert or your payout account." },
+  { label: "Ready", dot: "#7fc4ae", body: "Tap Withdraw." },
+  { label: "On its way", dot: "#2b7389", body: "Withdrawn and on its way to your account." },
+  { label: "Under review", dot: "#2b7389", body: "With the NoLSAF payments team for a quick check." },
+  { label: "On hold", dot: "#a03a26", body: "Paused while something is checked. The reason is shown." },
+  { label: "Paid", dot: "#02665e", body: "Sent. Your receipt is ready." },
+  { label: "Settled", dot: "#8fa29c", body: "Used in full to cover an earlier refund. Nothing was sent." },
 ];
 
 const RULES = [
@@ -369,254 +356,124 @@ const GLOSSARY = [
   { term: "Folio", body: "The guest's bill in NRMS: room, extras and payments." },
 ];
 
+const JOURNEY = [
+  { name: "List your property", text: "Rooms, prices, photos", href: "/owner/properties/add", Icon: Building2 },
+  { name: "Get approved", text: "1 to 2 business days", href: "/owner/properties/pending", Icon: Check },
+  { name: "Check guests in", text: "With their code", href: "/owner/bookings/validate", Icon: DoorOpen },
+  { name: "Get paid", text: "Withdraw when ready", href: "/owner/payouts", Icon: Wallet },
+];
+const TABS = [{ key: "all" as const, label: "All guides", Icon: BookOpen }, ...CHAPTERS];
+/** Every word must be there, in any order. Guides with more of the words in their title come first. */
+const has = (text: string, q: string) => q.split(/\s+/).every((word) => text.toLowerCase().includes(word));
+const find = (q: string) => {
+  const inTitle = (guide: Guide) => q.split(/\s+/).filter((word) => guide.title.toLowerCase().includes(word)).length;
+  return GUIDES.filter((guide) => has(`${guide.title} ${guide.summary} ${guide.steps.join(" ")} ${guide.tip ?? ""}`, q)).sort((a, b) => inTitle(b) - inTitle(a));
+};
+
+function States({ title, rows }: { title: string; rows: { label: string; dot: string; body: string }[] }) {
+  return (
+    <section aria-label={title}>
+      <h2>{title}</h2>
+      <div className={css.states}><table><tbody>
+        {rows.map((s) => <tr key={s.label}><th scope="row" style={{ "--dot": s.dot } as React.CSSProperties}>{s.label}</th><td>{s.body}</td></tr>)}
+      </tbody></table></div>
+    </section>
+  );
+}
+
 export default function OwnerDocsPage() {
   const [query, setQuery] = useState("");
   const [chapter, setChapter] = useState<ChapterKey | "all">("all");
   const [open, setOpen] = useState<string | null>("check-in");
+  const tabs = useRef<HTMLElement>(null);
+  // On a phone the row is wider than the screen, so the chosen chapter is brought into view.
+  useEffect(() => {
+    const row = tabs.current, on = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (row && on) row.scrollLeft = on.offsetLeft - row.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
+  }, [chapter]);
 
   const q = query.trim().toLowerCase();
-  const matches = useMemo(
-    () =>
-      GUIDES.filter((guide) => (chapter === "all" || guide.chapter === chapter) &&
-        (!q || `${guide.title} ${guide.summary} ${guide.steps.join(" ")} ${guide.tip ?? ""}`.toLowerCase().includes(q))),
-    [chapter, q],
-  );
-  const glossary = GLOSSARY.filter((g) => !q || `${g.term} ${g.body}`.toLowerCase().includes(q));
-  const totalMinutes = GUIDES.reduce((sum, guide) => sum + guide.minutes, 0);
+  // A search looks through every chapter and opens the best answer.
+  const search = (text: string) => {
+    const next = text.trim().toLowerCase();
+    setQuery(text);
+    setChapter("all");
+    setOpen(next ? find(next)[0]?.id ?? null : null);
+  };
+  const matches = (q ? find(q) : GUIDES).filter((guide) => chapter === "all" || guide.chapter === chapter);
+  const glossary = GLOSSARY.filter((g) => !q || has(`${g.term} ${g.body}`, q));
 
   return (
-    <div id="owner-guide" className="w-full min-w-0 space-y-6 px-3 pb-12 sm:px-5 lg:px-6">
-      <style>{`:where(#owner-guide, #owner-guide *) { box-sizing: border-box; }`}</style>
+    <div className={css.page}>
+      <div className={pay.card}>
+        <header className={css.head}>
+          <div><h1>Owner guide</h1><p>Every job, step by step. {GUIDES.length} short guides.</p></div>
+          <label className={css.search}>
+            <Search aria-hidden />
+            <input value={query} onChange={(e) => search(e.target.value)} placeholder="Try: lost code, withdraw, block a room" aria-label="Search the owner guide" />
+            {query && <button type="button" onClick={() => search("")} aria-label="Clear search"><X aria-hidden /></button>}
+          </label>
+        </header>
+        {!q && <StepLine label="From listing to getting paid" steps={JOURNEY} />}
 
-      {/* Header band */}
-      <header className="overflow-hidden rounded-lg bg-[#012a26] text-white">
-        <div className="grid gap-6 px-5 pb-6 pt-6 sm:px-8 sm:pt-7 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] lg:items-end">
-          <div>
-            <p className="m-0 flex items-center gap-2 text-[11px] font-bold text-[#5eead4]">
-              <BookOpen className="h-3.5 w-3.5" aria-hidden /> Owner guide
-            </p>
-            <h1 className="m-0 mt-2 text-[28px] font-bold leading-tight tracking-tight text-white sm:text-[34px]">Run your property on NoLSAF</h1>
-            <p className="m-0 mt-2 max-w-xl text-sm leading-6 text-white/60">
-              Step by step guides for every job, from listing a property to checking guests in and getting paid. {GUIDES.length} guides, about {totalMinutes} minutes in all.
-            </p>
-            <label className="relative mt-5 block max-w-xl">
-              <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40" aria-hidden />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search the guide: lost code, withdraw, block a room"
-                aria-label="Search the owner guide"
-                className="h-12 w-full rounded-lg border border-solid border-white/15 bg-white/[0.07] pl-11 pr-11 text-sm text-white outline-none placeholder:text-white/40 focus:border-[#5eead4]/60 focus:bg-white/[0.1]"
-              />
-              {query && (
-                <button type="button" onClick={() => setQuery("")} aria-label="Clear search" className="absolute right-3 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full border-0 bg-white/10 text-white/70 hover:bg-white/20">
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </label>
-          </div>
-
-          {/* The owner journey */}
-          <ol className="m-0 grid list-none grid-cols-2 gap-2 p-0">
-            {[
-              { n: 1, label: "List your property", href: "/owner/properties/add", Icon: Building2 },
-              { n: 2, label: "Get approved", href: "/owner/properties/pending", Icon: Check },
-              { n: 3, label: "Check guests in", href: "/owner/bookings/validate", Icon: DoorOpen },
-              { n: 4, label: "Get paid", href: "/owner/payouts", Icon: Wallet },
-            ].map((step) => (
-              <li key={step.n}>
-                <Link href={step.href} className="group flex h-full items-center gap-3 rounded-lg bg-white/[0.05] px-3.5 py-3 no-underline ring-1 ring-inset ring-white/10 transition hover:bg-white/[0.1]">
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-[#5eead4] text-[#012a26]"><step.Icon className="h-4 w-4" aria-hidden /></span>
-                  <span className="min-w-0">
-                    <span className="block text-[11px] font-bold text-white/45">Step {step.n}</span>
-                    <span className="block truncate text-sm font-semibold text-white">{step.label}</span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ol>
-        </div>
-      </header>
-
-      <div className="grid gap-6 lg:grid-cols-[230px_minmax(0,1fr)] lg:items-start">
-        {/* Chapters */}
-        <nav aria-label="Guide chapters" className="lg:sticky lg:top-24">
-          <ul className="m-0 flex list-none gap-2 overflow-x-auto p-0 lg:flex-col lg:gap-1 lg:overflow-visible">
-            {[{ key: "all" as const, label: "All guides", blurb: `${GUIDES.length} guides`, Icon: BookOpen }, ...CHAPTERS].map((c) => {
-              const active = chapter === c.key;
-              const count = c.key === "all" ? GUIDES.length : GUIDES.filter((g) => g.chapter === c.key).length;
-              return (
-                <li key={c.key} className="shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setChapter(c.key)}
-                    aria-pressed={active}
-                    className={`flex w-full items-center gap-3 rounded-md border border-solid px-3 py-2.5 text-left transition ${active ? "border-[#02665e]/30 bg-emerald-50 text-[#02665e]" : "border-transparent bg-transparent text-slate-600 hover:bg-white hover:text-slate-900"}`}
-                  >
-                    <c.Icon className={`h-4 w-4 shrink-0 ${active ? "text-[#02665e]" : "text-slate-400"}`} aria-hidden />
-                    <span className="min-w-0 flex-1">
-                      <span className="block whitespace-nowrap text-sm font-semibold">{c.label}</span>
-                      <span className="hidden truncate text-[11px] text-slate-400 lg:block">{c.blurb}</span>
-                    </span>
-                    <span className={`shrink-0 rounded-full px-1.5 text-[11px] font-bold tabular-nums ${active ? "bg-[#02665e] text-white" : "bg-slate-100 text-slate-500"}`}>{count}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+        <nav ref={tabs} className={css.tabs} aria-label="Guide chapters">
+          {TABS.map(({ key, label, Icon }) => {
+            const count = (q ? find(q) : GUIDES).filter((g) => key === "all" || g.chapter === key).length;
+            return <button key={key} type="button" aria-pressed={chapter === key} onClick={() => setChapter(key)}><Icon aria-hidden />{label}<small>{count}</small></button>;
+          })}
         </nav>
 
-        <div className="min-w-0 space-y-6">
-          {/* Guides */}
-          <section aria-label="Guides" className="space-y-2.5">
-            {matches.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-slate-300 bg-white px-5 py-8 text-center">
-                <p className="m-0 text-sm font-bold text-slate-900">No guide matches &ldquo;{query}&rdquo;</p>
-                <p className="m-0 mt-1 text-xs text-slate-500">Try another word, or ask the NoLSAF team.</p>
-                <Link href="/owner/support" className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-md bg-[#02665e] px-4 text-xs font-bold text-white no-underline hover:bg-[#014d47]">
-                  <LifeBuoy className="h-3.5 w-3.5" aria-hidden /> Get help
-                </Link>
-              </div>
-            ) : (
-              matches.map((guide) => {
-                const expanded = open === guide.id || Boolean(q);
-                const chapterMeta = CHAPTERS.find((c) => c.key === guide.chapter)!;
+        {matches.length === 0 ? (
+          <div className={css.none} role="status">
+            <h2>{q ? <>No guide matches &ldquo;{query.trim()}&rdquo;{chapter === "all" ? "" : " here"}</> : "No guides here"}</h2>
+            <p>Try another word, or ask the NoLSAF team.</p>
+            <Link href="/owner/support" className={pay.go}><LifeBuoy aria-hidden />Get help</Link>
+          </div>
+        ) : CHAPTERS.filter(({ key }) => matches.some((guide) => guide.chapter === key)).map(({ key, label, Icon }) => (
+          <section key={key} className={css.chapter} aria-label={label}>
+            {chapter === "all" && <h2>{label}</h2>}
+            <ul>
+              {matches.filter((guide) => guide.chapter === key).map((guide) => {
+                const expanded = open === guide.id;
                 return (
-                  <article key={guide.id} className={`overflow-hidden rounded-lg border border-solid bg-white transition ${expanded ? "border-[#02665e]/30 shadow-[0_14px_35px_-28px_rgba(1,42,38,0.6)]" : "border-slate-200"}`}>
-                    <button
-                      type="button"
-                      onClick={() => setOpen(expanded && !q ? null : guide.id)}
-                      aria-expanded={expanded}
-                      className="flex w-full items-center gap-4 border-0 bg-transparent px-4 py-4 text-left sm:px-5"
-                    >
-                      <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-md ${expanded ? "bg-[#012a26] text-[#5eead4]" : "bg-slate-100 text-slate-600"}`}>
-                        <chapterMeta.Icon className="h-5 w-5" aria-hidden />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[15px] font-bold text-slate-900">{guide.title}</span>
-                        <span className="mt-0.5 block text-xs leading-5 text-slate-500">{guide.summary}</span>
-                      </span>
-                      <span className="hidden shrink-0 items-center gap-1 text-[11px] font-semibold text-slate-400 sm:inline-flex"><Clock3 className="h-3 w-3" aria-hidden />{guide.minutes} min</span>
-                      <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${expanded ? "rotate-180" : ""}`} aria-hidden />
+                  <li key={guide.id}>
+                    <button type="button" className={css.guide} aria-expanded={expanded} onClick={() => setOpen(expanded ? null : guide.id)}>
+                      <i aria-hidden><Icon /></i><b>{guide.title}</b><span>{guide.summary}</span><small>{guide.minutes} min</small><ChevronDown aria-hidden />
                     </button>
                     {expanded && (
-                      <div className="border-0 border-t border-solid border-slate-100 px-4 pb-5 pt-4 sm:px-5 sm:pl-[84px]">
-                        <ol className="m-0 list-none space-y-2.5 p-0">
-                          {guide.steps.map((step, index) => (
-                            <li key={index} className="flex gap-3">
-                              <span className="mt-px grid h-6 w-6 shrink-0 place-items-center rounded-full bg-emerald-50 text-[11px] font-bold text-[#02665e] ring-1 ring-inset ring-emerald-200">{index + 1}</span>
-                              <span className="text-sm leading-6 text-slate-700">{step}</span>
-                            </li>
-                          ))}
-                        </ol>
-                        {guide.tip && (
-                          <p className="m-0 mt-4 flex items-start gap-2 rounded-md bg-amber-50/70 px-3.5 py-2.5 text-xs leading-5 text-amber-900 ring-1 ring-inset ring-amber-200">
-                            <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
-                            {guide.tip}
-                          </p>
-                        )}
-                        <Link href={guide.href} className="mt-4 inline-flex h-10 items-center gap-2 rounded-md bg-[#012a26] px-4 text-sm font-bold text-white no-underline transition hover:bg-[#033a34]">
-                          {guide.cta} <ArrowRight className="h-4 w-4 text-[#5eead4]" aria-hidden />
-                        </Link>
+                      <div className={css.open}>
+                        <ol>{guide.steps.map((step) => <li key={step}>{step}</li>)}</ol>
+                        <aside>
+                          {guide.tip && <p><Lightbulb aria-hidden />{guide.tip}</p>}
+                          <Link href={guide.href} className={pay.go}>{guide.cta}<ArrowRight aria-hidden /></Link>
+                        </aside>
                       </div>
                     )}
-                  </article>
-                );
-              })
-            )}
-          </section>
-
-          {/* Rules to remember */}
-          {!q && (
-            <section aria-label="Rules to remember" className="rounded-lg border border-solid border-slate-200 bg-white p-5">
-              <h2 className="m-0 text-base font-bold text-slate-900">Rules to remember</h2>
-              <p className="m-0 mt-0.5 text-xs text-slate-500">The few things that explain most questions.</p>
-              <ul className="m-0 mt-4 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">
-                {RULES.map((rule) => (
-                  <li key={rule.title} className="flex gap-3 rounded-md bg-slate-50 px-3.5 py-3">
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white text-[#02665e] ring-1 ring-inset ring-slate-200"><rule.Icon className="h-4 w-4" aria-hidden /></span>
-                    <span className="min-w-0">
-                      <span className="block text-sm font-semibold text-slate-900">{rule.title}</span>
-                      <span className="block text-xs leading-5 text-slate-500">{rule.body}</span>
-                    </span>
                   </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {/* Statuses */}
-          {!q && (
-            <section aria-label="Statuses at a glance" className="grid gap-4 xl:grid-cols-2">
-              <div className="rounded-lg border border-solid border-slate-200 bg-white p-5">
-                <h2 className="m-0 flex items-center gap-2 text-base font-bold text-slate-900"><BedDouble className="h-4 w-4 text-[#02665e]" aria-hidden /> Booking statuses</h2>
-                <ul className="m-0 mt-3 list-none space-y-2 p-0">
-                  {BOOKING_STATUSES.map((s) => (
-                    <li key={s.label} className="flex items-start gap-3 rounded-md px-1 py-1.5">
-                      <span className={`mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ${s.dot}`} aria-hidden />
-                      <span className="min-w-0">
-                        <span className="block text-sm font-semibold text-slate-900">{s.label}</span>
-                        <span className="block text-xs leading-5 text-slate-500">{s.body}</span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <div className="rounded-lg border border-solid border-slate-200 bg-white p-5">
-                <h2 className="m-0 flex items-center gap-2 text-base font-bold text-slate-900"><Wallet className="h-4 w-4 text-[#02665e]" aria-hidden /> Payout statuses</h2>
-                <ol className="m-0 mt-3 list-none space-y-0 p-0">
-                  {PAYOUT_STATUSES.map((s, index) => (
-                    <li key={s.label} className="relative flex items-start gap-3 pb-3 last:pb-0">
-                      {index < PAYOUT_STATUSES.length - 1 && <span className="absolute left-[11px] top-6 h-[calc(100%-18px)] w-px bg-slate-200" aria-hidden />}
-                      <span className="relative grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#012a26] text-[10.5px] font-bold text-[#5eead4]">{index + 1}</span>
-                      <span className="min-w-0 pt-0.5">
-                        <span className="block text-sm font-semibold text-slate-900">{s.label}</span>
-                        <span className="block text-xs leading-5 text-slate-500">{s.body}</span>
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            </section>
-          )}
-
-          {/* Glossary */}
-          {glossary.length > 0 && (
-            <section aria-label="Words you will see" className="rounded-lg border border-solid border-slate-200 bg-white p-5">
-              <h2 className="m-0 text-base font-bold text-slate-900">Words you will see</h2>
-              <dl className="m-0 mt-3 grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
-                {glossary.map((g) => (
-                  <div key={g.term} className="rounded-md bg-slate-50 px-3.5 py-3">
-                    <dt className="text-sm font-semibold text-slate-900">{g.term}</dt>
-                    <dd className="m-0 mt-0.5 text-xs leading-5 text-slate-500">{g.body}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          )}
-
-          {/* Still stuck */}
-          <section className="flex flex-col gap-4 rounded-lg bg-[#012a26] p-5 text-white sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
-              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-lg bg-[#5eead4] text-[#012a26]"><LifeBuoy className="h-5 w-5" aria-hidden /></span>
-              <div>
-                <p className="m-0 text-base font-bold text-white">Still stuck?</p>
-                <p className="m-0 mt-0.5 text-xs leading-5 text-white/60">Answers to common questions, plus phone, WhatsApp and email. The team is available every day.</p>
-              </div>
-            </div>
-            <div className="flex shrink-0 flex-wrap gap-2">
-              <Link href="/owner/support" className="inline-flex h-10 items-center gap-2 rounded-md bg-[#5eead4] px-4 text-sm font-bold text-[#012a26] no-underline hover:bg-[#8ff3e1]">
-                Help and support <ArrowRight className="h-4 w-4" aria-hidden />
-              </Link>
-              <Link href="/owner/notifications" className="inline-flex h-10 items-center gap-2 rounded-md border border-solid border-white/15 bg-white/[0.06] px-4 text-sm font-semibold text-white no-underline hover:bg-white/[0.12]">
-                <CalendarDays className="h-4 w-4" aria-hidden /> Notifications
-              </Link>
-            </div>
+                );
+              })}
+            </ul>
           </section>
+        ))}
+      </div>
 
-          <p className="m-0 flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-400">
-            <Clock3 className="h-3 w-3" aria-hidden /> Times and dates across NoLSAF are East Africa Time (EAT).
-          </p>
+      <div className={`${pay.card} ${css.look}`}>
+        {!q && <>
+          <section aria-label="Rules to remember">
+            <h2>Rules to remember</h2>
+            <ul className={css.facts}>{RULES.map(({ Icon, title, body }) => <li key={title}><Icon aria-hidden /><span><b>{title}</b>{body}</span></li>)}</ul>
+          </section>
+          <div className={css.halves}><States title="What a booking says" rows={BOOKING_STATUSES} /><States title="What a payout says" rows={PAYOUT_STATUSES} /></div>
+        </>}
+        {glossary.length > 0 && (
+          <section className={q ? undefined : css.words} aria-label="Words you will see">
+            <h2>Words you will see</h2>
+            <dl>{glossary.map((g) => <div key={g.term}><dt>{g.term}</dt><dd>{g.body}</dd></div>)}</dl>
+          </section>
+        )}
+        <div className={css.stuck}>
+          <p><b>Still stuck?</b>Phone, WhatsApp and email. The team is available every day.</p>
+          <Link href="/owner/support" className={pay.go}><LifeBuoy aria-hidden />Help and support</Link>
         </div>
       </div>
     </div>

@@ -1,9 +1,13 @@
 "use client";
 
 import LongStayRequestCard from "./LongStayRequestCard";
+import UnitPicker from "./UnitPicker";
+import PaymentWays from "./PaymentWays";
 import LongStayInspectionReport from "./LongStayInspectionReport";
 import LongStayHomeLayout, { bedroomBedsLabel } from "./LongStayHomeLayout";
 import PropertyOfferings from "./PropertyOfferings";
+import { floorAnswer, type FloorAnswer } from "@/lib/unitFloors";
+import { stayAddress } from "@/lib/stayAddress";
 import { cleanPublicText, normalizeOwnerDeclaredServices } from "@/lib/ownerServices";
 import StayOverview from "./StayOverview";
 import StayDock from "./StayDock";
@@ -17,6 +21,7 @@ import { createPortal } from "react-dom";
 
 import Link from "next/link";
 import StayNotFound from "@/components/StayNotFound";
+import StayClosedDoor from "@/components/StayClosedDoor";
 
 import { useEffect, useMemo, useState, useRef, useCallback, useSyncExternalStore } from "react";
 
@@ -51,8 +56,6 @@ import {
   Waves,
   Shield,
   Store,
-  CreditCard,
-  Banknote,
   Building2,
   BadgeCheck,
   Sparkles,
@@ -164,6 +167,8 @@ type PublicPropertyDetail = {
   description: string | null;
   regionName: string | null;
   district: string | null;
+  /** `street` comes only for hotels and lodges before a booking. */
+  ward?: string | null;
   city: string | null;
   street: string | null;
   country: string | null;
@@ -255,7 +260,11 @@ type RoomSpecRow = {
   bookingMode: "ROOM" | "ENTIRE_UNIT";
   /** "UNIT": one of several separate units of this type; null for rooms or the entire place. */
   unitStyle: "UNIT" | null;
+  /** The floor the owner gave it, if any. */
+  floors: FloorAnswer;
   bedrooms: Array<{ name: string; bedsSummary: string; sleeps: number | null }>;
+  /** Beds, wardrobes and what the tenant brings, as the owner saved them. */
+  supply?: { beds?: any; bedrooms?: any[]; tenantBrings?: string[] };
   maxGuestsPerUnit: number | null;
   includedGuests: number | null;
   extraGuestFee: number | null;
@@ -272,86 +281,6 @@ type RoomSpecRow = {
   policies: PolicyItem[];
 
 };
-
-function PaymentLogo({ src, alt }: { src: string; alt: string }) {
-  return (
-    <span className="inline-flex items-center justify-center rounded-md bg-white/90 ring-1 ring-black/5 p-1.5 shadow-sm">
-      <span className="relative block h-[28px] w-[28px]">
-        <Image src={src} alt={alt} fill sizes="28px" className="object-contain" />
-      </span>
-    </span>
-  );
-
-}
-
-function PaymentModePill({ mode }: { mode: string }) {
-  const m = String(mode || "").trim();
-  const key = m.toLowerCase();
-  const baseCls = [
-    "group box-border w-full inline-flex items-center gap-2 rounded-xl border border-solid px-3 py-2",
-    "bg-slate-50 border-slate-200 text-slate-800",
-    "shadow-sm shadow-transparent select-none",
-    "motion-safe:transition-all motion-safe:duration-200 motion-safe:ease-out",
-    "motion-safe:hover:-translate-y-0.5 motion-safe:hover:shadow-sm",
-    "hover:bg-white hover:border-slate-300",
-    "active:scale-[0.98]",
-    "whitespace-nowrap",
-  ].join(" ");
-  if (key === "mobile money" || key === "mobilemoney" || key === "momo") {
-    return (
-      <div className={[baseCls, "justify-between"].join(" ")} title="Mobile money">
-        <span className="text-sm font-semibold text-slate-700">Mobile money</span>
-        <span className="inline-flex items-center gap-2">
-          <PaymentLogo src="/assets/M-pesa.png" alt="M-Pesa" />
-          <PaymentLogo src="/assets/mix%20by%20yas.png" alt="Tigo Pesa (Yas)" />
-          <PaymentLogo src="/assets/airtel_money.png" alt="Airtel Money" />
-          <PaymentLogo src="/assets/halopesa.png" alt="HaloPesa" />
-        </span>
-      </div>
-    );
-  }
-  if (key === "card" || key === "cards") {
-    return (
-      <div className={[baseCls, "justify-between"].join(" ")} title="Card payments">
-        <span className="text-sm font-semibold text-slate-700">Card</span>
-        <span className="inline-flex items-center gap-2">
-          <PaymentLogo src="/assets/visa_card.png" alt="Visa card" />
-          <PaymentLogo src="/assets/Mastercard_Logo.png" alt="Mastercard" />
-        </span>
-      </div>
-    );
-  }
-  if (key === "cash") {
-    return (
-      <div className={[baseCls, "justify-between"].join(" ")} title="Cash">
-        <span className="text-sm font-semibold text-slate-700">Cash</span>
-        <span className="inline-flex items-center gap-2">
-          <span className="inline-flex items-center justify-center rounded-md bg-white/90 ring-1 ring-black/5 p-1.5 shadow-sm">
-            <Banknote className="h-[28px] w-[28px] text-green-600 flex-shrink-0" aria-hidden />
-          </span>
-        </span>
-      </div>
-    );
-  }
-  if (key === "bank transfer" || key === "banktransfer") {
-    return (
-      <div className={[baseCls, "justify-between"].join(" ")} title="Bank transfer">
-        <span className="text-sm font-semibold text-slate-700">Bank transfer</span>
-        <span className="inline-flex items-center gap-2">
-          <span className="inline-flex items-center justify-center rounded-md bg-white/90 ring-1 ring-black/5 p-1.5 shadow-sm">
-            <Building2 className="h-[28px] w-[28px] text-blue-600 flex-shrink-0" aria-hidden />
-          </span>
-        </span>
-      </div>
-    );
-  }
-  return (
-    <div className={baseCls} title={m}>
-      <span className="text-sm font-semibold text-slate-700">{m}</span>
-    </div>
-  );
-
-}
 
 function extractFirstUrl(s: string): { url: string | null; textWithoutUrl: string } {
   const str = String(s || "");
@@ -757,6 +686,8 @@ function normalizeRoomSpec(
     bookingMode,
     unitStyle,
     bedrooms,
+    floors: floorAnswer(r, Number(property?.totalFloors) || 1),
+    supply: { beds: r?.beds, bedrooms: Array.isArray(r?.bedrooms) ? r.bedrooms : undefined, tenantBrings: Array.isArray(r?.tenantBrings) ? r.tenantBrings : undefined },
     maxGuestsPerUnit: Number(r?.maxGuestsPerUnit) > 0 ? Number(r.maxGuestsPerUnit) : null,
     includedGuests: Number(r?.includedGuests) > 0 ? Number(r.includedGuests) : null,
     extraGuestFee: Number(r?.extraGuestFee) > 0 ? calculatePriceWithCommission(Number(r.extraGuestFee), property ? getPropertyCommission(property, systemCommission) : 0) : null,
@@ -786,31 +717,6 @@ function normalizeRoomsSpec(
 ): RoomSpecRow[] {
   if (!Array.isArray(roomsSpec)) return [];
   return roomsSpec.map((r, idx) => normalizeRoomSpec(r, idx, currency, fallbackBasePrice, property, systemCommission));
-
-}
-
-function joinLocation(p: Pick<PublicPropertyDetail, "city" | "district" | "regionName" | "country">) {
-  // Owners often type parts in capitals ("DAR-ES-SALAAM"); show them in title case
-  // and drop repeats such as a region that matches the city.
-  const tidy = (raw: unknown) => {
-    const s = String(raw ?? "").trim();
-    if (!s) return "";
-    if (s !== s.toUpperCase()) return s;
-    return s
-      .toLowerCase()
-      .replace(/-/g, " ")
-      .replace(/\b(\w)(\w*)/g, (_m, a: string, b: string) => (["es", "wa", "la", "ya", "na"].includes(a + b) ? a + b : a.toUpperCase() + b));
-  };
-  const seen = new Set<string>();
-  return [p.city, p.district, p.regionName, p.country]
-    .map(tidy)
-    .filter((part) => {
-      const key = part.toLowerCase().replace(/[^a-z]/g, "");
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .join(", ");
 
 }
 
@@ -2038,7 +1944,6 @@ export default function PublicPropertyDetailPage() {
   const activeTerms = monthlyAddon || monthlyHome;
   const isLongStay = property?.rentalMode === "LONG_STAY" || !!monthlyAddon;
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
   const [reviewsLoading, setReviewsLoading] = useState(false);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
@@ -2300,36 +2205,27 @@ export default function PublicPropertyDetailPage() {
       mounted = false;
     };
   }, [property?.ownerId]);
-  useEffect(() => {
-    let mounted = true;
-    const load = async () => {
-      setLoading(true);
-      setError(null);
-      setMissing(false);
-      try {
-        const res = await fetch(`/api/public/properties/${encodeURIComponent(slug)}`, { cache: "no-store" });
-        if (res.status === 404) {
-          // A missing stay gets the room key tag page, not the generic error box.
-          if (mounted) { setMissing(true); setProperty(null); }
-          return;
-        }
-        if (!res.ok) throw new Error(`Failed to load property (${res.status})`);
-        const json = await res.json();
-        if (!mounted) return;
-        setProperty(json?.property ?? null);
-      } catch (e: any) {
-        if (!mounted) return;
-        setError(e?.message || "Failed to load property");
-        setProperty(null);
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-    load();
-    return () => {
-      mounted = false;
-    };
+  const opening = useRef(0);
+  const openStay = useCallback(async () => {
+    const turn = ++opening.current;
+    try {
+      const res = await fetch(`/api/public/properties/${encodeURIComponent(slug)}`, { cache: "no-store" });
+      const json = res.ok ? await res.json() : null;
+      if (turn !== opening.current) return;
+      // A missing stay gets the room key tag page. Any other failure is ours, and can be tried again.
+      setMissing(res.status === 404);
+      setProperty(json?.property ?? null);
+    } catch {
+      if (turn === opening.current) { setMissing(false); setProperty(null); }
+    } finally {
+      if (turn === opening.current) setLoading(false);
+    }
   }, [slug]);
+  useEffect(() => {
+    setLoading(true);
+    void openStay();
+    return () => { opening.current += 1; };
+  }, [openStay]);
   // Remember the visit, however they got here, so browsing can offer the way back.
   useEffect(() => {
     const stay = toRecentStay(property, monthlySelected, Date.now());
@@ -2384,23 +2280,26 @@ export default function PublicPropertyDetailPage() {
       mounted = false;
     };
   }, [property?.id]);
-  const location = useMemo(() => (property ? joinLocation(property) : ""), [property]);
+  const location = useMemo(() => (property ? stayAddress(property) : ""), [property]);
   
 
   // Calculate final price with commission
   /** The parts of the page the following bar can go to; it shows only those that are there. */
   const dockParts = useMemo(() => {
     const style = listingBookingStyle(property?.roomsSpec);
+    const place = { id: "roomsSection", label: style === "UNITS" ? "Units" : style === "ENTIRE" ? "The place" : "Rooms" };
+    const offers = { id: "property-offers", label: "Amenities" };
     return [
+      ...(isLongStay ? [place, offers] : []),
       { id: "stay-about", label: "About" },
-      { id: "property-offers", label: "Amenities" },
+      ...(isLongStay ? [] : [offers]),
       { id: "long-stay-inspection", label: "Inspection" },
-      { id: "roomsSection", label: style === "UNITS" ? "Units" : style === "ENTIRE" ? "The place" : "Rooms" },
+      ...(isLongStay ? [] : [place]),
       { id: "reviewsSection", label: "Reviews" },
       { id: "rulesSection", label: "Rules" },
       { id: "areaSection", label: "Location" },
     ];
-  }, [property?.roomsSpec]);
+  }, [property?.roomsSpec, isLongStay]);
   const finalBasePrice = useMemo(() => {
     if (!property?.basePrice) return null;
     const commission = getPropertyCommission(property, systemCommission);
@@ -2798,28 +2697,10 @@ export default function PublicPropertyDetailPage() {
       </main>
     );
   }
-  if (error || !property) {
+  if (!property) {
     return (
       <main className="min-h-screen bg-white text-slate-900">
-        <div className="public-container py-10">
-          <button
-            type="button"
-            onClick={goBack}
-            className="inline-flex items-center gap-2 text-sm font-medium text-slate-700 hover:text-slate-900"
-          >
-            <ChevronLeft className="w-4 h-4" />
-            Back
-          </button>
-          <div className="mt-6 rounded-2xl border border-solid border-rose-200 bg-rose-50 p-6">
-            <div className="font-semibold text-rose-900">Property not available</div>
-            <div className="text-sm text-rose-800 mt-1">{error || "This property could not be loaded."}</div>
-            <div className="mt-4">
-              <Link href="/public/properties" className="text-sm font-semibold text-[#02665e] no-underline hover:underline">
-                Browse properties
-              </Link>
-            </div>
-          </div>
-        </div>
+        <StayClosedDoor onRetry={openStay} />
       </main>
     );
   }
@@ -3173,6 +3054,8 @@ export default function PublicPropertyDetailPage() {
         <div className="mt-0 grid grid-cols-1 gap-0 sm:mt-6 sm:gap-6 lg:grid-cols-3">
           {/* Main */}
           <div className="space-y-0 sm:space-y-6 lg:col-span-2">
+            {/* In one column the choice comes first: everything below it is about the home picked. */}
+            {property.rentalMode === "LONG_STAY" && monthlyHome?.room ? <UnitPicker className="lg:hidden" options={monthlyHome.options ?? []} picked={monthlyHome.room.code} currency={monthlyHome.currency} onPick={setMonthlyPick} /> : null}
             {isLongStay && !activeTerms?.room && roomRows.length > 0 ? (
               <LongStayHomeLayout
                 homes={layoutRows}
@@ -3284,6 +3167,9 @@ export default function PublicPropertyDetailPage() {
                 </dl>
               );
             })()}
+            {isLongStay ? (
+              <PropertyOfferings included={servicesByCategory.included} available={servicesByCategory.available} key={activeTerms?.room?.code ?? "home"} units={layoutRows.length || !monthlyExtras?.length ? layoutRows : [{ roomType: activeTerms?.room?.label ?? "Whole home", amenities: monthlyExtras, bathItems: [] }]} furnishing={activeTerms?.furnished} floors={property.totalFloors} bathrooms={activeTerms?.room ? null : property.totalBathrooms} />
+            ) : null}
             {/* Description */}
             {isLongStay ? <section aria-labelledby="property-about-title" className="stay-edge rounded-xl border border-solid border-slate-200 bg-white px-4 py-4 sm:py-3">
               <div className="flex items-center justify-between gap-2">
@@ -3310,10 +3196,7 @@ export default function PublicPropertyDetailPage() {
                 {aboutExpanded ? about.text : about.collapsed}
               </p>
             </section> : null}
-            {isLongStay ? <LongStayInspectionReport report={activeTerms?.inspectionReport} inspected={activeTerms?.inspected} /> : null}
-            {isLongStay ? (
-              <PropertyOfferings included={servicesByCategory.included} available={servicesByCategory.available} key={activeTerms?.room?.code ?? "home"} units={layoutRows.length || !monthlyExtras?.length ? layoutRows : [{ roomType: activeTerms?.room?.label ?? "Whole home", amenities: monthlyExtras, bathItems: [] }]} selectedUnit={!!activeTerms?.room} />
-            ) : null}
+            {isLongStay ? <LongStayInspectionReport report={activeTerms?.inspectionReport} inspected={activeTerms?.inspected} home={property.title} /> : null}
             {!isLongStay && property.eventHire ? <EventHireOffer offer={property.eventHire} slug={property.slug} /> : null}
 
             {property.nrmsMenuUrl ? (
@@ -3341,53 +3224,22 @@ export default function PublicPropertyDetailPage() {
                 </Link>
             ) : null}
             {/* Payment Methods (mobile/tablet only; on large screens it sits in the right column) */}
-            <div className="stay-edge lg:hidden rounded-2xl border border-solid border-slate-200 bg-white p-4 sm:p-5">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
-                  <CreditCard className="h-5 w-5" aria-hidden />
-                </span>
-                <h2 className="m-0 text-lg font-semibold text-slate-900">Payment Methods</h2>
-              </div>
-              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {servicesByCategory.paymentModes.slice(0, 6).map((m) => (
-                  <PaymentModePill key={m} mode={m} />
-                ))}
-                {!isLongStay && servicesByCategory.freeCancellation ? (
-                  <PolicyCard tone="success" icon={<BadgeCheck className="w-4 h-4" aria-hidden />} label="Free cancellation" />
-                ) : null}
-                {!isLongStay && servicesByCategory.groupStay ? (
-                  <PolicyCard tone="neutral" icon={<UsersRound className="w-4 h-4" aria-hidden />} label="Group stay" />
-                ) : null}
-              </div>
-            </div>
+            <PaymentWays className="lg:hidden" modes={servicesByCategory.paymentModes} longStay={isLongStay}>
+              {!isLongStay && (servicesByCategory.freeCancellation || servicesByCategory.groupStay) ? (
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  {servicesByCategory.freeCancellation ? <PolicyCard tone="success" icon={<BadgeCheck className="w-4 h-4" aria-hidden />} label="Free cancellation" /> : null}
+                  {servicesByCategory.groupStay ? <PolicyCard tone="neutral" icon={<UsersRound className="w-4 h-4" aria-hidden />} label="Group stay" /> : null}
+                </div>
+              ) : null}
+            </PaymentWays>
           </div>
           {/* Side / CTA */}
           <aside className="h-fit space-y-0 sm:space-y-6 lg:sticky lg:top-32">
             {/* Booking card: price, dates, live availability and the next step, in reading order */}
             {property.rentalMode === "LONG_STAY" && monthlyHome ? (
-              <div className="space-y-3">
-                {monthlyHome.room && (
-                  <section aria-label="Monthly units" className="overflow-hidden rounded-lg border border-slate-200 bg-white text-slate-950">
-                    <h3 className="m-0 flex items-center justify-between px-4 py-3 text-sm font-semibold">
-                      {(monthlyHome.options?.length ?? 0) > 1 ? "Choose your unit" : "Your unit"}
-                      <span className="text-xs font-normal text-slate-500">Rent per month</span>
-                    </h3>
-                    {monthlyHome.options?.map(option => {
-                      const room = option.room;
-                      if (!room) return null;
-                      const picked = monthlyHome.room?.code === room.code;
-                      return <button key={room.code} type="button" aria-pressed={picked} onClick={() => setMonthlyPick(room.code)}
-                        className={"flex w-full items-center gap-3 border-0 border-t border-solid border-slate-100 px-4 py-3 text-left text-sm transition-colors " + (picked ? "bg-teal-50 text-teal-900" : "bg-white hover:bg-slate-50")}>
-                        <span aria-hidden className={"size-4 shrink-0 rounded-full border-solid " + (picked ? "border-[5px] border-teal-700" : "border border-slate-300")} />
-                        <span className="min-w-0 flex-1 break-words font-semibold">{room.label || room.code}
-                          <span className="block text-xs font-normal text-slate-600">{option.availableNow ? "Available now" : option.availableFrom ? "From " + new Date(option.availableFrom).toLocaleDateString("en-GB", {day:"numeric", month:"short", year:"numeric", timeZone:"UTC"}) : "No dates available"}</span>
-                        </span>
-                        <strong className="tabular-nums">TZS {option.monthlyRent.toLocaleString("en-US")}</strong>
-                      </button>;
-                    })}
-                  </section>
-                )}
-                <LongStayRequestCard key={monthlyHome.room?.code ?? "home"} propertySlug={property.slug} propertyTitle={[displayTitle(property.title), monthlyHome.room?.label].filter(Boolean).join(" · ")} longStay={monthlyHome} roomCode={monthlyHome.room?.code ?? null} />
+              <div className="space-y-0 sm:space-y-3">
+                {monthlyHome.room ? <UnitPicker className="hidden lg:block" options={monthlyHome.options ?? []} picked={monthlyHome.room.code} currency={monthlyHome.currency} onPick={setMonthlyPick} /> : null}
+                <LongStayRequestCard key={monthlyHome.room?.code ?? "home"} home={(monthlyHome.options?.length ?? 0) > 1 ? monthlyHome.room?.label : undefined} propertySlug={property.slug} propertyTitle={[displayTitle(property.title), monthlyHome.room?.label].filter(Boolean).join(" · ")} longStay={monthlyHome} roomCode={monthlyHome.room?.code ?? null} />
               </div>
             ) : (
               <NightOrMonth by={monthlyAddon ? "month" : "night"} onChange={chooseStay} monthly={monthlyOffer} options={property.monthly?.options} onPick={pickMonthlyUnit} comparisonNightly={matchedNightly} nightlyFrom={roomNightlyPrice(selectedRoomCode) ?? finalBasePrice} propertySlug={property.slug} propertyTitle={displayTitle(property.title)}>
@@ -3519,25 +3371,14 @@ export default function PublicPropertyDetailPage() {
               </NightOrMonth>
             )}
             {/* Payment Methods (large screens: right column, touches the right layout frame) */}
-            <div className="hidden lg:block rounded-2xl border border-solid border-slate-200 bg-white p-5">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
-                  <CreditCard className="h-5 w-5" aria-hidden />
-                </span>
-                <h2 className="m-0 text-lg font-semibold text-slate-900">Payment Methods</h2>
-              </div>
-              <div className="mt-4 grid grid-cols-1 gap-3">
-                {servicesByCategory.paymentModes.slice(0, 6).map((m) => (
-                  <PaymentModePill key={m} mode={m} />
-                ))}
-                {!isLongStay && servicesByCategory.freeCancellation ? (
-                  <PolicyCard tone="success" icon={<BadgeCheck className="w-4 h-4" aria-hidden />} label="Free cancellation" />
-                ) : null}
-                {!isLongStay && servicesByCategory.groupStay ? (
-                  <PolicyCard tone="neutral" icon={<UsersRound className="w-4 h-4" aria-hidden />} label="Group stay" />
-                ) : null}
-              </div>
-            </div>
+            <PaymentWays className="hidden lg:block" modes={servicesByCategory.paymentModes} longStay={isLongStay}>
+              {!isLongStay && (servicesByCategory.freeCancellation || servicesByCategory.groupStay) ? (
+                <div className="mt-4 grid gap-3">
+                  {servicesByCategory.freeCancellation ? <PolicyCard tone="success" icon={<BadgeCheck className="w-4 h-4" aria-hidden />} label="Free cancellation" /> : null}
+                  {servicesByCategory.groupStay ? <PolicyCard tone="neutral" icon={<UsersRound className="w-4 h-4" aria-hidden />} label="Group stay" /> : null}
+                </div>
+              ) : null}
+            </PaymentWays>
           </aside>
         </div>
         {/* Building visualization (owner-declared) */}

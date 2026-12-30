@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aggregateBedroomBeds, bedsRequired, countPropertyBedrooms, declaredGuestCapacity, firstIncompleteBedroomIndex, furnishingGap, hasCompleteBedrooms, leaseListingCapacity, leaseUnitCapacity, listsSuppliedFurnishing, monthlyRoomInventory, sleepingCapacity, suppliedItemsOf } from "./listingInventory.ts";
+import { aggregateBedroomBeds, bedsRequired, countPropertyBedrooms, declaredGuestCapacity, firstIncompleteBedroomIndex, furnishingGap, hasCompleteBedrooms, leaseListingCapacity, leaseUnitCapacity, isLongStaySuppliedFurnishing, monthlyRoomInventory, sleepingCapacity, suppliedItemsOf } from "./listingInventory.ts";
 
 test("one villa is one bookable unit with three bedrooms", () => {
   const bedrooms = [
@@ -22,8 +22,8 @@ test("monthly homes without supplied beds still declare bedroom capacity", () =>
   assert.equal(bedsRequired("UNFURNISHED"), false);
   assert.equal(hasCompleteBedrooms(bedrooms), false);
   assert.equal(hasCompleteBedrooms(bedrooms, false), true);
-  assert.equal(listsSuppliedFurnishing(["Freestanding wardrobe"]), true);
-  assert.equal(listsSuppliedFurnishing(["Built-in wardrobes"]), false);
+  assert.equal(isLongStaySuppliedFurnishing("Freestanding wardrobe"), true);
+  assert.equal(isLongStaySuppliedFurnishing("Built-in wardrobes"), false);
   bedrooms[0].sleeps = 0;
   assert.equal(hasCompleteBedrooms(bedrooms, false), false);
 });
@@ -43,12 +43,15 @@ test("unfurnished inventory retains layout and fixed features while omitting sup
   const beds = { twin: 0, full: 0, queen: 1, king: 0 };
   const room = {
     beds,
-    bedrooms: [{ name: "Main bedroom", beds, sleeps: 2 }],
+    bedrooms: [{ name: "Main bedroom", beds, sleeps: 2, wardrobe: true, tenantBrings: ["BED"] }],
+    tenantBrings: ["SEATING"],
     otherAmenities: ["Beds and mattresses", "Dining area", "Dining table", "Curtains", "Curtain rails", "Microwave", "Sink and worktop"],
     amenities: ["Built-in wardrobes", "TV", "Own LUKU meter"],
   };
 
-  const unfurnished = monthlyRoomInventory(room, true);
+  // What the server receives: semi-furnished answers do not follow a home that becomes unfurnished.
+  const unfurnished = JSON.parse(JSON.stringify(monthlyRoomInventory(room, true)));
+  assert.equal("tenantBrings" in unfurnished, false);
   assert.deepEqual(unfurnished.beds, { twin: 0, full: 0, queen: 0, king: 0 });
   assert.deepEqual(unfurnished.bedrooms, [{ name: "Main bedroom", beds: unfurnished.beds, sleeps: 2 }]);
   assert.deepEqual(unfurnished.otherAmenities, ["Dining area", "Curtain rails", "Sink and worktop"]);

@@ -155,7 +155,7 @@ function routerFor(kind: EventActor["kind"]) {
         }
       } : {})
     };
-    const [groups, paid, held, transfers, pendingRequests] = await Promise.all([db.eventHireBooking.groupBy({
+    const [groups, paid, held, transfers, pendingRequests, waiting] = await Promise.all([db.eventHireBooking.groupBy({
       by: ["status"],
       where: scope,
       _count: {
@@ -198,12 +198,18 @@ function routerFor(kind: EventActor["kind"]) {
           gt: new Date()
         }
       }
-    })]);
+    }),
+    // The owner's share of paid events whose settlement has not been prepared yet.
+    kind === "OWNER" ? db.eventHireBooking.aggregate({
+      where: { ...scope, paidAt: { not: null }, status: { in: ["CONFIRMED", "COMPLETED"] }, settlementPreparedAt: null },
+      _sum: { ownerDue: true }
+    }) : null]);
     return res.json({
       enabled: process.env.EVENT_HIRE_REQUESTS_ENABLED === "true",
       paymentsEnabled: eventPaymentsEnabled(),
       statuses: Object.fromEntries(groups.map((g: any) => [g.status, g._count._all])),
       pendingRequests,
+      ...(waiting ? { earningsHeld: waiting._sum.ownerDue ?? 0 } : {}),
       collected: paid._sum.amount ?? 0,
       depositHeld: held._sum.amount ?? 0,
       settlementPending: transfers.filter((t: any) => ["REVIEW", "APPROVED"].includes(t.status)).reduce((n: number, t: any) => n + (t._sum.amount ?? 0), 0),

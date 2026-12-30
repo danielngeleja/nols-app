@@ -34,6 +34,7 @@ interface ReviewData {
     roomType: string;
     bookingMode?: "ROOM" | "ENTIRE_UNIT";
     unitStyle?: "UNIT";
+    floors?: number[];
     bedrooms?: Array<{ name: string; beds: object }>;
     roomImages?: string[];
     maxGuestsPerUnit?: number;
@@ -260,7 +261,7 @@ function NightlyRooms({ rooms, whole, floors, currency, onAdd }: { rooms: Review
               r.bookingMode === "ENTIRE_UNIT" && r.bedrooms?.length ? `${r.bedrooms.length} ${r.bedrooms.length === 1 ? "bedroom" : "bedrooms"}` : null,
               r.maxGuestsPerUnit ? `Sleeps ${r.maxGuestsPerUnit}` : null,
               Number(r.extraGuestFee) > 0 ? `${r.includedGuests} in the rate, then ${money(Number(r.extraGuestFee), currency)} a guest` : null,
-              floors ? placed || "Not placed on a floor" : null,
+              floors ? placed || (Number(r.floors?.length) > 1 ? "Whole building" : "Not placed on a floor") : null,
             ].filter(Boolean).join(" · ");
             return (
               <li key={i} className="ap-rent-row">

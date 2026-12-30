@@ -33,7 +33,8 @@ export default function CheckedSeal({ date, href, checklist }: { date: string; h
     const [, Icon, words] = SIDES.find(([match]) => match.test(item)) ?? [];
     if (Icon && words && !sides.some((side) => side.words === words)) sides.push({ Icon, words });
   }
-  const moving = !still && !rest && sides.length > 1;
+  // Every side is shown twice, then the seal rests on its date.
+  const moving = !still && !rest && sides.length > 1 && turn < sides.length * 2;
   useEffect(() => {
     if (!moving) return;
     const timer = window.setInterval(() => { if (!document.hidden) setTurn((n) => n + 1); }, 2600);
@@ -46,7 +47,7 @@ export default function CheckedSeal({ date, href, checklist }: { date: string; h
     const { Icon } = sides[n % sides.length]!;
     return (
       <span className={`absolute inset-0 grid place-items-center [backface-visibility:hidden] ${back ? "[transform:rotateY(180deg)]" : ""}`}>
-        <svg viewBox="0 0 60 60" className="absolute inset-0 h-full w-full"><path d={EDGE} fill="#02665e" className="origin-center [transform-box:view-box] motion-safe:animate-[spin_24s_linear_infinite]" /></svg>
+        <svg viewBox="0 0 60 60" className="absolute inset-0 h-full w-full"><path d={EDGE} fill="#02665e" className={`origin-center [transform-box:view-box] motion-safe:animate-[spin_24s_linear_infinite] ${moving ? "" : "![animation-play-state:paused]"}`} /></svg>
         <Icon className={`relative text-white ${Icon === Check ? "h-[58%] w-[58%]" : "h-[46%] w-[46%]"}`} strokeWidth={Icon === Check ? 3.2 : 2.2} />
       </span>
     );

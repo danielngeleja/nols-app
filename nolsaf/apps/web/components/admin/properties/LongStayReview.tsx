@@ -22,6 +22,7 @@ import { InspectionHistory, type Visit } from "@/components/longStay/InspectionH
 import apiClient from "@/lib/apiClient";
 import DocumentViewer from "@/components/admin/DocumentViewer";
 import InspectionReportReview, { type InspectionCheck, type InspectionPoint, type InspectionReport } from "./InspectionReportReview";
+import FurnishingReview, { FurnishingBadge, type Furnishing } from "./FurnishingReview";
 import { LEASE_PDF_FLOW, leaseDocumentHtml } from "@/lib/leaseDocument";
 
 type Terms = {
@@ -105,6 +106,8 @@ type Data = {
   addon?: Addon | null;
   units?: { code: string; label: string; count: number; rent: number; quote: Quote | null }[];
   rentalMode: string;
+  /** What stays and what the tenant brings, home by home. Absent until the terms are saved. */
+  furnishing?: Furnishing | null;
   terms: Terms | null;
   inspectionRequiredForApproval?: boolean;
   monthlyVerificationPending?: boolean;
@@ -222,7 +225,7 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
     },
     { ok: rulesCount > 0, label: "Living rules", detail: rulesCount ? `${rulesCount} set` : "Only the standard lease rules" },
   ];
-  const blockers = checks.slice(0, inspectionRequired ? 3 : 2).filter((c) => !c.ok);
+  const blockers = [...checks.slice(0, inspectionRequired ? 3 : 2), ...(data.furnishing ? [{ ok: !data.furnishing.refusal, label: "Furnishing list" }] : [])].filter((c) => !c.ok);
   const addon = data.addon ?? null;
   const headline = !addon
     ? (blockers.length ? "Not ready to approve" : "Ready to approve")
@@ -242,7 +245,7 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
               {addon ? "Monthly add-on on this nightly listing" : "Long-stay review"}
               {addon ? <span className={`rounded px-1.5 py-px text-[10.5px] font-bold ${ADDON_STATUS[addon.status].tone}`}>{ADDON_STATUS[addon.status].label}</span> : null}
             </p>
-            <h2 className="m-0 text-[17px] font-bold text-slate-900">{headline}</h2>
+            <h2 className="m-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[17px] font-bold text-slate-900">{headline}<FurnishingBadge kind={t?.furnished} /></h2>
             <p className="m-0 mt-0.5 text-[13px] text-slate-500">
               {addon && addon.status !== "PENDING"
                 ? "The nightly listing stays as it is. Only the monthly part is decided here."
@@ -269,6 +272,8 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
         {addon ? <AddonSplit addon={addon} /> : null}
         {addon ? <AddonDecision addon={addon} pendingChecks={data.monthlyVerificationPending} onDecided={load} /> : null}
       </section>
+
+      {data.furnishing ? <FurnishingReview data={data.furnishing} /> : null}
 
       {unit && <div className="rounded-md border border-slate-200 bg-white">
         <h3 className="m-0 px-4 py-3 text-sm font-semibold">Select a unit to review its payout and lease</h3>

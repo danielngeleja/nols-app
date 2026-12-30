@@ -85,9 +85,9 @@ export const publicSeoRoutes: MetadataRoute.Sitemap = [
   { url: `${SITE_URL}/account-deletion`, lastModified: new Date("2026-08-13"), changeFrequency: "yearly", priority: 0.4 },
   { url: `${SITE_URL}/cookies-policy`, lastModified: new Date("2026-12-24"), changeFrequency: "yearly", priority: 0.35 },
   { url: `${SITE_URL}/cancellation-policy`, lastModified: new Date("2026-01-01"), changeFrequency: "yearly", priority: 0.4 },
-  { url: `${SITE_URL}/disbursement-policy`, lastModified: new Date("2026-01-01"), changeFrequency: "yearly", priority: 0.35 },
+  { url: `${SITE_URL}/disbursement-policy`, lastModified: new Date("2026-12-30"), changeFrequency: "yearly", priority: 0.35 },
   { url: `${SITE_URL}/verification-policy`, lastModified: new Date("2026-01-01"), changeFrequency: "yearly", priority: 0.35 },
-  { url: `${SITE_URL}/property-owner-disbursement-policy`, lastModified: new Date("2026-12-02"), changeFrequency: "yearly", priority: 0.35 },
+  { url: `${SITE_URL}/property-owner-disbursement-policy`, lastModified: new Date("2026-12-30"), changeFrequency: "yearly", priority: 0.35 },
   { url: `${SITE_URL}/driver-disbursement-policy`, lastModified: new Date("2026-01-01"), changeFrequency: "yearly", priority: 0.35 },
 ];
 

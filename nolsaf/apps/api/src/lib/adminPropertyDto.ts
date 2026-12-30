@@ -18,7 +18,10 @@ export function toAdminPropertyDTO(p: any) {
       /** Set when an admin verified the pin: it is then locked against owner-side edits. */
       verifiedAt: p.locationVerifiedAt instanceof Date ? p.locationVerifiedAt.toISOString() : (p.locationVerifiedAt ?? null),
     },
+    rentalMode: p.rentalMode ?? null,
     photos: p.photos ?? [],
+    /** Which room each photo shows, as the owner named it. */
+    photoAreas: p.photoAreas ?? null,
     roomsSpec: p.roomsSpec ?? [],
     services: p.services ?? null, // Preserve full services object (may contain commissionPercent, discountRules)
     basePrice: p.basePrice,

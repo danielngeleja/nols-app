@@ -46,7 +46,6 @@ import {
   Eye,
   DoorClosed,
   Tags,
-  Building2,
   Calendar,
   Clock,
   PawPrint,
@@ -71,9 +70,9 @@ import { PropertyPhotoGrid } from "./PropertyPhotoGrid";
 import { PropertyPreviewError, PropertyPreviewSkeleton } from "./PropertyPreviewSkeleton";
 import PropertyAuditHistory from "./admin/PropertyAuditHistory";
 import NearbyServices from "./NearbyServices";
+import SubmittedExtras from "./admin/properties/SubmittedExtras";
 import ServicesAndFacilities from "./ServicesAndFacilities";
-import { PropertyVisualizationPreview } from "../app/(owner)/owner/properties/add/_components/PropertyVisualizationPreview";
-import { parseFloorUses } from "../app/(owner)/owner/properties/add/_components/floorUses";
+import PropertyBuilding from "./PropertyBuilding";
 import { 
   getPropertyCommission, 
   calculatePriceWithCommission,
@@ -1279,7 +1278,7 @@ export default function PropertyPreview({
     if (tags.some((t: string) => t.includes('breakfast included'))) normalizedServicesObj.breakfastIncluded = true;
     if (tags.some((t: string) => t.includes('breakfast available'))) normalizedServicesObj.breakfastAvailable = true;
     if (tags.some((t: string) => t.includes('restaurant'))) normalizedServicesObj.restaurant = true;
-    if (tags.some((t: string) => t.includes('bar'))) normalizedServicesObj.bar = true;
+    if (tags.some((t: string) => /\bbar\b/.test(t))) normalizedServicesObj.bar = true;
     if (tags.some((t: string) => t.includes('pool'))) normalizedServicesObj.pool = true;
     if (tags.some((t: string) => t.includes('sauna'))) normalizedServicesObj.sauna = true;
     if (tags.some((t: string) => t.includes('laundry'))) normalizedServicesObj.laundry = true;
@@ -1874,123 +1873,30 @@ export default function PropertyPreview({
             })()}
 
 
-            {/* Services & Facilities - Simple List */}
-            {(() => {
-              // Check if there are any services to display using normalized values
-              const hasServices = 
-                (normalizedServicesObj.parking && normalizedServicesObj.parking !== 'no') ||
-                normalizedServicesObj.breakfastIncluded ||
-                normalizedServicesObj.breakfastAvailable ||
-                normalizedServicesObj.restaurant ||
-                normalizedServicesObj.bar ||
-                normalizedServicesObj.pool ||
-                normalizedServicesObj.sauna ||
-                normalizedServicesObj.laundry ||
-                normalizedServicesObj.roomService ||
-                normalizedServicesObj.privateChef ||
-                normalizedServicesObj.security24 ||
-                normalizedServicesObj.firstAid ||
-                normalizedServicesObj.fireExtinguisher ||
-                normalizedServicesObj.onSiteShop ||
-                normalizedServicesObj.nearbyMall ||
-                normalizedServicesObj.socialHall ||
-                normalizedServicesObj.sportsGames ||
-                normalizedServicesObj.gym ||
-                (Array.isArray(normalizedServicesObj.nearbyFacilities) && normalizedServicesObj.nearbyFacilities.length > 0) ||
-                nearbyFacilities.length > 0 ||
-                servicesArray.length > 0 ||
-                (Array.isArray(normalizedServicesObj.tags) && normalizedServicesObj.tags.length > 0);
-              
-              {
-              }
-              
-              return hasServices || nearbyFacilities.length > 0;
-            })() && (
+            {/* Services and facilities: a reviewer always sees them, also when nothing is listed. */}
+            {(mode === "admin" || mode === "owner" || isLongStay || nearbyFacilities.length > 0 || effectiveServicesArray.length > 0 || Object.values(servicesObj).some(Boolean)) && (
               <section className="border-b border-gray-200 pb-6">
                 <ServicesAndFacilities
                   normalizedServicesObj={normalizedServicesObj}
                   effectiveServicesArray={effectiveServicesArray}
                   servicesArray={servicesArray}
+                  currency={property.currency}
+                  reviewer={mode === "admin" || mode === "owner"}
+                  longStay={isLongStay}
                 />
 
-                {/* Nearby Services - Separate Section with Proper Spacing */}
-                {nearbyFacilities.length > 0 && (
-                  <div className="mt-6 border-0 border-t border-solid border-slate-200 pt-6">
-                    <NearbyServices facilities={nearbyFacilities} maxInitialDisplay={6} />
-                  </div>
-                )}
+                <NearbyServices facilities={nearbyFacilities} />
               </section>
             )}
 
-            {/* Building Structure Information - Admin/Owner Only */}
-            {(mode === "admin" || mode === "owner") && (effectiveBuildingType || effectiveTotalFloors) && (
+            {/* The building, floor by floor: admin and owner only */}
+            {(mode === "admin" || mode === "owner") && (
               <section className="border-b border-gray-200 pb-6">
-                <div className="rounded-2xl border border-solid border-slate-200 bg-gradient-to-br from-slate-50 via-white to-emerald-50/40 p-5 sm:p-6 shadow-sm">
-                  <div className="flex items-center gap-2 mb-4">
-                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
-                      <Building2 className="w-5 h-5" aria-hidden />
-                    </span>
-                    <h2 className="text-lg font-semibold text-slate-900">Building Structure</h2>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {effectiveBuildingType && (
-                      <div className="rounded-lg border border-solid border-slate-200 bg-gradient-to-br from-slate-50 to-white p-3">
-                        <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">Building Type</div>
-                        <div className="text-sm font-medium text-slate-900">
-                          {effectiveBuildingType === "single_storey" ? "Single Storey" : 
-                           effectiveBuildingType === "multi_storey" ? "Multi-Storey" : 
-                           effectiveBuildingType === "separate_units" ? "Separate Units" : 
-                           effectiveBuildingType}
-                        </div>
-                      </div>
-                    )}
-                    {typeof effectiveTotalFloors === "number" && effectiveTotalFloors > 0 && (
-                      <div className="rounded-lg border border-solid border-slate-200 bg-gradient-to-br from-slate-50 to-white p-3">
-                        <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">Total Floors</div>
-                        <div className="text-sm font-medium text-slate-900">{effectiveTotalFloors} {effectiveTotalFloors === 1 ? "Floor" : "Floors"}</div>
-                      </div>
-                    )}
-                  </div>
-                </div>
+                <PropertyBuilding property={property} type={effectiveBuildingType} totalFloors={effectiveTotalFloors} />
               </section>
             )}
 
-            {/* Property Visualization - Floor Plan Preview - Admin/Owner Only */}
-            {(mode === "admin" || mode === "owner") && rooms.length > 0 && effectiveBuildingType && (
-              <section className="border-b border-gray-200 pb-6">
-                <PropertyVisualizationPreview
-                  title={property.title || "Property"}
-                  buildingType={effectiveBuildingType}
-                  totalFloors={effectiveTotalFloors || ""}
-                  floorUses={parseFloorUses((property as any)?.services)}
-                  showHeader={false}
-                  rooms={rooms.map((room) => {
-                    // Parse floorDistribution if it's a JSON string
-                    let floorDist: Record<number, number> | undefined = undefined;
-                    if (room.floorDistribution) {
-                      if (typeof room.floorDistribution === "string") {
-                        try {
-                          const parsed = JSON.parse(room.floorDistribution);
-                          if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-                            floorDist = parsed;
-                          }
-                        } catch {
-                          // Invalid JSON, ignore
-                        }
-                      } else if (typeof room.floorDistribution === "object" && room.floorDistribution !== null && !Array.isArray(room.floorDistribution)) {
-                        floorDist = room.floorDistribution as Record<number, number>;
-                      }
-                    }
-                    
-                    return {
-                      roomType: room.roomType || room.name || room.label || "Room",
-                      roomsCount: room.roomsCount || room.count || room.quantity || 0,
-                      floorDistribution: floorDist,
-                    };
-                  })}
-                />
-              </section>
-            )}
+            {mode === "admin" ? <SubmittedExtras property={property} longStay={isLongStay} onOpenPhoto={(url) => { setSelectedImageIndex(Math.max(0, photos.indexOf(url))); setShowLightbox(true); }} /> : null}
 
             {/* Admin uses the same room layout for both rental modes. */}
             {rooms.length > 0 && (isLongStay || mode === "admin") && (() => {

@@ -40,7 +40,7 @@ export function livingRuleLines(p: ReturnType<typeof leaseRulesPayload>): string
   return out;
 }
 
-export default function LeasePreviewDialog({ open, onClose, terms, houseRules, homeTitle, roomLet, supplied }: {
+export default function LeasePreviewDialog({ open, onClose, terms, houseRules, homeTitle, roomLet, supplied, brings }: {
   open: boolean;
   onClose: () => void;
   terms: unknown;
@@ -50,6 +50,8 @@ export default function LeasePreviewDialog({ open, onClose, terms, houseRules, h
   roomLet?: string | null;
   /** Beds, furniture and appliances one tenant receives, listed in the lease. */
   supplied?: string[];
+  /** Semi-furnished: what the tenant brings, listed in the lease. */
+  brings?: string[];
 }) {
   const [text, setText] = useState<string | null>(null);
   const [version, setVersion] = useState("");
@@ -61,7 +63,7 @@ export default function LeasePreviewDialog({ open, onClose, terms, houseRules, h
     let active = true;
     setText(null);
     setError("");
-    apiClient.post<{ text: string; version: string }>(`${apiBase}/lease-preview`, { terms, houseRules, homeTitle: homeTitle || null, ...(roomLet ? { roomLet } : {}), ...(supplied ? { supplied } : {}) })
+    apiClient.post<{ text: string; version: string }>(`${apiBase}/lease-preview`, { terms, houseRules, homeTitle: homeTitle || null, ...(roomLet ? { roomLet } : {}), ...(supplied ? { supplied } : {}), ...(brings?.length ? { brings } : {}) })
       .then((r) => { if (active) { setText(r.data.text); setVersion(r.data.version); } })
       .catch((e) => { if (active) setError(e?.response?.data?.error || "Could not build the lease. Finish the monthly terms and try again."); });
     return () => { active = false; };

@@ -1,4 +1,5 @@
 .box { width: min(520px, calc(100vw - 28px)); max-height: calc(100dvh - 40px); margin: auto; padding: 0; overflow: hidden; border: 0; border-radius: 14px; background: #fff; color: #40564f; font-size: 14px; line-height: 1.5; box-shadow: 0 24px 60px -20px rgb(6 30 27 / .5); }
+.box[data-wide] { width: min(720px, calc(100vw - 28px)); }
 .box::backdrop { background: rgb(6 30 27 / .55); }
 .box, .box * { box-sizing: border-box; }
 .inside { display: flex; flex-direction: column; max-height: calc(100dvh - 40px); }

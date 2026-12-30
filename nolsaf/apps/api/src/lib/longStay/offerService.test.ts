@@ -194,6 +194,18 @@ describe("acceptOffer", () => {
     expect(await accept("UNFURNISHED")).toContain("Supplied by the Landlord\tFixed fittings only. The Tenant brings beds, furniture and appliances");
   });
 
+  it("names what the tenant brings to a semi-furnished home", async () => {
+    const db = fakeDb();
+    const property = await db.property.findUnique();
+    property.longStayListing = { ...listing, furnished: "SEMI" };
+    property.roomsSpec = [{ bookingMode: "ENTIRE_UNIT", bedrooms: [{ beds: { queen: 1 }, tenantBrings: ["WARDROBE"] }], otherAmenities: ["Sofa set"], tenantBrings: ["TABLE"] }];
+    db.property.findUnique.mockResolvedValue(property);
+    await acceptOffer(db, offered, 3, TODAY);
+    const lines = db.tenancy.updateMany.mock.calls[0][0].data.termsSnapshot.leaseText.split("\n");
+    expect(lines).toContain("Supplied by the Landlord\t1 queen bed, Sofa set");
+    expect(lines).toContain("Brought by the Tenant\tWardrobe, Dining table");
+  });
+
   describe("on a monthly add-on (section 16)", () => {
     const addonListing = { ...listing, kind: "ADDON", addonStatus: "APPROVED", roomCode: "Studio", maxLeases: 1, turnoverDays: 2 };
     const addonDb = (bookings: any[]) => {
@@ -280,6 +292,11 @@ describe("lease", () => {
     expect(leaseTextOf(record)).toContain("Version LS-2026.11c-draft.");
     expect(leaseTextOf({ ...record, leaseVersion: "unknown" })).toBeNull();
     expect(leaseTextOf({ ...record, leaseHash: "0".repeat(64) })).toBeNull();
+  });
+
+  it("still opens a 12c agreement made before the tenant's own items were listed", () => {
+    const text = buildLease({ ...input, supplied: ["Sofa set"] }).replace(LEASE_VERSION, "LS-2026.12c-draft");
+    expect(leaseTextOf({ leaseVersion: "LS-2026.12c-draft", termsSnapshot: { lease: { ...input, supplied: ["Sofa set"] } }, leaseHash: leaseHash(text) })).toBe(text);
   });
 
   it("still opens a 12b agreement made before supplied items were listed", () => {

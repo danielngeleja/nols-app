@@ -17,7 +17,7 @@ import { z } from "zod";
 import { LONG_STAY_MAX_TERM_MONTHS, LongStayQuoteError, longStayOpen } from "./fees.js";
 import { buildLease, rebuildLease, addMonths, leaseHash, leaseRulesFrom, LEASE_VERSION, type LeaseInput } from "./lease.js";
 import { currentLongStayRates, discountForTerm, landlordGate, landlordGateRefusal, quoteLongStayTerm, rowToTerms, todayInEat } from "./listing.js";
-import { suppliedItems } from "./furnishing.js";
+import { suppliedItems, tenantItems } from "./furnishing.js";
 import { tenantPaymentRefusal } from "./tenantIdentity.js";
 import { CONFIRM_WITHIN_HOURS, logEvent, MAX_OPEN_REQUESTS_PER_TENANT, moveTenancy, newTenancyRef, TenancyError } from "./tenancyService.js";
 import { isTenancyStatus, RESERVATION_HOLD_STATUSES, TENANCY_DATE_HOLD_STATUSES } from "./tenancyState.js";
@@ -338,6 +338,7 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
     db.user.findUnique({ where: { id: tenancy.tenantId }, select: { fullName: true, name: true } }),
     db.user.findUnique({ where: { id: landlordId }, select: { fullName: true, name: true } }),
   ]);
+  const brings = tenantItems(property.roomsSpec, terms.furnished, tenancy.roomCode, terms.residencyRules?.monthlyAmenities);
   const leaseInput: LeaseInput = {
     tenancyRef: tenancy.publicRef,
     tenantName: tenant?.fullName || tenant?.name || "The Tenant",
@@ -358,6 +359,7 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
     noticePeriodDays: terms.noticePeriodDays,
     furnished: terms.furnished,
     supplied: suppliedItems(property.roomsSpec, terms.furnished, tenancy.roomCode, terms.residencyRules?.monthlyAmenities),
+    ...(brings?.length ? { brings } : {}),
     utilities: terms.utilities,
     balanceMethods: terms.balanceMethods,
     petsAllowed: terms.residencyRules?.petsAllowed ?? null,

@@ -5,6 +5,7 @@ import PropertyPreview from "@/components/PropertyPreview";
 import LongStayReview, { type ReviewCheck } from "@/components/admin/properties/LongStayReview";
 import { BadgeCheck, CalendarRange, Handshake, Hourglass, Loader2, MapPin, PencilLine, ScanEye, Search, Star, Users, Wrench, X, type LucideIcon } from "lucide-react";
 import PageProblem from "@/components/ui/PageProblem";
+import { FurnishingBadge } from "@/components/admin/properties/FurnishingReview";
 import apiClient from "@/lib/apiClient";
 import { useAdminQueryId } from "@/lib/adminRecordRefs";
 import Image from "next/image";
@@ -37,7 +38,7 @@ type Property = {
   assistedListing?: { status: string; partnerCode: string | null } | null;
   /** NIGHTLY or LONG_STAY (docs/LONG_STAY_RENTALS.md). */
   rentalMode?: string | null;
-  longStay?: { monthlyRent: number; currency: string } | null;
+  longStay?: { monthlyRent: number; currency: string; furnished?: string | null } | null;
   location?: {
     regionName?: string | null;
     district?: string | null;
@@ -548,6 +549,7 @@ export default function PropertyPreviewsPage() {
                         <span className={css.state} data-status={property.status}>{STATUS[property.status] ?? property.status}</span>
                       </div>
 
+                      {isLongStay ? <FurnishingBadge kind={property.longStay?.furnished} /> : null}
                       {isLongStay ? (
                         property.longStay ? (
                           <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">

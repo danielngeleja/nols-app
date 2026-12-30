@@ -5,3 +5,5 @@
 
 .tabs>a{display:inline-flex;align-items:center;flex-shrink:0;padding:12px 14px;border-bottom:2px solid transparent;color:#526c5e;font-size:12px;font-weight:600;text-decoration:none;white-space:nowrap}.tabs>a:hover{color:#02665e;background:#edf4ef}.tabs>a.activeTab{border-bottom-color:#02665e;color:#02665e;background:#edf5f0}.tabs>a:focus-visible{outline:2px solid #02665e;outline-offset:-3px}
 .financeLinks{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:16px 0}.table td>.textLink{display:flex;margin:5px 0}.panelHeading select{padding:7px 9px;border:1px solid #ccddcf;border-radius:7px;background:#fff;color:#304e37;font:inherit}
+
+/* The owner's version stands inside one card, so its parts are joined by lines, not boxed again. */

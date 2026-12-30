@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import css from "./popup.module.css";
 
-export default function Popup({ open, onClose, title, note, busy, foot, children }: { open: boolean; onClose: () => void; title: string; note?: ReactNode; busy?: boolean; foot?: ReactNode; children?: ReactNode }) {
+export default function Popup({ open, onClose, title, note, busy, wide, foot, children }: { open: boolean; onClose: () => void; title: string; note?: ReactNode; busy?: boolean; /** Room for a table. */ wide?: boolean; foot?: ReactNode; children?: ReactNode }) {
   const box = useRef<HTMLDialogElement>(null), name = useId();
   useEffect(() => {
     const el = box.current;
@@ -15,7 +15,7 @@ export default function Popup({ open, onClose, title, note, busy, foot, children
     if (!open && el.open) el.close();
   }, [open]);
   return (
-    <dialog ref={box} className={css.box} aria-labelledby={name} onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }} onClick={(e) => { if (e.target === box.current && !busy) onClose(); }}>
+    <dialog ref={box} className={css.box} data-wide={wide || undefined} aria-labelledby={name} onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }} onClick={(e) => { if (e.target === box.current && !busy) onClose(); }}>
       {open ? (
         <div className={css.inside}>
           <header><div><h2 id={name}>{title}</h2>{note ? <p>{note}</p> : null}</div><button type="button" aria-label="Close" disabled={busy} onClick={onClose}><X aria-hidden /></button></header>

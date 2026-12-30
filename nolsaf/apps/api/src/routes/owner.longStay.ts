@@ -83,6 +83,8 @@ const previewSchema = z.object({
   roomLet: z.string().trim().max(120).optional().nullable(),
   /** What the owner supplies, so the sample lists it as the real lease will. */
   supplied: z.array(z.string().trim().min(1).max(80)).max(60).optional(),
+  /** Semi-furnished: what the owner said the tenant brings. */
+  brings: z.array(z.string().trim().min(1).max(80)).max(60).optional(),
 }).strict();
 
 /**
@@ -116,6 +118,7 @@ router.post("/lease-preview", asyncHandler(async (req: AuthedRequest, res: Respo
     homeArea: body.data.homeArea,
     roomLet: body.data.roomLet,
     supplied: body.data.supplied,
+    brings: body.data.brings,
     today,
   });
   res.setHeader("Cache-Control", "no-store");

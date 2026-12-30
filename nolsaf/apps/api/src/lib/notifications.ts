@@ -827,6 +827,20 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
         title: "Your money has been sent",
         body: `${data.amountText || "Your withdrawal"} was sent to ${data.destination || "your payout account"}${data.paidAt ? `, ${data.paidAt}` : ""}.`
       },
+      owner_payout_event_paid: {
+        title: "Your event money has been sent",
+        body: `${data.amountText || "Your hired event payout"} was sent to your payout account.`
+      },
+      owner_payout_delayed: {
+        title: "Your payout is taking longer",
+        body: data.stage === "CONFIRMING"
+          ? `${data.amountText || "Your payout"} was sent, and the payment company has not confirmed it yet. We keep checking and will tell you here. You do not need to ask again.`
+          : `${data.amountText || "Your payout"} is being checked by our payments team before it is sent. Your money is safe with NoLSAF. We will tell you here when it is sent.`
+      },
+      owner_payout_not_sent: {
+        title: "Your payout did not go through",
+        body: `${data.amountText || "Your payout"} did not reach your account. It is still owed to you, and our payments team will follow it up. Check that your payout account is correct.`
+      },
       owner_payout_withdrawal_failed: {
         title: "Withdrawal could not be sent",
         body: `Your withdrawal of ${data.amountText || "your requested amount"} could not be sent, so no money left your NoLSAF balance. It is back in Ready; you can withdraw it again from My Payouts.`
@@ -1050,7 +1064,9 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
             ? "cancellation"
             : template.startsWith("booking")
               ? "booking"
-              : "property"
+              : template.startsWith("owner_payout")
+                ? "invoice"
+                : "property"
         }
       });
 

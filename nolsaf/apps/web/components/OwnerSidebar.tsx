@@ -185,7 +185,7 @@ export default function OwnerSidebar({ slim = false, floating = false, unreadCou
         { href: "/owner", label: "Dashboard", Icon: LayoutDashboard },
         { href: "/owner/notifications", label: "Inbox", Icon: Bell, waiting: unreadCount },
         { href: "/owner/reviews", label: "Guest reviews", Icon: Star, waiting: unansweredReviews },
-        ...(showPartnerConfirmations ? [{ href: "/owner/partner-confirmations", label: "Partner confirmations", Icon: ShieldCheck, waiting: partnerConfirmations.pending }] : []),
+        ...(showPartnerConfirmations ? [{ href: "/owner/partner-confirmations", label: "Confirm Partner", Icon: ShieldCheck, waiting: partnerConfirmations.pending }] : []),
         // NRMS opens its own workspace.
         { href: "/owner/nrms", label: "NRMS workspace", Icon: BedDouble },
       ],

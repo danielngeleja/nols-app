@@ -1,3 +1,4 @@
+import type { FurnishingCard } from "./longStay/furnishing.js";
 import type { PropertyImage } from "@prisma/client";
 import { APPROX_LOCATION_RADIUS_M, approximateCoordinates, hasPublicExactLocation, publicServices } from "./propertyLocationPrivacy.js";
 import { discountedNightlyNet, roomDiscountPercent } from "./roomDiscount.js";
@@ -23,9 +24,9 @@ export type PublicPropertyCard = {
   basePrice: number | null;
   currency: string | null;
   rentalMode: "NIGHTLY" | "LONG_STAY";
-  monthly?: { monthlyRent: number; currency: string; inspected: boolean };
+  monthly?: { monthlyRent: number; currency: string; inspected: boolean; furnishing: FurnishingCard | null };
   stayView?: "month" | "night";
-  longStay: { monthlyRent: number; currency: string; inspected: boolean } | null;
+  longStay: { monthlyRent: number; currency: string; inspected: boolean; furnishing: FurnishingCard | null } | null;
   maxGuests: number | null;
   totalBedrooms: number | null;
   totalBathrooms: number | null;
@@ -353,7 +354,7 @@ export function toBrowseCard(row: any, terms: any, inspected: boolean, monthlySe
   if (monthlySearch && row.rentalMode !== "LONG_STAY" && !dual) return null;
   const card = toPublicCard({ ...row, longStayListing: terms, longStayInspected: inspected });
   if (!dual) return card;
-  return { ...card, monthly: { monthlyRent: Number(terms.monthlyRent), currency: terms.currency, inspected },
+  return { ...card, monthly: { monthlyRent: Number(terms.monthlyRent), currency: terms.currency, inspected, furnishing: terms.furnishing ?? null },
     stayView: monthlySearch ? "month" : "night" };
 }
 
@@ -363,7 +364,7 @@ export function toPublicCard(p: any): PublicPropertyCard {
   const rentalMode = p.rentalMode === "LONG_STAY" ? "LONG_STAY" : "NIGHTLY";
   const monthlyRent = Number(p.longStayListing?.monthlyRent);
   const longStay = rentalMode === "LONG_STAY" && Number.isFinite(monthlyRent) && monthlyRent > 0
-    ? { monthlyRent, currency: p.longStayListing.currency ?? "TZS", inspected: p.longStayInspected === true }
+    ? { monthlyRent, currency: p.longStayListing.currency ?? "TZS", inspected: p.longStayInspected === true, furnishing: p.longStayListing.furnishing ?? null }
     : null;
   // If primaryImage is pre-extracted (e.g. from a raw SQL query using JSON_EXTRACT or
   // batchResolvePrimaryImages), use it directly — but still validate it's a renderable URL

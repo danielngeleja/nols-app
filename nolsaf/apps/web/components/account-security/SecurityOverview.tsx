@@ -58,7 +58,7 @@ export default function SecurityOverview({ scope, bare }: { scope: SecurityScope
         says={score === 3 ? "Every protection we offer is on." : score === 2 ? "One more step makes it strong." : `Only one thing protects ${scope.protects}.`}>
         {!twoStep ? <Link href={`${scope.base}/2fa`} className={pay.go}>Turn on two-step</Link> : !passkeys ? <Link href={`${scope.base}/passkeys`} className={pay.go}><Fingerprint aria-hidden />Add a passkey</Link> : null}
       </Lead>
-      <StepLine label="What protects your account" steps={steps} />
+      <StepLine label="What protects your account" steps={steps} upToDone />
       <Part title="Lately">
         <Ways>
           <Way Icon={MonitorSmartphone} name={last ? parseLogin(last).device : "Last sign-in"} text={last ? `Signed in ${relativeTime(last.at)}, ${eatDateTime(last.at).time}` : logins ? "No sign-in is recorded yet." : "Your sign-in history did not load."} side={history} />

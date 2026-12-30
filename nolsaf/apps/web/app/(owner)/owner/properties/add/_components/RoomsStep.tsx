@@ -11,9 +11,11 @@ import { RoomTypePicker } from "./RoomTypePicker";
 import { RoomPhotoSlots } from "./RoomPhotoSlots";
 import type { PhotoArea } from "@/lib/photoAreas";
 import { EntireUnitEditor } from "./EntireUnitEditor";
+import { SupplyRow, SupplySplit } from "./SupplySplit";
+import split from "./supply-split.module.css";
 import { NightlyPriceDialog } from "./NightlyPriceDialog";
-import type { BedroomLayout, Furnishing } from "@/lib/listingInventory";
-import { LONG_STAY_BATHROOM_FEATURES, LONG_STAY_BATHROOM_SUPPLIES, WATER_HEATER, bedsRequired, listsSuppliedFurnishing } from "@/lib/listingInventory";
+import type { BedroomLayout, Furnishing, SupplyKey } from "@/lib/listingInventory";
+import { LONG_STAY_BATHROOM_FEATURES, LONG_STAY_BATHROOM_SUPPLIES, WATER_HEATER, bedsRequired, couldBeFurnished, furnishingGap, isMainItem } from "@/lib/listingInventory";
 import { isRoomOnlyPropertyType, type PropertyBookingMode } from "@/lib/propertyBookingMode";
 import type { FloorUses } from "./floorUses";
 
@@ -77,6 +79,8 @@ export function RoomsStep({
   setOtherAmenities,
   otherAmenitiesText,
   setOtherAmenitiesText,
+  tenantBrings,
+  setTenantBrings,
   roomDescription,
   setRoomDescription,
   roomImages,
@@ -151,6 +155,9 @@ export function RoomsStep({
   setOtherAmenities: (v: string[]) => void;
   otherAmenitiesText: string;
   setOtherAmenitiesText: (v: string) => void;
+  /** Semi-furnished: the main items the tenant brings. */
+  tenantBrings: SupplyKey[];
+  setTenantBrings: (v: SupplyKey[]) => void;
   roomDescription: string;
   setRoomDescription: (v: string) => void;
   roomImages: string[];
@@ -210,7 +217,8 @@ export function RoomsStep({
   const MIN_PRICE = 5000; // Minimum price in TZS
   const priceOk = monthly || Number(pricePerNight) >= MIN_PRICE;
 
-  const isMultiStorey = buildingType === "multi_storey";
+  // Whole homes answer for their floor themselves (UnitFloors); nothing is placed for them.
+  const isMultiStorey = buildingType === "multi_storey" && bookingMode === "ROOM";
   const floorsCountNum = Number(totalFloors);
   const floorOptions = useMemo(() => {
     if (!isMultiStorey) return [];
@@ -234,13 +242,19 @@ export function RoomsStep({
   const floorsOk = !isMultiStorey || (roomFloors.length > 0 && roomsCountOk && floorDistSum === roomCountNum);
   const capacityOk = Number.isInteger(Number(roomMaxGuests)) && Number(roomMaxGuests) >= 1 && Number(roomMaxGuests) <= 99;
   const guestPricingOk = monthly || unitPricingMode === "FLAT" || (Number.isInteger(Number(unitIncludedGuests)) && Number(unitIncludedGuests) >= 1 && Number(unitIncludedGuests) < Number(roomMaxGuests) && Number(unitExtraGuestFee) > 0);
-  const furnishingOk = !monthly || furnishing !== "SEMI" || bedsPerRoom > 0 ||
-    listsSuppliedFurnishing([...otherAmenities, ...otherAmenitiesText.split(",")]);
+  const semi = monthly && furnishing === "SEMI";
+  const layout = { bookingMode: "ROOM", beds, tenantBrings, otherAmenities: [...otherAmenities, ...otherAmenitiesText.split(",")] };
+  const furnishingNeed = semi ? furnishingGap(layout, "SEMI") : null;
+  const furnishingOk = !furnishingNeed;
+  // "Stays" shows the bed picker; the bed itself is the answer once one is picked.
+  const [bedStays, setBedStays] = useState(false);
+  const bedAnswer = bedsPerRoom > 0 ? "STAYS" as const : tenantBrings.includes("BED") ? "BRINGS" as const : bedStays ? "STAYS" as const : null;
   const canAddRoomType = roomTypeOk && roomsCountOk && bedsOk && furnishingOk && capacityOk && guestPricingOk && roomImagesOk && priceOk && floorsOk;
   const roomSetupOk = roomTypeOk && roomsCountOk && bedsOk && floorsOk;
   const requiredChecks = [
     { label: "Room type", done: roomTypeOk },
     { label: requireBeds ? "Rooms, beds & guests" : "Rooms & capacity", done: roomsCountOk && bedsOk && capacityOk && floorsOk },
+    ...(semi ? [{ label: "Stays or tenant brings, for each item", done: furnishingOk }] : []),
     { label: "3 photos", done: roomImagesOk },
     ...(monthly ? [] : [{ label: "Nightly price", done: priceOk }, { label: "Guest pricing", done: guestPricingOk }]),
   ];
@@ -426,6 +440,7 @@ export function RoomsStep({
       bathItems={bathItems} setBathItems={setBathItems}
       otherAmenities={otherAmenities} setOtherAmenities={setOtherAmenities}
       otherAmenitiesText={otherAmenitiesText} setOtherAmenitiesText={setOtherAmenitiesText}
+      tenantBrings={tenantBrings} setTenantBrings={setTenantBrings}
       roomImages={roomImages} onPickRoomImages={onPickRoomImages} setRoomImages={setRoomImages}
       roomPhotoAreas={roomPhotoAreas} setRoomPhotoArea={setRoomPhotoArea}
       roomImageSaved={roomImageSaved} setRoomImageSaved={setRoomImageSaved}
@@ -441,6 +456,8 @@ export function RoomsStep({
       bathOptions={BATH_ITEMS} sharedOptions={ROOM_ITEMS}
       monthly={monthly}
       furnishing={furnishing}
+      totalFloors={buildingType === "multi_storey" ? Number(totalFloors) || 1 : 1} roomFloors={roomFloors} roomFloorDistribution={roomFloorDistribution}
+      onFloors={(floors, spread) => { setRoomFloors(floors); setRoomFloorDistribution(spread); }}
     />{longStaySlot}</div>}
     {isVisible && <StepFooter onPrev={goToPreviousStep} onNext={goToNextStep} prevDisabled={currentStep <= 0} nextDisabled={currentStep >= 6} />}
   </AddPropertySection>;
@@ -659,21 +676,26 @@ export function RoomsStep({
               <header className="ap-card-head">
                 <span className="ap-card-head-no">2</span>
                 <div className="ap-card-head-copy">
-                  <h3 className="ap-card-title">{unfurnished ? "Room capacity" : monthly ? "Supplied beds & capacity" : "Bed layout & guest capacity"}</h3>
-                  <p className="ap-card-sub">{unfurnished ? "No beds supplied. Set how many people each room can accommodate." : requireBeds ? "One room can have several bed types. Add the number of each below." : "Record any supplied beds and set the room’s capacity."}</p>
+                  <h3 className="ap-card-title">{unfurnished ? "Room capacity" : semi ? "Bed & capacity" : monthly ? "Supplied beds & capacity" : "Bed layout & guest capacity"}</h3>
+                  <p className="ap-card-sub">{unfurnished ? "No beds supplied. Set how many people each room can accommodate." : requireBeds ? "One room can have several bed types. Add the number of each below." : "Say if the bed stays, then set the room’s capacity."}</p>
                 </div>
-                {bedsOk && capacityOk ? (
+                {bedsOk && capacityOk && (!semi || bedsPerRoom > 0 || bedAnswer === "BRINGS") ? (
                   <span className="ap-card-tag">
                     <Check className="h-3.5 w-3.5" aria-hidden />
-                    {unfurnished ? `Up to ${roomMaxGuests} people` : bedsPerRoom ? `${bedsPerRoom} ${bedsPerRoom === 1 ? "bed" : "beds"} · ${selectedBedTypeCount} ${selectedBedTypeCount === 1 ? "type" : "types"}` : "No bed supplied"}
+                    {unfurnished ? `Up to ${roomMaxGuests} people` : bedsPerRoom ? `${bedsPerRoom} ${bedsPerRoom === 1 ? "bed" : "beds"} · ${selectedBedTypeCount} ${selectedBedTypeCount === 1 ? "type" : "types"}` : "Tenant brings the bed"}
                   </span>
                 ) : (
-                  <span className="ap-card-tag is-todo">{!capacityOk ? "Set capacity" : "Add beds"}</span>
+                  <span className="ap-card-tag is-todo">{!capacityOk ? "Set capacity" : semi && !bedAnswer ? "Does the bed stay?" : "Add beds"}</span>
                 )}
               </header>
 
               <div className="ap-card-body space-y-3">
-                {!unfurnished && <>
+                {semi && <SupplyRow item="BED" whole={false} name={roomTypeOk ? roomType : "this room"} value={bedAnswer} onChange={value => {
+                  setBedStays(value === "STAYS");
+                  setTenantBrings([...tenantBrings.filter(key => key !== "BED"), ...(value === "BRINGS" ? ["BED" as const] : [])]);
+                  if (value === "BRINGS") for (const key of selectedBedTypes) changeBed(key, -(Number(beds[key]) || 0));
+                }} />}
+                {!unfurnished && (!semi || bedAnswer === "STAYS") && <>
                 {selectedBedTypes.length > 0 ? <div className="ap-bed-layout-summary" aria-live="polite" aria-atomic="true">
                   <span className="ap-bed-layout-label">In each room</span>
                   <ul aria-label="Selected bed combination">
@@ -746,7 +768,6 @@ export function RoomsStep({
                     Room count is set but no beds yet. Add at least one bed.
                   </p>
                 ) : null}
-                {!furnishingOk && <p className="m-0 ap-note is-strong" role="alert">Semi-furnished needs at least one supplied bed, piece of furniture or appliance. List what stays, or choose unfurnished.</p>}
               </div>
             </section>
 
@@ -834,9 +855,17 @@ export function RoomsStep({
                 </div>
               </div>
 
+              {semi && <div className="ap-card-body space-y-3">
+                <span className="ap-label">Stays, or tenant brings?</span>
+                <SupplySplit keys={["WARDROBE", "SEATING", "TABLE"]} whole={false} name={roomTypeOk ? roomType : "this room"}
+                  items={otherAmenities} setItems={setOtherAmenities} text={otherAmenitiesText} setText={setOtherAmenitiesText} brings={tenantBrings} setBrings={setTenantBrings} />
+                {furnishingNeed ? <p className="m-0 ap-note is-strong" role="status"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />{furnishingNeed.text}</p>
+                  : couldBeFurnished(layout) ? <p className={split.said} role="status"><Check aria-hidden />Everything stays, so you can list this room as Furnished in Listing setup.</p> : null}
+              </div>}
+
               <div className="ap-card-body">
                 <span className="ap-label">{unfurnished ? "Room features" : "In the room"}</span>
-                {amenityChecks(unfurnished ? UNFURNISHED_ROOM_ITEMS : ROOM_ITEMS, otherAmenities, setOtherAmenities, OTHER_AMENITIES_ICONS)}
+                {amenityChecks(unfurnished ? UNFURNISHED_ROOM_ITEMS : semi ? ROOM_ITEMS.filter(item => !isMainItem(item)) : ROOM_ITEMS, otherAmenities, setOtherAmenities, OTHER_AMENITIES_ICONS)}
                 {monthly && !unfurnished && <div className="mt-3">
                   <span className="ap-label">Supplied bathroom items</span>
                   {amenityChecks(LONG_STAY_BATHROOM_SUPPLIES, bathItems, setBathItems, MONTHLY_BATHROOM_ICONS)}

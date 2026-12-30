@@ -1,6 +1,7 @@
 export const OWNER_BOOKING_NOTIFICATION_KINDS = new Set([
   'booking_created', 'invoice_paid', 'cancellation_reviewing', 'cancellation_processing',
   'cancellation_refunded', 'cancellation_rejected', 'booking_cancelled_by_guest', 'booking_moved_here',
+  'owner_payout_disbursed',
 ]);
 
 const CANCELLATION_KINDS = new Set([

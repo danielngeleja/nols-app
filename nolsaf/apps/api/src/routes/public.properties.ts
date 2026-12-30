@@ -3,6 +3,7 @@ import { currentLongStayRates, depositForRent, rentForTerm, publicLongStayPrice,
 import { publicInspectionReport } from "../lib/longStay/inspection.js";
 import { publicAddonOffer } from "../lib/longStay/addon.js";
 import { toBrowseCard } from "../lib/publicPropertyDto.js";
+import { furnishingCard } from "../lib/longStay/furnishing.js";
 import { effectiveRoomSelectionCode, roomsSpecEntries } from "../lib/roomSelectionCode.js";
 import { addonLines, addonLineFor, addonRoomLabel, termsForLine, addonOnSale, MONTHLY_ON_SALE_WHERE } from "../lib/longStay/leaseBlock.js";
 import { isLongStayCurrency, LONG_STAY_MAX_TERM_MONTHS, LONG_STAY_TERM_MONTHS, longStayOpen } from "../lib/longStay/fees.js";
@@ -366,7 +367,10 @@ async function browseCards(rows: Array<any>, monthlySearch: boolean, matchedRent
   const [terms, inspections] = await Promise.all([
     prisma.longStayListing.findMany({
       where: { propertyId: { in: ids }, OR: [{ kind: "HOME" }, { kind: "ADDON", addonStatus: "APPROVED" }] },
-      select: { propertyId: true, monthlyRent: true, currency: true, kind: true, addonStatus: true },
+      select: {
+        propertyId: true, monthlyRent: true, currency: true, kind: true, addonStatus: true,
+        furnished: true, roomCode: true, maxLeases: true, addonRooms: true, residencyRules: true,
+      },
     }),
     prisma.longStayInspection.findMany({
       where: { propertyId: { in: ids }, status: "PASSED", validUntil: { gte: new Date(`${todayInEat()}T00:00:00Z`) } },
@@ -378,7 +382,13 @@ async function browseCards(rows: Array<any>, monthlySearch: boolean, matchedRent
   return attachReviewRatings(rows.flatMap(row => {
     const terms = byProperty.get(Number(row.id));
     const rent = matchedRents?.get(Number(row.id));
-    const card = toBrowseCard(row, terms && rent ? { ...terms, monthlyRent: new Prisma.Decimal(rent) } : terms, inspected.has(Number(row.id)), monthlySearch);
+    const offer = terms && {
+      ...terms, ...(rent ? { monthlyRent: new Prisma.Decimal(rent) } : {}),
+      furnishing: terms.furnished
+        ? furnishingCard(row.roomsSpec, terms.furnished, addonLines(terms)?.map(line => line.roomCode), (terms.residencyRules as any)?.monthlyAmenities)
+        : null,
+    };
+    const card = toBrowseCard(row, offer, inspected.has(Number(row.id)), monthlySearch);
     const unit = matchedUnits?.get(Number(row.id));
     if (!card || !unit) return card ? [card] : [];
     // The size they asked for, at that size's price, not the cheapest thing at the address.

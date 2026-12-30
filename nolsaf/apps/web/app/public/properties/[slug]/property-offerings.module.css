@@ -1,0 +1,39 @@
+.offers, .offers * { box-sizing: border-box; }
+.offers { scroll-margin-top: 96px; overflow: hidden; border: 1px solid #c6ddd5; border-radius: 12px; background: #fff; color: #10221f; }
+.offers h3 { margin: 0; padding: 14px 18px 12px; color: #063f3a; font-size: 18px; font-weight: 600; line-height: 1.3; }
+/* Equal round stops on one line; the chosen one points at its things below. */
+.topics { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; padding: 14px 8px 0; border-bottom: 1px solid #c6ddd5; }
+.topics button { position: relative; display: grid; min-width: 0; justify-items: center; align-content: start; gap: 6px; margin: 0; padding: 0 0 13px; border: 0; background: none; color: #40564f; font: inherit; font-size: 13px; font-weight: 600; line-height: 1.2; cursor: pointer; }
+.topics button + button::before { position: absolute; top: 21px; right: 50%; left: -50%; height: 2px; background: #c6ddd5; content: ""; }
+.topics i { position: relative; z-index: 1; display: grid; width: 44px; height: 44px; place-items: center; border: 1.5px solid #9ac5b8; border-radius: 50%; background: #fff; box-shadow: 0 0 0 4px #fff; color: #02665e; font-style: normal; transition: background .25s, transform .25s; }
+.topics i svg { width: 20px; height: 20px; }
+.topics b { position: absolute; top: -5px; right: -6px; min-width: 19px; height: 19px; padding: 0 4px; border: 1.5px solid #fff; border-radius: 10px; background: #dff2ec; color: #02665e; font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; }
+.topics button:hover i { background: #eef8f5; }
+.topics button[aria-pressed="true"] { color: #02665e; }
+.topics button[aria-pressed="true"] i { border-color: #02665e; background: #02665e; color: #fff; transform: scale(1.08); }
+.topics button[aria-pressed="true"]::after { position: absolute; bottom: -6.5px; width: 11px; height: 11px; border: solid #c6ddd5; border-width: 1px 0 0 1px; background: #fff; content: ""; transform: rotate(45deg); }
+.topics button:focus-visible { outline: none; }
+.topics button:focus-visible i { outline: 2px solid #2b7389; outline-offset: 3px; }
+.things { padding: 16px 18px; }
+.things[hidden] { display: none; }
+.offers h3 + .things { padding-top: 2px; }
+.offers details { border-top: 1px solid #dfebe7; }
+.offers summary { display: flex; min-height: 48px; align-items: center; gap: 8px; padding: 0 18px; color: #063f3a; font-size: 15px; font-weight: 600; cursor: pointer; list-style: none; }
+.offers summary::-webkit-details-marker { display: none; }
+.offers summary small { color: #566b65; font-weight: 400; }
+.offers summary svg { width: 18px; height: 18px; margin-left: auto; color: #02665e; transition: transform .25s; }
+.offers details[open] summary svg { transform: rotate(180deg); }
+.offers summary:focus-visible { outline: 2px solid #2b7389; outline-offset: -4px; }
+@media (max-width: 640px) {
+  .offers h3, .offers summary { padding-inline: 16px; }
+  .things { padding: 16px; }
+  /* Few topics share the width; more of them slide, with the next one showing at the edge. */
+  .topics { grid-auto-columns: minmax(max(17.6vw, 56px), 1fr); padding: 13px 8px 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .topics::-webkit-scrollbar { display: none; }
+  .topics button { padding-bottom: 14px; font-size: 12.5px; }
+  .topics button[aria-pressed="true"]::after { bottom: 0; width: 34px; height: 3px; border: 0; border-radius: 3px 3px 0 0; background: #02665e; transform: none; }
+  .topics button + button::before { top: 20px; }
+  .topics i { width: 42px; height: 42px; box-shadow: 0 0 0 3px #fff; }
+  .topics b { right: -4px; min-width: 17px; height: 17px; padding: 0 3px; font-size: 10.5px; line-height: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .topics i { transition: none; } }

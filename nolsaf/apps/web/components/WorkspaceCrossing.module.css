@@ -26,7 +26,7 @@
 /* The green menu is the same on both sides: it only rises to the top in NRMS, and steps under the top bar again on the way back. */
 .screen[data-to="nrms"][data-from="owner"] .side { animation: into-nrms .55s cubic-bezier(.2, .8, .2, 1); }
 .screen[data-to="owner"] .side { top: 72px; animation: into-owner .55s cubic-bezier(.2, .8, .2, 1); }
-.screen[data-to="owner"] .top { top: 4px; right: 12px; left: 12px; height: 56px; align-items: center; padding: 0 16px; border: 0; background: #063f3a; }
+.screen[data-to="owner"] .top { top: 6px; right: 12px; left: 12px; height: 52px; align-items: center; padding: 0 16px; border: 0; background: #063f3a; }
 .screen[data-to="owner"] .top i { background: rgb(255 255 255 / 14%); }
 .screen[data-to="owner"] .page { top: 72px; right: 12px; left: calc(var(--side) + 24px); }
 

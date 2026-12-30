@@ -3,6 +3,7 @@ import Link from "next/link";
 import { cache } from "react";
 import { ArrowRight, Camera, ChevronDown, DoorClosed, Hammer, House, PiggyBank, type LucideIcon } from "lucide-react";
 import { OG_IMAGE, SITE_URL } from "@/lib/seo";
+import KindLinks from "./KindLinks";
 import MoneyJourney from "./MoneyJourney";
 import MonthPlan, { type Rates } from "./MonthPlan";
 import css from "./long-stays.module.css";
@@ -80,6 +81,8 @@ export default async function LongStaysPage() {
             <Link href="/account/register?role=owner" className={css.side}>I have a home to rent</Link>
           </div>
         </MonthPlan>
+
+        <section aria-labelledby="kinds"><h2 id="kinds">Choose how much you bring</h2><KindLinks open={open} /></section>
 
         <section aria-labelledby="journey"><h2 id="journey">From choosing to the keys</h2><MoneyJourney /></section>
 

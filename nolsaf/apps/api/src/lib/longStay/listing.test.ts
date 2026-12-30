@@ -38,11 +38,11 @@ describe("monthly furnishing inventory", () => {
   it("accepts an empty unfurnished or semi-furnished bedroom, but not a furnished one", () => {
     const rooms = [{ bookingMode: "ENTIRE_UNIT", bedrooms: [emptyBedroom] }];
     expect(furnishingInventoryRefusal(rooms, "UNFURNISHED")).toBeNull();
-    expect(furnishingInventoryRefusal(rooms, "SEMI")).toMatch(/needs at least one listed/);
+    expect(furnishingInventoryRefusal(rooms, "SEMI")).toMatch(/at least one main item/);
     expect(furnishingInventoryRefusal([{ ...rooms[0], otherAmenities: ["Refrigerator"] }], "SEMI")).toBeNull();
     expect(furnishingInventoryRefusal([{ ...rooms[0], otherAmenities: ["Freestanding wardrobe"] }], "SEMI")).toBeNull();
-    expect(furnishingInventoryRefusal([{ ...rooms[0], otherAmenities: ["Microwave"] }], "SEMI")).toBeNull();
-    expect(furnishingInventoryRefusal([{ ...rooms[0], otherAmenities: ["Built-in wardrobes", "Sink and worktop"] }], "SEMI")).toMatch(/needs at least one listed/);
+    expect(furnishingInventoryRefusal([{ ...rooms[0], otherAmenities: ["Microwave", "Curtains", "Mosquito nets"] }], "SEMI")).toMatch(/at least one main item/);
+    expect(furnishingInventoryRefusal([{ ...rooms[0], otherAmenities: ["Built-in wardrobes", "Sink and worktop"] }], "SEMI")).toMatch(/at least one main item/);
     expect(furnishingInventoryRefusal(rooms, "FURNISHED")).toMatch(/supplied bed/);
   });
   it("rejects supplied beds and a contradictory bed amenity for an unfurnished home", () => {

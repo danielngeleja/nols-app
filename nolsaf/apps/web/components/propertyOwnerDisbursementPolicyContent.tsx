@@ -3,7 +3,7 @@
 import Link from "@/components/PolicyLink";
 import { TermsSection } from "./Terms";
 
-export const PROPERTY_OWNER_DISBURSEMENT_POLICY_LAST_UPDATED = "2 December 2026";
+export const PROPERTY_OWNER_DISBURSEMENT_POLICY_LAST_UPDATED = "30 December 2026";
 
 export const PROPERTY_OWNER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
   {
@@ -26,8 +26,8 @@ export const PROPERTY_OWNER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
           As outlined in section 1.3.3 of our <Link href="/terms" className="text-blue-600 hover:text-blue-800 underline">Terms of Service</Link>, all payments made by Users are directed to NoLSAF accounts first. Subsequently, NoLSAF disburses the appropriate amounts to Property Owners in accordance with established agreements and payout schedules defined in this Disbursement Policy.
         </p>
         <p>
-          <strong>1.4 Changes Planned for 28 October 2026</strong><br />
-          This version introduces payout readiness immediately after a validated check-in and the checks in section 5.1.2, withdrawal confirmed by a one-time code, automatic sending of eligible payouts, and automatic sending of unclaimed payouts after 14 days with a prior reminder (section 5), together with the related verification and hold rules in sections 3, 4 and 5.7. In line with section 12.1, these changes take effect no earlier than 28 October 2026 and only after Property Owners have received at least 21 days&apos; notice. Until the effective date, the previous payout claim process continues to apply.
+          <strong>1.4 Payout Rules in Force</strong><br />
+          A payout is ready to withdraw immediately after a validated check-in and the checks in section 5.1.2. The Property Owner confirms each withdrawal with a passkey or a one-time code. Eligible payouts are then sent automatically, and payouts left unclaimed for 14 days are sent automatically after a reminder (section 5). The related verification and hold rules are in sections 3, 4 and 5.7. These rules replace the previous payout claim process.
         </p>
       </div>
     ),
@@ -38,23 +38,23 @@ export const PROPERTY_OWNER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
       <div className="space-y-4">
         <p>
           <strong>2.1 Right to Timely Disbursement</strong><br />
-          Property Owners and Drivers have the right to receive disbursements in accordance with the payout schedules outlined in this policy. NoLSAF is committed to processing disbursements within the specified timeframes, subject to the conditions and requirements set forth in this policy.
+          Property Owners have the right to receive disbursements in accordance with the payout schedules outlined in this policy. NoLSAF is committed to processing disbursements within the specified timeframes, subject to the conditions and requirements set forth in this policy.
         </p>
         <p>
           <strong>2.2 Right to Transparent Accounting</strong><br />
-          Property Owners and Drivers have the right to access detailed records of all transactions, earnings, deductions, and disbursements through their respective dashboards on the NoLSAF platform. This includes the right to view transaction history, pending payments, and payment schedules.
+          Property Owners have the right to access detailed records of all transactions, earnings, deductions, and disbursements through their dashboards on the NoLSAF platform. This includes the right to view transaction history, pending payments, and payment schedules.
         </p>
         <p>
           <strong>2.3 Right to Dispute Resolution</strong><br />
-          Property Owners and Drivers have the right to dispute any discrepancies in their earnings, deductions, or disbursements. Disputes must be submitted through the appropriate channels as outlined in section 11 (Dispute Resolution) of this policy.
+          Property Owners have the right to dispute any discrepancies in their earnings, deductions, or disbursements. Disputes must be submitted through the appropriate channels as outlined in section 11 (Dispute Resolution) of this policy.
         </p>
         <p>
           <strong>2.4 Right to Payment Method Selection</strong><br />
-          Property Owners and Drivers have the right to select their preferred digital payment method for receiving disbursements, subject to availability and the payment methods supported by NoLSAF as outlined in section 4 (Payment Methods) of this policy.
+          Property Owners have the right to select their preferred digital payment method for receiving disbursements, subject to availability and the payment methods supported by NoLSAF as outlined in section 4 (Payment Methods) of this policy.
         </p>
         <p>
           <strong>2.5 Right to Information</strong><br />
-          Property Owners and Drivers have the right to receive clear information about payment schedules, fees, deductions, and any changes to the disbursement policy. NoLSAF will provide advance notice of any significant changes as outlined in section 12 (Amendments to Disbursement Policy).
+          Property Owners have the right to receive clear information about payment schedules, fees, deductions, and any changes to the disbursement policy. NoLSAF will provide advance notice of any significant changes as outlined in section 12 (Amendments to Disbursement Policy).
         </p>
       </div>
     ),

@@ -22,9 +22,9 @@ export function Lead({ label, big, says, warm, children }: { label: string; big:
 
 export type Step = { name: string; text: string; Icon: LucideIcon; href?: string; held?: boolean; strong?: boolean; done?: boolean; later?: boolean }
 /** Steps on one line. With an address, a step leads to its own page. */
-export function StepLine({ steps, label }: { steps: Step[]; label: string }) {
+export function StepLine({ steps, label, upToDone }: { steps: Step[]; label: string; /** Nothing leads on by itself: green only joins the steps that are done from the start. */ upToDone?: boolean }) {
   // Where some steps are still to come, the line is green only as far as things have gone.
-  const ahead = steps.findIndex((step) => step.later), part = ahead < 0 ? (steps.every((step) => step.done) ? 100 : null) : (Math.max(0, ahead - 1) / (steps.length - 1)) * 100
+  const ahead = steps.findIndex((step) => step.later || (upToDone && !step.done)), part = ahead < 0 ? (steps.every((step) => step.done) ? 100 : null) : (Math.max(0, ahead - 1) / (steps.length - 1)) * 100
   return (
     <div className={pay.road} role="group" aria-label={label} style={{ "--stops": steps.length } as CSSProperties}>
       <i className={pay.rail} style={part == null ? undefined : { background: `linear-gradient(90deg, #02665e ${part}%, #dbe6e2 ${part}%)` }} aria-hidden />

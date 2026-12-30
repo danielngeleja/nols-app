@@ -58,6 +58,8 @@ export const longStayPreviewSchema = z.object({
   homeArea: z.string().trim().max(200).optional().nullable(),
   /** What the owner supplies, so the sample lists it as the real lease will. */
   supplied: z.array(z.string().trim().min(1).max(80)).max(60).optional(),
+  /** Semi-furnished: what the owner said the tenant brings. */
+  brings: z.array(z.string().trim().min(1).max(80)).max(60).optional(),
 }).strict();
 
 export async function longStayLeasePreviewFor(db: any, raw: unknown, landlordName: string): Promise<ToolResult> {
@@ -77,6 +79,7 @@ export async function longStayLeasePreviewFor(db: any, raw: unknown, landlordNam
     homeTitle: body.data.homeTitle || "[This home]",
     homeArea: body.data.homeArea,
     supplied: body.data.supplied,
+    brings: body.data.brings,
     today,
   });
   return { status: 200, body: { text, version: LEASE_VERSION, sample: { moveInDate, termMonths } } };

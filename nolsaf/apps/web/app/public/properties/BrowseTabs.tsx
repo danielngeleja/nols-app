@@ -25,6 +25,8 @@ export function browseParams(current: URLSearchParams, key: BrowseKey): URLSearc
   next.set("page", "1");
   next.delete("minPrice");
   next.delete("maxPrice");
+  // Only a home by the month is furnished or not.
+  if (key !== "long-stay") next.delete("furnishing");
   if (["price_asc", "price_desc"].includes(next.get("sort") ?? "")) next.delete("sort");
   return next;
 }

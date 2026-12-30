@@ -1,5 +1,7 @@
 export type BedKey = "twin" | "full" | "queen" | "king";
-export type BedroomLayout = { name: string; beds: Record<BedKey, number>; sleeps?: number };
+/** The main items a semi-furnished home answers one by one: it stays, or the tenant brings it. */
+export type SupplyKey = "BED" | "WARDROBE" | "SEATING" | "TABLE" | "COOKING" | "FRIDGE";
+export type BedroomLayout = { name: string; beds: Record<BedKey, number>; sleeps?: number; wardrobe?: boolean; tenantBrings?: SupplyKey[]; /** Form only: "stays" was chosen and the bed is still to be picked. */ bedStays?: boolean };
 export type Furnishing = "FURNISHED" | "SEMI" | "UNFURNISHED";
 
 export const FURNISHING_LABELS: Record<Furnishing, string> = {
@@ -47,15 +49,22 @@ export function isLongStaySuppliedFurnishing(item: unknown): boolean {
   return typeof item === "string" && (longStayFurnishings.has(item.trim().toLowerCase()) || SEATING.test(item));
 }
 
-export function listsSuppliedFurnishing(items: unknown): boolean {
-  return Array.isArray(items) && items.some(isLongStaySuppliedFurnishing);
-}
+/** Listed items that mean a main item stays. */
+export const SUPPLY_ITEMS: Record<Exclude<SupplyKey, "BED">, RegExp> = {
+  WARDROBE: /^(freestanding )?wardrobes?$/i,
+  SEATING,
+  TABLE: /\b(tables?|desks?)\b/i,
+  COOKING,
+  FRIDGE: /\b(fridges?|refrigerators?)\b/i,
+};
+export const isMainItem = (item: string) => Object.values(SUPPLY_ITEMS).some(match => match.test(item.trim()));
 
 type SuppliedLayout = {
   bookingMode?: string;
   roomType?: string;
   beds?: Partial<Record<BedKey, number>>;
-  bedrooms?: Array<{ beds?: Partial<Record<BedKey, number>> }>;
+  bedrooms?: Array<{ name?: string; beds?: Partial<Record<BedKey, number>>; wardrobe?: boolean; tenantBrings?: string[] }>;
+  tenantBrings?: string[];
   otherAmenities?: string[];
   amenities?: string[];
 };
@@ -70,8 +79,57 @@ export function suppliedItemsOf(room: SuppliedLayout | null | undefined): string
     const count = holders.reduce((sum, holder) => sum + Math.max(0, Number(holder.beds?.[key]) || 0), 0);
     return count ? [`${count} ${key} ${count === 1 ? "bed" : "beds"}`] : [];
   });
-  const items = new Map(layoutItems(room).filter(item => isLongStaySuppliedFurnishing(item) || COOKING.test(item)).map(item => [item.trim().toLowerCase(), item.trim()]));
-  return [...beds, ...items.values()];
+  const wardrobes = holders.filter(holder => "wardrobe" in holder && holder.wardrobe === true).length;
+  const items = new Map(layoutItems(room).filter(item => (isLongStaySuppliedFurnishing(item) || isMainItem(item)) && !(wardrobes && SUPPLY_ITEMS.WARDROBE.test(item.trim()))).map(item => [item.trim().toLowerCase(), item.trim()]));
+  return [...beds, ...(wardrobes ? [`${wardrobes} ${wardrobes === 1 ? "wardrobe" : "wardrobes"}`] : []), ...items.values()];
+}
+
+export const hasOwnKitchen = (items: string[]) => items.some(item => ["private kitchen", "kitchenette"].includes(item.trim().toLowerCase()));
+const SUPPLY_NAMES: Record<SupplyKey, string> = { BED: "Bed", WARDROBE: "Wardrobe", SEATING: "Sofa or chairs", TABLE: "Dining table", COOKING: "Stove or cooker", FRIDGE: "Fridge" };
+export const supplyName = (key: SupplyKey, whole: boolean) => !whole && key === "TABLE" ? "Table or desk" : SUPPLY_NAMES[key];
+type SupplyAnswer = { key: SupplyKey; bedroom: number | null; name: string; stays: boolean; brings: boolean };
+const holdsBed = (holder?: { beds?: Partial<Record<BedKey, number>> }) => BED_ORDER.some(key => Number(holder?.beds?.[key]) > 0);
+
+/**
+ * Each main item of a semi-furnished layout and what the owner said about it.
+ * What is listed as supplied always wins over an older "tenant brings".
+ */
+export function supplyAnswers(room: SuppliedLayout): SupplyAnswer[] {
+  const whole = room.bookingMode === "ENTIRE_UNIT", items = layoutItems(room).map(item => item.trim());
+  const answer = (key: SupplyKey, stays: boolean, holder: { tenantBrings?: string[] }, bedroom: number | null = null): SupplyAnswer =>
+    ({ key, bedroom, name: supplyName(key, whole), stays, brings: !stays && Boolean(holder.tenantBrings?.includes(key)) });
+  const shared = (key: Exclude<SupplyKey, "BED">) => answer(key, items.some(item => SUPPLY_ITEMS[key].test(item)), room);
+  if (!whole) return [answer("BED", holdsBed(room), room), shared("WARDROBE"), shared("SEATING"), shared("TABLE")];
+  return [
+    ...(room.bedrooms ?? []).flatMap((bedroom, i) => [answer("BED", holdsBed(bedroom), bedroom, i), answer("WARDROBE", bedroom.wardrobe === true, bedroom, i)]),
+    shared("SEATING"), shared("TABLE"), ...(hasOwnKitchen(items) ? [shared("COOKING"), shared("FRIDGE")] : []),
+  ];
+}
+
+const bedroomNameOf = (room: SuppliedLayout, i: number) => room.bedrooms?.[i]?.name?.replace(/\s+/g, " ").trim().slice(0, 50) || `Bedroom ${i + 1}`;
+
+/** What the owner said the tenant brings, worded as the lease lists it. Undefined when the owner was never asked. */
+export function tenantBringsOf(room: SuppliedLayout | null | undefined): string[] | undefined {
+  if (!room || !Array.isArray(room.tenantBrings)) return undefined;
+  const answers = supplyAnswers(room);
+  return answers.filter(answer => answer.brings).flatMap(answer => {
+    if (answer.bedroom == null) return [answer.name];
+    const same = answers.filter(other => other.key === answer.key);
+    if (same.length === 1) return [answer.name];
+    if (same.every(other => other.brings)) return answer.bedroom === 0 ? [`${answer.name}s for all bedrooms`] : [];
+    return [`${answer.name} for ${bedroomNameOf(room, answer.bedroom)}`];
+  });
+}
+
+/** Built-in wardrobes are a fixed fitting, so they do not make a home semi-furnished. */
+function keepsMainItem(room: SuppliedLayout): boolean {
+  const items = layoutItems(room).map(item => item.trim()), builtIn = items.some(item => item.toLowerCase() === "built-in wardrobes");
+  return supplyAnswers(room).some(({ key, stays }) => stays && !(builtIn && key === "WARDROBE")) || items.some(item => isMainItem(item) && !(builtIn && SUPPLY_ITEMS.WARDROBE.test(item)));
+}
+
+/** True when a semi-furnished layout supplies everything a furnished one must. */
+export function couldBeFurnished(room: SuppliedLayout): boolean {
+  return supplyAnswers(room).every(answer => answer.stays) && !furnishingGap(room, "FURNISHED");
 }
 
 /**
@@ -81,12 +139,19 @@ export function suppliedItemsOf(room: SuppliedLayout | null | undefined): string
  */
 export function furnishingGap(room: SuppliedLayout, furnishing: Furnishing | null | undefined): { needs: string; text: string } | null {
   const items = layoutItems(room);
-  if (furnishing === "SEMI" && !suppliedItemsOf(room).length) {
-    return { needs: "one bed, piece of furniture or appliance", text: "Semi-furnished needs at least one supplied bed, piece of furniture or appliance. List what stays, or choose unfurnished." };
+  if (furnishing === "SEMI") {
+    const open = supplyAnswers(room).filter(answer => !answer.stays && !answer.brings)
+      .map(({ name, bedroom }) => name.toLowerCase() + (bedroom == null ? "" : ` in ${bedroomNameOf(room, bedroom)}`));
+    if (open.length) {
+      const named = open.length > 3 ? `${open.slice(0, 2).join(", ")} and ${open.length - 2} more` : open.join(", ");
+      return { needs: `"stays" or "tenant brings" for ${named}`, text: `Stays, or tenant brings? Still to answer: ${named}.` };
+    }
+    if (!keepsMainItem(room)) return { needs: "one main item that stays", text: "The tenant brings every main item, so this home is unfurnished. Mark one item that stays, or choose Unfurnished in Listing setup." };
+    return null;
   }
   if (furnishing !== "FURNISHED" || room.bookingMode !== "ENTIRE_UNIT") return null;
   const seat = !items.some(item => SEATING.test(item));
-  const cook = items.some(item => ["private kitchen", "kitchenette"].includes(item.trim().toLowerCase())) && !items.some(item => COOKING.test(item));
+  const cook = hasOwnKitchen(items) && !items.some(item => COOKING.test(item));
   if (!seat && !cook) return null;
   const needs = [seat ? "a sofa set or chairs" : null, cook ? "a stove or oven" : null].filter(Boolean).join(" and ");
   return { needs, text: `Furnished needs ${needs}. List what you supply, or choose semi-furnished.` };
@@ -117,6 +182,7 @@ export function monthlyBathroomItems(items: string[], unfurnished: boolean): str
 export function monthlyRoomInventory<T extends {
   beds: Record<BedKey, number>;
   bedrooms?: BedroomLayout[];
+  tenantBrings?: SupplyKey[];
   otherAmenities?: string[];
   amenities?: string[];
   bathItems?: string[];
@@ -135,22 +201,32 @@ export function monthlyRoomInventory<T extends {
     ...(Array.isArray(room.bathItems) && { bathItems: monthlyBathroomItems(bath, unfurnished) }),
     ...(room.towelColor && { towelColor: "" }),
     ...(unfurnished && {
-      beds: NO_SUPPLIED_BEDS,
-      ...(Array.isArray(room.bedrooms) && { bedrooms: room.bedrooms.map(bedroom => ({ ...bedroom, beds: NO_SUPPLIED_BEDS })) }),
+      beds: NO_SUPPLIED_BEDS, tenantBrings: undefined,
+      ...(Array.isArray(room.bedrooms) && { bedrooms: room.bedrooms.map(bedroom => ({ ...bedroom, beds: NO_SUPPLIED_BEDS, wardrobe: undefined, tenantBrings: undefined })) }),
     }),
   };
 }
 
-export function firstIncompleteBedroomIndex(bedrooms: BedroomLayout[], requireBeds = true): number {
+/** What a semi-furnished bedroom has not said yet. */
+export function openBedroomAnswers(bedroom: BedroomLayout): Array<"BED" | "WARDROBE"> {
+  return [
+    ...(holdsBed(bedroom) || bedroom.tenantBrings?.includes("BED") ? [] : ["BED" as const]),
+    ...(bedroom.wardrobe || bedroom.tenantBrings?.includes("WARDROBE") ? [] : ["WARDROBE" as const]),
+  ];
+}
+
+/** `split` is a semi-furnished home: every bedroom also says whether its bed and wardrobe stay. */
+export function firstIncompleteBedroomIndex(bedrooms: BedroomLayout[], requireBeds = true, split = false): number {
   return bedrooms.findIndex((bedroom) =>
     !bedroom?.name?.trim() ||
     (requireBeds && !(["twin", "full", "queen", "king"] as BedKey[]).some((key) => Number(bedroom?.beds?.[key]) > 0)) ||
+    (split && openBedroomAnswers(bedroom).length > 0) ||
     !Number.isInteger(Number(bedroom?.sleeps)) || Number(bedroom?.sleeps) < 1 || Number(bedroom?.sleeps) > 99
   );
 }
 
-export function hasCompleteBedrooms(bedrooms: BedroomLayout[] | undefined, requireBeds = true): boolean {
-  return Array.isArray(bedrooms) && bedrooms.length > 0 && firstIncompleteBedroomIndex(bedrooms, requireBeds) === -1;
+export function hasCompleteBedrooms(bedrooms: BedroomLayout[] | undefined, requireBeds = true, split = false): boolean {
+  return Array.isArray(bedrooms) && bedrooms.length > 0 && firstIncompleteBedroomIndex(bedrooms, requireBeds, split) === -1;
 }
 
 export function aggregateBedroomBeds(bedrooms: BedroomLayout[]): Record<BedKey, number> {

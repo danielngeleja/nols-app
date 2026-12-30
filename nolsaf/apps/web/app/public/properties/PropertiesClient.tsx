@@ -60,6 +60,8 @@ import PublicApprovedPropertyCard, { type PublicApprovedPropertyCardData } from 
 import HomeFinder, { HOME_EXTRAS } from "./HomeFinder";
 import { browseSeo } from "@/lib/browseSeo";
 import BrowseTabs from "./BrowseTabs";
+import FurnishingFilter from "./FurnishingFilter";
+import { furnishingKind } from "@/lib/furnishingView";
 import TripPicker from "./TripPicker";
 import { readTrip, TRIP_KEYS, writeTrip } from "@/lib/stayTrip";
 import { homeSizeName, onlyHomes } from "@/lib/homeSizes";
@@ -680,6 +682,8 @@ export default function PropertiesPage() {
     if (types.length) chips.push({ key: "types", label: types.map((type) => PROPERTY_TYPES.find((row) => row.key === type)?.label ?? type).join(", "), onRemove: () => remove(["types", "type", "bedrooms"]) });
     const bedrooms = homeSizeName(getParam(qp, "bedrooms"));
     if (bedrooms) chips.push({ key: "bedrooms", label: bedrooms, onRemove: () => remove(["bedrooms"]) });
+    const furnishing = getParam(qp, "rental") === "long-stay" ? furnishingKind(getParam(qp, "furnishing")) : null;
+    if (furnishing) chips.push({ key: "furnishing", label: furnishing.name, onRemove: () => remove(["furnishing"]) });
     const amenities = parseAmenitiesParam(qp);
     if (amenities.length) chips.push({ key: "amenities", label: `Amenities: ${amenities.join(", ")}`, onRemove: () => remove(["amenities", "services"]) });
     const nearbyServices = parseCsvParam(qp, "nearbyServices");
@@ -883,7 +887,7 @@ export default function PropertiesPage() {
 
   const clearFilters = () => {
     const next = new URLSearchParams(qp.toString());
-    ["q","sort","region","district","ward","street","minPrice","maxPrice","types","type","bedrooms","amenities","services","nearbyServices","paymentModes","freeCancellation","groupStay","nearLat","nearLng","radiusKm","city",...TRIP_KEYS].forEach((k) => next.delete(k));
+    ["q","sort","region","district","ward","street","minPrice","maxPrice","types","type","bedrooms","furnishing","amenities","services","nearbyServices","paymentModes","freeCancellation","groupStay","nearLat","nearLng","radiusKm","city",...TRIP_KEYS].forEach((k) => next.delete(k));
     next.set("page", "1");
     router.push(propertiesUrl(next));
     closeFilters();
@@ -1170,6 +1174,19 @@ export default function PropertiesPage() {
 
           {/* Event venues are their own browse mode, not stays: own finder and venue cards. */}
           {browsingEvents ? <EventVenuesBrowse query={q} resultsHref={resultsHref} data={eventVenues} {...eventSearch} /> : (<>
+          {rental === "long-stay" && (
+            <div className="mb-4 mt-4">
+              <FurnishingFilter
+                search={qp.toString()}
+                onPick={(kind) => {
+                  const next = new URLSearchParams(qp.toString());
+                  next.set("page", "1");
+                  setOrDelete(next, "furnishing", kind);
+                  router.push(propertiesUrl(next), { scroll: false });
+                }}
+              />
+            </div>
+          )}
           {/* What the list is narrowed to; each part comes off on its own */}
           {appliedChips.length > 0 && (
             <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -1406,6 +1423,7 @@ export default function PropertiesPage() {
                     >
                       <PublicApprovedPropertyCard
                         p={p}
+                        byTheMonth={rental === "long-stay"}
                         systemCommission={systemCommission}
                         priorityImage={idx === 0}
                         resultsHref={resultsHref}
@@ -1428,6 +1446,7 @@ export default function PropertiesPage() {
                   >
                     <PublicApprovedPropertyCard
                       p={p}
+                      byTheMonth={rental === "long-stay"}
                       systemCommission={systemCommission}
                       priorityImage={idx === 0}
                       resultsHref={resultsHref}
