@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { longStayPhotoAreaRefusal, sanitizePhotoAreas } from "./photoAreas.js";
+import { longStayPhotoAreaRefusal, longStayUnitPhotoRefusal, sanitizePhotoAreas } from "./photoAreas.js";
 import { publicPhotoAreas } from "./publicPropertyDto.js";
 
 const A = "https://res.cloudinary.com/demo/image/upload/v1/properties/a.jpg";
@@ -37,6 +37,16 @@ describe("longStayPhotoAreaRefusal", () => {
 
   it("reads a JSON string as stored by MariaDB", () => {
     expect(longStayPhotoAreaRefusal([A], JSON.stringify({ [A]: "KITCHEN" }))).toMatch(/bedroom and bathroom/);
+  });
+});
+
+describe("longStayUnitPhotoRefusal", () => {
+  it("requires two uploaded photos per area and excludes duplicate URLs and local previews", () => {
+    const photos = ["bed1", "bed2", "living1", "living2", "bath1", "bath2"].map(name => `https://example.test/${name}.jpg`);
+    const areas = Object.fromEntries(photos.map((url, index) => [url, ["BEDROOM", "LIVING", "BATHROOM"][Math.floor(index / 2)]]));
+    expect(longStayUnitPhotoRefusal(photos, areas)).toBeNull();
+    expect(longStayUnitPhotoRefusal([...photos.slice(0, 5), photos[4], "blob:preview"], { ...areas, "blob:preview": "BATHROOM" })).toMatch(/bathroom/);
+    expect(longStayUnitPhotoRefusal(photos, { ...areas, [photos[5]]: "OUTSIDE" })).toMatch(/bathroom/);
   });
 });
 

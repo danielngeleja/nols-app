@@ -25,12 +25,20 @@
 import { Router, type RequestHandler, type Response } from "express";
 import { z } from "zod";
 import { prisma } from "@nolsaf/prisma";
+import type { Prisma } from "@prisma/client";
 import { type AuthedRequest, blockImpersonated, requireAuth, requireRole } from "../middleware/auth.js";
 import { asyncHandler } from "../middleware/errorHandler.js";
 import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
 import { limitDisbursementAdminRead, limitDisbursementAdminWrite } from "../middleware/rateLimit.js";
 import { highValue } from "../lib/privilegedPolicy.js";
-import { approveDisbursement, requestDisbursement, submitToAzamPay, PayoutStateError } from "../services/payouts/ledger.js";
+import { auditOrThrow } from "../lib/audit.js";
+import { accountNumberSearch } from "../services/payouts/accountSearch.js";
+import { loadAutoLaneSettings } from "../services/payouts/autoLane.js";
+import { ownerWithdrawalLimit } from "../services/payouts/ownerWithdrawalLimit.js";
+import { payoutStops } from "../services/payouts/payoutStop.js";
+import { loadPayoutSafeguards } from "../services/payouts/riskScoring.js";
+import { disbursementSendingEnabled } from "../services/payouts/senderSwitch.js";
+import { approveDisbursement, requestDisbursement, singlePayoutCeiling, submitToAzamPay, PayoutStateError } from "../services/payouts/ledger.js";
 import { PayoutIneligibleError } from "../services/payouts/eligibility.js";
 import { checkDisbursementStatus } from "../services/payouts/reconciliation.js";
 import { recordRecovery, RecoveryError, waiveRecovery } from "../services/payouts/recovery.js";
@@ -46,6 +54,8 @@ import { AzamPayDisburseError } from "../services/azampay/disbursement/errors.js
 import {
   formBatch,
   authorizeBatch,
+  autoLaneAuthorizedToday,
+  batchTotalCeiling,
   closeAbandonedBatchIfEmpty,
   describeSelfRelease,
   BatchStateError,
@@ -85,14 +95,20 @@ function challengeStatus(err: ReleaseChallengeError, fallback: number): number {
  * Payout destinations are shown truncated in list views. The queue is a
  * whole-population view of every partner's account number, and its free-text
  * search matches on that column, so returning them in full turned the list
- * into an enumeration oracle for any ADMIN. The unmasked number stays
- * available on the single-item detail view, where access is one record at a
- * time and attributable.
+ * into an enumeration oracle for any ADMIN. The full number is available one
+ * payout at a time from POST /:id/account-number, which needs finance re-auth
+ * and records who looked.
  */
 function maskAccountNumber(accountNumber: string): string {
   const value = String(accountNumber ?? "");
   if (value.length <= 4) return "•".repeat(value.length);
   return `${"•".repeat(Math.min(value.length - 4, 8))}${value.slice(-4)}`;
+}
+
+/** Fields no screen needs: provider payloads and the integrity hashes. */
+function forScreen<T extends Record<string, any>>(row: T) {
+  const { rawRequest, rawResponse, approvalFingerprint, securityClearedFingerprint, activeSourceKey, batchFingerprint, ...rest } = row;
+  return rest;
 }
 
 /**
@@ -154,9 +170,11 @@ router.get(
       return;
     }
     const wanted = String(req.query.stage || "").toUpperCase();
-    const rows = await prisma.payoutRelease.findMany({
+    // Read apart, so newer finished payouts can never push an old stuck one off the list.
+    const readReleases = (where: Prisma.PayoutReleaseWhereInput, take: number) => prisma.payoutRelease.findMany({
+      where,
       orderBy: { updatedAt: "desc" },
-      take: 500,
+      take,
       include: {
         booking: { select: { checkIn: true, checkOut: true, guestName: true, property: { select: { title: true } } } },
         withdrawalJobs: { orderBy: { id: "desc" }, take: 1, select: {
@@ -164,13 +182,19 @@ router.get(
         } },
       },
     });
+    const over = ["RELEASED", "CANCELLED"], stopped = ["WITHDRAWING", "HELD"];
+    const rows = (await Promise.all([
+      readReleases({ status: { in: stopped } }, 500),
+      readReleases({ status: { notIn: [...stopped, ...over] } }, 500),
+      readReleases({ status: { in: over } }, 500),
+    ])).flat();
     const claimIds = rows.map((r) => r.sourceId);
     const ownerIds = [...new Set(rows.map((r) => r.ownerId))];
     const [claims, owners, recovered, otpGuards, allocations] = await Promise.all([
       prisma.invoice.findMany({ where: { id: { in: claimIds } }, select: { id: true, netPayable: true, status: true, paidAt: true, invoiceNumber: true } }),
       prisma.user.findMany({
         where: { id: { in: ownerIds } },
-        select: { id: true, name: true, fullName: true, email: true },
+        select: { id: true, name: true, fullName: true },
       }),
       prisma.ownerPayoutRecoveryApplication.groupBy({ by: ["invoiceId"], where: { invoiceId: { in: claimIds } }, _sum: { amount: true } }),
       prisma.payoutWithdrawalOtpGuard.findMany({ where: { ownerId: { in: ownerIds } }, select: { ownerId: true, lockedAt: true, failedAttempts: true } }),
@@ -178,7 +202,7 @@ router.get(
         select: { releaseId: true, grossAmount: true, recoveryDeduction: true, challengeId: true } }),
     ]);
     const claimById = new Map<number, (typeof claims)[number]>(claims.map((c) => [c.id, c]));
-    const ownerName = new Map(owners.map((o) => [o.id, o.fullName || o.name || o.email || `Owner ${o.id}`]));
+    const ownerName = new Map(owners.map((o) => [o.id, o.fullName || o.name || "Unnamed owner"]));
     const recoveredById = new Map(recovered.map((r) => [r.invoiceId, Number(r._sum.amount ?? 0)]));
     const otpByOwner = new Map<number, { lockedAt: Date | null }>(otpGuards.map((g) => [g.ownerId, g]));
     const transfers = await prisma.disbursement.findMany({
@@ -311,9 +335,9 @@ router.get(
     });
     const owners = await prisma.user.findMany({
       where: { id: { in: rows.map((row) => row.userId) } },
-      select: { id: true, name: true, fullName: true, email: true },
+      select: { id: true, name: true, fullName: true },
     });
-    const names = new Map(owners.map((row) => [row.id, row.fullName || row.name || row.email || `Owner ${row.id}`]));
+    const names = new Map(owners.map((row) => [row.id, row.fullName || row.name || "Unnamed owner"]));
     const invoiceIds = [...new Set(rows.flatMap((row) => row.allocations.map((part) => part.invoiceId)))];
     const [invoices, transfers, recovered] = await Promise.all([
       prisma.invoice.findMany({ where: { id: { in: invoiceIds } }, select: { id: true, invoiceNumber: true, bookingId: true } }),
@@ -390,13 +414,25 @@ router.get(
       take: 200,
       include: { applications: { select: { invoiceId: true, amount: true, createdAt: true } } },
     });
+    // Totals cover every debt, whichever ones are listed.
+    const [byStatus, overdue] = await Promise.all([
+      prisma.ownerPayoutRecovery.groupBy({ by: ["status"], _count: { _all: true }, _sum: { amount: true, recoveredAmount: true } }),
+      prisma.ownerPayoutRecovery.count({ where: { status: "OPEN", dueAt: { lt: new Date() } } }),
+    ]);
+    const open = byStatus.find((row) => row.status === "OPEN");
     const owners = await prisma.user.findMany({
       where: { id: { in: [...new Set(rows.map((r) => r.ownerId))] } },
-      select: { id: true, name: true, fullName: true, email: true },
+      select: { id: true, name: true, fullName: true },
     });
-    const ownerName = new Map(owners.map((o) => [o.id, o.fullName || o.name || o.email || `Owner ${o.id}`]));
+    const ownerName = new Map(owners.map((o) => [o.id, o.fullName || o.name || "Unnamed owner"]));
     res.json({
       ok: true,
+      totals: {
+        counts: Object.fromEntries(byStatus.map((row) => [row.status, row._count._all])),
+        owed: Number(open?._sum.amount ?? 0),
+        recovered: Number(open?._sum.recoveredAmount ?? 0),
+        overdue,
+      },
       recoveries: rows.map((r) => ({
         id: r.id,
         ownerId: r.ownerId,
@@ -483,8 +519,8 @@ router.post(
       res.status(400).json({ ok: false, error: "Invalid recovery." });
       return;
     }
-    if (note.length < 5) {
-      res.status(400).json({ ok: false, error: "A note explaining the waiver is required." });
+    if (note.length < 5 || note.length > 500) {
+      res.status(400).json({ ok: false, error: "Explain the waiver in 5 to 500 characters." });
       return;
     }
     try {
@@ -583,7 +619,11 @@ router.post(
     const body = provisionSchema.parse(req.body);
     try {
       const result = await provisionPayoutAccountFromProfile(body.sourceType, body.sourceId);
-      res.status(result.reused ? 200 : 201).json({ ok: true, ...result });
+      res.status(result.reused ? 200 : 201).json({
+        ok: true,
+        ...result,
+        account: { ...result.account, accountNumber: maskAccountNumber(result.account.accountNumber) },
+      });
     } catch (err) {
       handlePayoutServiceError(err, res);
     }
@@ -601,13 +641,14 @@ router.get(
     // row: our own reference, AzamPay's reference, and the payout account.
     // MySQL doesn't support `mode: "insensitive"`; its default collations are
     // case-insensitive, so plain `contains` already matches either case.
+    const byAccount = query.q ? accountNumberSearch(query.q) : null;
     const search = query.q
       ? {
           OR: [
             { externalReferenceId: { contains: query.q } },
             { pgReferenceId: { contains: query.q } },
             { payoutAccount: { is: { accountName: { contains: query.q } } } },
-            { payoutAccount: { is: { accountNumber: { contains: query.q } } } },
+            ...(byAccount ? [{ payoutAccount: { is: byAccount } }] : []),
           ],
         }
       : {};
@@ -661,8 +702,15 @@ router.get(
       prisma.disbursementBatch.count({ where: { status: "DRAFT", mode: { not: "AUTO" } } }),
     ]);
 
+    // Why a payout on its way is not moving, so nobody has to guess.
+    const stops = await payoutStops(
+      disbursements
+        .filter((d) => ["APPROVED", "BATCHED", "AUTHORIZED"].includes(d.status))
+        .map((d) => ({ ...d, payeeUserId: d.payoutAccount.userId }))
+    );
     const masked = disbursements.map((d) => ({
-      ...d,
+      ...forScreen(d),
+      stoppedBecause: stops.get(d.id) ?? null,
       payoutAccount: { ...d.payoutAccount, accountNumber: maskAccountNumber(d.payoutAccount.accountNumber) },
     }));
 
@@ -690,6 +738,33 @@ router.get(
   })
 );
 
+/** GET /admin/disbursements/controls — the limits and switches money passes on its way out. Read only. */
+router.get(
+  "/controls",
+  limitDisbursementAdminRead,
+  asyncHandler(async (_req: AuthedRequest, res: Response) => {
+    const [auto, usedToday, safeguards, ownerDailyTzs] = await Promise.all([
+      loadAutoLaneSettings(),
+      autoLaneAuthorizedToday(),
+      loadPayoutSafeguards(),
+      ownerWithdrawalLimit(prisma),
+    ]);
+    res.json({
+      ok: true,
+      sending: disbursementSendingEnabled(),
+      automatic: { on: auto.enabled && auto.dailyCapTzs !== null, dailyCapTzs: auto.dailyCapTzs, usedTodayTzs: usedToday },
+      limits: {
+        onePayoutTzs: singlePayoutCeiling(),
+        oneBatchTzs: batchTotalCeiling(),
+        ownerDailyTzs,
+        payeeDailyTzs: safeguards.dailyCapPerPayeeTzs,
+        reviewFromTzs: safeguards.reviewThresholdTzs,
+      },
+      twoPeople: twoPersonReleaseRequired(),
+    });
+  })
+);
+
 /** POST /admin/disbursements — create a REQUESTED disbursement for any eligible source. */
 router.post(
   "/",
@@ -698,7 +773,7 @@ router.post(
     const body = createSchema.parse(req.body);
     try {
       const disbursement = await requestDisbursement({ ...body, requestedById: req.user!.id });
-      res.status(201).json({ ok: true, disbursement });
+      res.status(201).json({ ok: true, disbursement: forScreen(disbursement) });
     } catch (err) {
       handlePayoutServiceError(err, res);
     }
@@ -714,7 +789,7 @@ router.post(
     const { id } = idSchema.parse(req.params);
     try {
       const disbursement = await approveDisbursement(id, req.user!.id);
-      res.json({ ok: true, disbursement });
+      res.json({ ok: true, disbursement: forScreen(disbursement) });
     } catch (err) {
       handlePayoutServiceError(err, res);
     }
@@ -765,7 +840,7 @@ router.post(
     try {
       const disbursement = await submitToAzamPay(id);
       await writeAdminAudit(req, "DISBURSEMENT_SUBMIT_RETRIED", id, { previousStatus: current.status });
-      res.json({ ok: true, disbursement });
+      res.json({ ok: true, disbursement: forScreen(disbursement) });
     } catch (err) {
       handlePayoutServiceError(err, res);
     }
@@ -782,7 +857,7 @@ router.post(
     try {
       const disbursement = await checkDisbursementStatus(id);
       await writeAdminAudit(req, "DISBURSEMENT_STATUS_CHECKED", id, { resultStatus: disbursement.status });
-      res.json({ ok: true, disbursement });
+      res.json({ ok: true, disbursement: forScreen(disbursement) });
     } catch (err) {
       handlePayoutServiceError(err, res);
     }
@@ -863,7 +938,7 @@ router.get(
 
     res.json({
       ok: true,
-      batches,
+      batches: batches.map(forScreen),
       abandonedCount,
       status: status ?? null,
       readyToBatch: {
@@ -892,7 +967,11 @@ router.get(
       include: {
         formedBy: { select: { id: true, name: true, email: true } },
         authorizedBy: { select: { id: true, name: true, email: true } },
-        items: { include: { payoutAccount: true }, orderBy: { id: "asc" } },
+        items: {
+          // Only what the page shows; the account row holds more than a releaser needs.
+          include: { payoutAccount: { select: { id: true, userId: true, provider: true, type: true, accountNumber: true, accountName: true } } },
+          orderBy: { id: "asc" },
+        },
       },
     });
     if (!batch) return res.status(404).json({ error: "Not found" });
@@ -915,6 +994,12 @@ router.get(
       blocked: self.isSelfRelease && independent,
     };
 
+    const stops = await payoutStops(
+      batch.items
+        .filter((item) => ["BATCHED", "AUTHORIZED"].includes(item.status))
+        .map((item) => ({ ...item, payeeUserId: item.payoutAccount.userId }))
+    );
+
     // Same reasoning as the queue list: this is many partners' destinations in
     // one response. Last four digits is enough for the authorizer to sanity
     // check a row against what the partner told them.
@@ -922,9 +1007,10 @@ router.get(
       ok: true,
       release,
       batch: {
-        ...batch,
+        ...forScreen(batch),
         items: batch.items.map((item) => ({
-          ...item,
+          ...forScreen(item),
+          stoppedBecause: stops.get(item.id) ?? null,
           payoutAccount: { ...item.payoutAccount, accountNumber: maskAccountNumber(item.payoutAccount.accountNumber) },
         })),
       },
@@ -1163,7 +1249,7 @@ router.post(
       });
       res.json({
         ok: true,
-        batch: authorized,
+        batch: authorized && forScreen(authorized),
         queued: true,
         releaseAuthority: self!.isSelfRelease
           ? releasedWith === "PASSKEY" ? "SELF_RELEASE_WITH_PASSKEY" : "SELF_RELEASE_WITH_CHALLENGE"
@@ -1186,9 +1272,10 @@ router.post(
  * were shown. Destinations are masked everywhere except the CSV, and only
  * when the caller asks for them unmasked with a live finance grant.
  */
+const reportDay = z.string().trim().max(30).refine((value) => /^\d{4}-\d{2}-\d{2}(T.+)?$/.test(value) && !Number.isNaN(Date.parse(value)), "Choose a real date");
 const reportFilterSchema = z.object({
-  from: z.string().trim().min(8).max(30).optional(),
-  to: z.string().trim().min(8).max(30).optional(),
+  from: reportDay.optional(),
+  to: reportDay.optional(),
   dateField: z.enum(REPORT_DATE_FIELDS).default("createdAt"),
   /** Comma-separated so one param covers "all owners" and "owners plus drivers" alike. */
   groups: z.string().trim().max(120).optional(),
@@ -1289,7 +1376,7 @@ router.get(
         batch: row.batch,
         recipient: {
           userId: row.payoutAccount.userId,
-          name: row.payoutAccount.user?.name || row.payoutAccount.user?.email || row.payoutAccount.accountName,
+          name: row.payoutAccount.user?.name || row.payoutAccount.accountName,
           accountName: row.payoutAccount.accountName,
           accountNumber: maskAccountNumber(row.payoutAccount.accountNumber),
           destinationType: row.payoutAccount.type,
@@ -1342,8 +1429,8 @@ router.get(
     const csv = toReportCsv(rows, { label: query.label, unmasked: query.unmasked });
 
     // entityId 0: an export is a set, not one record. The set is described by
-    // the filters recorded alongside it.
-    await writeAdminAudit(req, "DISBURSEMENT_REPORT_EXPORTED", 0, {
+    // the filters recorded alongside it. Strict: no record, no file.
+    await auditOrThrow(prisma, req, "DISBURSEMENT_REPORT_EXPORTED", "DISBURSEMENT", null, {
       rows: rows.length,
       unmasked: query.unmasked,
       dateField: filters.dateField,
@@ -1356,7 +1443,9 @@ router.get(
       recipientUserId: filters.recipientUserId ?? null,
       currency: filters.currency ?? null,
       batchReference: filters.batchReference ?? null,
-    });
+      payoutAccountId: filters.payoutAccountId ?? null,
+      search: filters.q ?? null,
+    }, 0);
 
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="${reportFileName(filters)}"`);
@@ -1370,7 +1459,7 @@ router.get(
 router.get(
   "/security-review",
   limitDisbursementAdminRead,
-  asyncHandler(async (_req: AuthedRequest, res: Response) => {
+  asyncHandler(async (req: AuthedRequest, res: Response) => {
     const disbursements = await prisma.disbursement.findMany({
       where: { status: "SECURITY_REVIEW" },
       include: { payoutAccount: true, approvedBy: { select: { id: true, name: true, email: true } } },
@@ -1379,7 +1468,9 @@ router.get(
     res.json({
       ok: true,
       disbursements: disbursements.map((d) => ({
-        ...d,
+        ...forScreen(d),
+        /** The server refuses this admin's clearance; the page says so before they write a note. */
+        approvedByYou: d.approvedById !== null && d.approvedById === req.user!.id,
         payoutAccount: { ...d.payoutAccount, accountNumber: maskAccountNumber(d.payoutAccount.accountNumber) },
       })),
     });
@@ -1427,8 +1518,10 @@ router.post(
     // from is the one that may now be an empty frozen shell.
     const previousBatchId = current.batchId;
     const cleared = await prisma.$transaction(async (tx) => {
-      const updated = await tx.disbursement.update({
-        where: { id },
+      // Claimed on the state that was read: a second click, or a payout that
+      // moved in the meantime, clears nothing.
+      const claimed = await tx.disbursement.updateMany({
+        where: { id, status: "SECURITY_REVIEW", updatedAt: current.updatedAt },
         data: {
           status: "APPROVED",
           batchId: null,
@@ -1440,6 +1533,7 @@ router.post(
           securityClearedFingerprint: current.approvalFingerprint,
         },
       });
+      if (claimed.count !== 1) return null;
       // Append-only: the hold and its clearance both stay readable on the
       // detail view after securityReviewReason has been wiped from the row.
       await tx.disbursementEvent.create({
@@ -1451,8 +1545,17 @@ router.post(
           message: `Cleared by admin #${req.user!.id}: ${body.note}`.slice(0, 300),
         },
       });
-      return updated;
+      await auditOrThrow(tx, req, "DISBURSEMENT_SECURITY_REVIEW_CLEARED", "DISBURSEMENT", { status: current.status }, {
+        heldReason,
+        riskLevel: current.riskLevel,
+        riskFlags: current.riskFlags,
+        note: body.note,
+        approvedById: current.approvedById,
+        previousBatchId,
+      }, id);
+      return tx.disbursement.findUnique({ where: { id } });
     });
+    if (!cleared) return res.status(409).json({ error: "This payout changed while you were reviewing it. Open it again before clearing." });
 
     // The item is now unbatched and back in the APPROVED pool. If it was the
     // last member of a batch frozen at authorize time, that batch has nothing
@@ -1460,17 +1563,29 @@ router.post(
     // row in the list forever. Never throws, and never affects this response.
     const batchClosed = previousBatchId ? await closeAbandonedBatchIfEmpty(previousBatchId, req.user!.id) : false;
 
-    await writeAdminAudit(req, "DISBURSEMENT_SECURITY_REVIEW_CLEARED", id, {
-      heldReason,
-      riskLevel: current.riskLevel,
-      riskFlags: current.riskFlags,
-      note: body.note,
-      approvedById: current.approvedById,
-      previousBatchId,
-      batchClosed,
-    });
+    res.json({ ok: true, disbursement: forScreen(cleared), batchClosed });
+  })
+);
 
-    res.json({ ok: true, disbursement: cleared, batchClosed });
+/**
+ * POST /admin/disbursements/:id/account-number — the full destination of one
+ * payout. Needs finance re-auth and is recorded before it is shown; every other
+ * response carries the last four digits only.
+ */
+router.post(
+  "/:id/account-number",
+  limitDisbursementAdminWrite,
+  requireAdminFinanceGrant,
+  asyncHandler(async (req: AuthedRequest, res: Response) => {
+    const { id } = idSchema.parse(req.params);
+    const row = await prisma.disbursement.findUnique({
+      where: { id },
+      select: { payoutAccountId: true, payoutAccount: { select: { accountNumber: true } } },
+    });
+    if (!row) return res.status(404).json({ error: "Not found" });
+    await auditOrThrow(prisma, req, "DISBURSEMENT_ACCOUNT_NUMBER_VIEWED", "DISBURSEMENT", null, { payoutAccountId: row.payoutAccountId }, id);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, accountNumber: row.payoutAccount.accountNumber });
   })
 );
 
@@ -1490,11 +1605,17 @@ router.get(
       include: {
         payoutAccount: true,
         approvedBy: { select: { id: true, name: true, email: true } },
-        events: { orderBy: { createdAt: "desc" } },
+        events: { orderBy: { createdAt: "desc" }, omit: { payload: true, eventHash: true } },
       },
     });
     if (!disbursement) return res.status(404).json({ error: "Not found" });
-    res.json({ ok: true, disbursement });
+    res.json({
+      ok: true,
+      disbursement: {
+        ...forScreen(disbursement),
+        payoutAccount: { ...disbursement.payoutAccount, accountNumber: maskAccountNumber(disbursement.payoutAccount.accountNumber) },
+      },
+    });
   })
 );
 

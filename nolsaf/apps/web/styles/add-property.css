@@ -2764,6 +2764,101 @@ label.ap-btn {
 }
 
 /* Nearby places */
+
+.ap-nearby-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #d6e6e0;
+  border-radius: 10px;
+  background: #fff;
+  color: #123f39;
+  color-scheme: light;
+  container: nearby / inline-size;
+}
+.ap-nearby-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 14px 18px; }
+.ap-nearby-head-copy { display: grid; min-width: 0; flex: 1; gap: 3px; }
+.ap-nearby-head-copy h3 { margin: 0; color: #073b36; font-size: 16px; font-weight: 700; }
+.ap-nearby-head-copy p, .ap-nearby-optional { margin: 0; color: #506961; font-size: 12px; }
+.ap-nearby-count { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 5px; background: #e6f3ee; color: #02665e; font-size: 12px; }
+.ap-nearby-heading-icon { display: grid; flex: none; place-items: center; color: #02665e; width: 36px; height: 36px; border-radius: 8px; background: #e6f3ee; }
+.ap-nearby-add {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid #b7d6cb;
+  border-radius: 6px;
+  background: #fff;
+  color: #075d55;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.ap-nearby-add:hover, .ap-nearby-add[aria-expanded="true"] { background: #e6f3ee; }
+.ap-nearby-workspace:empty { display: none; }
+.ap-nearby-workspace { padding: 0 18px 14px; }
+.ap-nearby-editor { min-width: 0; max-width: 62rem; padding: 14px; border: 1px solid #dfebe7; border-radius: 8px; background: #f7fbf9; container: nearby-editor / inline-size; }
+.ap-nearby-type-field { max-width: 18rem; }
+.ap-nearby-type-field .ap-label { margin-bottom: 6px; }
+.ap-nearby-editor h4 { margin: 0 0 12px; color: #073b36; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.ap-nearby-status { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; color: #506961; font-size: 12px; }
+.ap-nearby-editor .ap-place-form { margin: 0; max-width: 62rem; padding: 0; border: 0; background: transparent; }
+.ap-nearby-editor .ap-place-main, .ap-nearby-editor .ap-place-main.has-name, .ap-nearby-editor .ap-place-secondary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.ap-nearby-editor .ap-place-main.has-name > div:first-child { grid-column: auto; }
+.ap-nearby-editor .ap-place-secondary, .ap-nearby-editor .ap-form-actions { border-color: #dfebe7; }
+.add-property-view .ap-nearby-editor .ap-label, .ap-nearby-editor .ap-btn-text { color: #284d45; }
+.ap-nearby-editor .ap-label-opt, .ap-nearby-editor .ap-price-unit, .ap-nearby-editor .ap-place-distance-summary small, .ap-nearby-editor .ap-place-select-wrap > svg { color: #506961; }
+.ap-nearby-editor .ap-label .text-red-300, .ap-nearby-editor .ap-field-error { color: #a93434; }
+.ap-nearby-editor :is(.ap-nearby-input, .ap-nearby-select) {
+  box-sizing: border-box;
+  min-height: 40px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid #c5dbd3;
+  border-radius: 6px;
+  background: #fff;
+  color: #123f39;
+  font: inherit;
+}
+.ap-nearby-editor .ap-nearby-select { appearance: none; padding-right: 36px; }
+.ap-nearby-editor :is(.ap-nearby-input, .ap-nearby-select):focus-visible { outline: 2px solid #80b8ab; outline-offset: 1px; }
+.add-property-view .ap-nearby-editor :is(.ap-price, .ap-toggle, .ap-place-distance-summary) {
+  border-color: #c5dbd3;
+  background: #fff;
+  color: #123f39;
+}
+.add-property-view .ap-nearby-editor .ap-price input { color: #123f39; }
+.add-property-view .ap-nearby-editor input::placeholder { color: #657a73; }
+.ap-nearby-editor .ap-nearby-input.is-invalid { border-color: #bd5757; }
+.add-property-view .ap-nearby-editor .ap-toggle.is-on { border-color: #8fc3b3; background: #e3f3ed; color: #075d55; }
+.ap-nearby-editor .ap-place-distance-summary strong { white-space: normal; }
+.ap-nearby-card .ap-place-tiles { order: 1; display: block; padding: 0 18px; border-top: 1px solid #dfebe7; }
+.ap-nearby-card .ap-place-tile { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "icon name actions" ". details details"; align-items: center; gap: 5px 10px; padding: 10px 0; border: 0; border-radius: 0; background: #fff; }
+.ap-nearby-card .ap-place-tile + .ap-place-tile { border-top: 1px solid #dfebe7; }
+.ap-nearby-card .ap-place-tile > div:first-child { display: contents; }
+.ap-nearby-card .ap-place-tile .ap-floor-no { grid-area: icon; }
+.ap-nearby-card .ap-place-tile > div:first-child > div:nth-child(2) { grid-area: name; }
+.ap-nearby-card .ap-place-tile > div:first-child > div:last-child { grid-area: actions; }
+.ap-nearby-card .ap-place-tile.is-editing .ap-nearby-saved-name { color: #02665e; }
+.ap-nearby-card :is(.ap-floor-no, .ap-icon-btn, .ap-reach-dot) { background: #edf6f2; color: #02665e; }
+.ap-nearby-saved-name { margin: 0; color: #073b36; font-weight: 650; overflow-wrap: anywhere; }
+.ap-nearby-saved-meta, .ap-nearby-card .ap-place-dist { margin: 0; color: #506961; font-size: 12px; }
+.ap-nearby-card .ap-place-dist strong { color: #073b36; }
+.ap-nearby-card .ap-place-foot { grid-area: details; flex-wrap: wrap; border: 0; padding: 0; }
+@container nearby (min-width: 660px) {
+  .ap-nearby-card .ap-place-tile { grid-template-columns: auto minmax(8rem, 1fr) minmax(12rem, .7fr) auto; grid-template-areas: "icon name details actions"; }
+  .ap-nearby-editor { padding: 16px; }
+}
+@container nearby-editor (min-width: 490px) {
+  .ap-nearby-editor .ap-place-main { grid-template-columns: minmax(0, 1fr) minmax(0, 13rem); }
+  .ap-nearby-editor .ap-place-main.has-name > div:first-child { grid-column: 1 / -1; }
+  .ap-nearby-editor .ap-place-main.has-name { grid-template-columns: minmax(0, 1fr) minmax(0, 13rem); }
+}
+@container nearby-editor (min-width: 680px) {
+  .ap-nearby-editor .ap-place-main.has-ownership { grid-template-columns: minmax(0, 1fr) minmax(7rem, 10rem) minmax(9rem, 13rem); }
+  .ap-nearby-editor .ap-place-secondary { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+}
 /* A place kind to add: a checklist row that opens the form */
 .ap-place-pick {
   @apply w-full border-0 bg-transparent font-medium;
@@ -4206,3 +4301,480 @@ button:active:not(:disabled) {
 .ap-room-type-options { background: #2d383a; border-color: #607771; }
 .ap-room-type-option[data-focus] { background: #3b5c52; color: #eef4f0; }
 .ap-room-type-option[data-selected] { color: #bedfd2; }
+
+
+/* The long-stay layout and bedroom editors share the owner payout card styles. */
+.ap-rental-card {
+  width: 100%;
+  color-scheme: light;
+  container: rental-card / inline-size;
+}
+
+.ap-monthly-panels { display: grid; grid-template-columns: minmax(0, 1fr); }
+.ap-monthly-panels > .ap-rental-card { min-width: 0; border: 0; border-radius: 0; }
+.ap-monthly-panels > .ap-lease-card { border-block-start: 1px solid #dfebe7; background: #f7fbf9; }
+@container rental-card (min-width: 1000px) {
+  .ap-monthly-panels { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+  .ap-monthly-panels > .ap-lease-card { border-block-start: 0; border-inline-start: 1px solid #dfebe7; }
+}
+.ap-income-identity { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 10px; }
+.ap-income-with-layouts .ap-income-identity { grid-column: 1 / -1; padding-bottom: 8px; border-bottom: 1px solid #dfebe7; }
+.ap-income-with-layouts .ap-income-list { display: grid; gap: 8px; }
+.ap-income-with-layouts .ap-income-row { grid-template-columns: minmax(0, 1fr); }
+.ap-income-with-layouts .ap-income-unit { display: flex; align-items: center; gap: 10px; }
+.ap-income-unit .ap-income-unit-copy { display: grid; min-width: 0; justify-items: start; gap: 2px; }
+.ap-income-unit .ap-income-thumb { display: grid; width: 52px; height: 44px; flex: none; place-items: center; overflow: hidden; border-radius: 6px; background: #e3f3ed; color: #02665e; }
+.ap-income-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ap-income-layout-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; }
+.ap-income-layout-actions small { color: #8a4526; font-size: 11px; }
+.ap-income-layout-actions button { display: grid; width: 34px; height: 34px; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #02665e; cursor: pointer; }
+.ap-income-layout-actions button:hover { background: #e3f3ed; }
+.ap-income-layout-actions button:last-child:hover { background: #fbe3d3; color: #8a4526; }
+.ap-income-layout-actions svg { width: 15px; height: 15px; }
+
+.ap-money-title { margin: 0 0 4px; color: #063f3a; font-size: 16px; font-weight: 600; }
+.ap-income-total { overflow-wrap: anywhere; }
+.ap-income-total span { color: #566b65; font-size: 13px; font-weight: 500; letter-spacing: normal; }
+.ap-income-details, .ap-lease-details { display: grid; gap: 12px; padding: 14px 20px 16px; }
+.ap-income-list { list-style: none; margin: 0; padding: 0; }
+.ap-income-row { display: grid; grid-template-columns: minmax(8rem, .75fr) minmax(0, 2fr); align-items: start; gap: 10px 20px; }
+.ap-income-list .ap-income-row { padding: 12px 10px; border-top: 1px solid #edf3f1; }
+.ap-income-list .ap-income-row[data-active] { border-color: #d3e4de; border-radius: 7px; background: #f1f8f5; }
+.ap-income-with-layouts .ap-income-list .ap-income-row { padding: 12px 14px; border: 1px solid #dceae4; border-radius: 9px; }
+.ap-income-with-layouts .ap-income-list .ap-income-row[data-active] { border-color: #bad8cd; background: #fff; }
+.ap-income-unit {
+  display: grid; min-width: 0; justify-items: start; gap: 3px; padding: 0; border: 0; background: transparent;
+  color: #063f3a; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere;
+}
+.ap-income-unit strong { font-size: 14px; font-weight: 600; }
+.ap-income-unit-copy > span { display: flex; align-items: center; gap: 5px; color: #566b65; font-size: 12px; }
+.ap-income-unit[aria-pressed="true"] .ap-income-unit-copy > span:last-child,
+.ap-income-unit:hover .ap-income-unit-copy > span:last-child { color: #02665e; }
+.ap-income-unit[aria-pressed="true"] .ap-income-unit-copy > span:last-child { font-weight: 650; }
+.ap-income-unit svg, .ap-income-warning svg { width: 14px; height: 14px; flex: none; }
+.ap-income-calculation { display: grid; grid-template-columns: max-content minmax(7rem, 12rem) minmax(0, 1fr); align-items: start; gap: 12px 28px; }
+.ap-income-field { position: relative; display: grid; min-width: 0; gap: 5px; color: #063f3a; }
+.ap-income-label { color: #425c54; font-size: 12px; font-weight: 600; line-height: 16px; }
+.ap-income-operator { position: absolute; inset-block-start: 21px; inset-inline-start: -28px; display: grid; width: 28px; height: 36px; place-items: center; color: #52766d; font-size: 15px; }
+.ap-income-occupancy { display: inline-flex; width: fit-content; min-height: 36px; align-items: center; gap: 4px; border: 1px solid #d3e4de; border-radius: 7px; background: #fff; }
+.ap-income-occupancy span { min-width: 3rem; padding: 0 4px; text-align: center; white-space: nowrap; color: #566b65; font-variant-numeric: tabular-nums; }
+.ap-income-occupancy strong { color: #063f3a; }
+.ap-income-occupancy button { display: grid; width: 32px; height: 34px; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: #02665e; cursor: pointer; }
+.ap-income-occupancy button:hover:not(:disabled) { background: #e3f3ed; }
+.ap-income-occupancy button:disabled { opacity: .45; cursor: default; }
+.ap-income-occupancy button svg { width: 14px; height: 14px; }
+.ap-income-rent { display: flex; min-height: 36px; align-items: center; gap: 6px; padding: 0 9px; border: 1px solid #a9cfc3; border-radius: 7px; background: #fff; }
+.ap-income-rent[data-missing] { border-style: dashed; }
+.ap-income-rent:focus-within { border-color: #02665e; box-shadow: 0 0 0 2px #dff2ec; }
+.ap-income-rent > span { color: #566b65; font-size: 11px; }
+.add-property-view .ap-income-rent input { width: 100%; min-width: 0; padding: 0; border: 0; outline: none; background: transparent; color: #10221f; font: inherit; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.ap-income-rent input::placeholder { color: #566b65; font-weight: 400; }
+.ap-income-amount strong { display: flex; min-height: 36px; align-items: center; color: #075d55; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ap-income-warning { display: flex; gap: 4px; align-items: flex-start; margin: 0; color: #8a4526; font-size: 12px; }
+.ap-lease-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ap-lease-unit { margin: 0; color: #063f3a; font-weight: 600; }
+.ap-lease-discount { margin: 3px 0 0; color: #02665e; }
+.ap-lease-facts, .ap-lease-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; }
+.ap-lease-facts > div { min-width: 0; padding: 8px 12px 8px 0; border-bottom: 1px solid #edf3f1; }
+.ap-lease-facts dt, .ap-lease-totals p { margin: 0; color: #566b65; font-size: 12px; }
+.ap-lease-facts dd { margin: 2px 0 0; color: #10221f; }
+.ap-lease-facts dd .text-amber-300 { color: #8a4526; }
+.ap-lease-totals { gap: 8px; }
+.ap-lease-totals > div { padding: 9px 12px; border: 1px solid #dfebe7; border-radius: 7px; background: #f7fbf9; }
+.ap-lease-totals > div[data-strong] { background: #e3f3ed; }
+.ap-lease-totals strong { display: block; margin-top: 2px; color: #063f3a; font-size: 16px; font-variant-numeric: tabular-nums; }
+.ap-saved-layouts .ap-saved-unit { padding: 12px 20px; border: 0; border-radius: 0; color: #10221f; }
+.ap-saved-layouts .ap-saved-unit + .ap-saved-unit { border-top: 1px solid #edf3f1; }
+.ap-saved-layouts .ap-saved-unit:hover, .ap-saved-layouts .ap-saved-unit.is-editing { background: #f1f8f5; }
+.ap-saved-layouts .ap-saved-unit-thumb { background: #e3f3ed; color: #02665e; }
+.ap-saved-layouts .ap-saved-unit-title strong { color: #063f3a; }
+.ap-saved-layouts .ap-saved-unit-badge { background: #e3f3ed; color: #02665e; }
+.ap-saved-layouts .ap-saved-unit-badge.is-editing { background: #fcf0e7; color: #8a4526; }
+.ap-saved-layouts .ap-saved-unit-facts, .ap-saved-layouts .ap-saved-unit-facts svg { color: #566b65; }
+.add-property-view .ap-saved-layouts .ap-saved-unit-btn { color: #02665e; }
+.add-property-view .ap-saved-layouts .ap-saved-unit-btn:hover { background: #e3f3ed; }
+.add-property-view .ap-saved-layouts .ap-saved-unit-btn.is-danger:hover { background: #fbe3d3; color: #8a4526; }
+
+@container rental-card (max-width: 670px) {
+  .ap-income-details, .ap-lease-details { padding-inline: 14px; }
+  .ap-income-row { grid-template-columns: minmax(0, 1fr); }
+  .ap-lease-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ap-lease-totals { grid-template-columns: minmax(0, 1fr); }
+  .ap-saved-layouts .ap-saved-unit { padding-inline: 14px; }
+}
+@container rental-card (max-width: 485px) {
+  .ap-income-calculation { grid-template-columns: max-content minmax(0, 1fr); gap: 10px 24px; }
+  .ap-income-operator { inset-inline-start: -24px; width: 24px; }
+  .ap-income-amount { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding-top: 8px; border-top: 1px solid #dfebe7; }
+  .ap-income-amount .ap-income-operator { display: none; }
+  .ap-income-amount strong { min-height: 0; font-size: 15px; }
+}
+@container rental-card (max-width: 320px) {
+  .ap-income-amount { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
+
+.ap-home-features h3 { margin: 0 0 4px; color: #063f3a; font-size: 17px; font-weight: 600; }
+.ap-home-photos h3 { margin: 0 0 4px; color: #063f3a; font-size: 17px; font-weight: 600; }
+.ap-home-photo-layout { display: grid; grid-template-columns: minmax(0, 1fr); }
+.ap-home-photo-main { min-width: 0; padding: 14px 20px 20px; container: photo-gallery / inline-size; }
+.ap-home-photo-workspace { min-width: 0; }
+.ap-home-photo-tabs { display: flex; flex-wrap: wrap; gap: 2px 12px; border-bottom: 1px solid #dfebe7; }
+.ap-home-photo-tabs > button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 6px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #566b65;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ap-home-photo-tabs > button:hover,
+.ap-home-photo-tabs > button[aria-pressed="true"] { color: #02665e; }
+.ap-home-photo-tabs > button[aria-pressed="true"] { border-bottom-color: #02665e; background: #f1f8f5; border-radius: 6px 6px 0 0; }
+.ap-home-photo-tabs > button:focus-visible { outline-offset: -2px; }
+.ap-home-photo-tab-count { display: inline-flex; align-items: center; gap: 3px; padding: 1px 5px; border-radius: 4px; background: #e8f2ee; color: #425c54; font-size: 11px; font-variant-numeric: tabular-nums; }
+.ap-home-photo-tab-count[data-ready] { color: #02665e; }
+.ap-home-photo-tab-count svg { width: 12px; height: 12px; }
+.ap-home-photo-toolbar { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 12px 0; }
+.ap-home-photo-toolbar[data-empty] { padding: 14px; background: #f5faf8; border-radius: 0 0 8px 8px; }
+.ap-home-photo-icon { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 8px; background: #e3f2ed; color: #02665e; }
+.ap-home-photo-icon svg { width: 18px; height: 18px; }
+.ap-home-photo-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.ap-home-photo-heading h4 { margin: 0; color: #063f3a; font-size: 14px; font-weight: 700; }
+.ap-home-photo-heading span { color: #566b65; font-size: 12px; }
+.ap-home-photo-intro p { margin: 2px 0 0; color: #40564f; font-size: 12px; }
+.ap-home-photo-add {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border: 1px solid #a9cfc3;
+  border-radius: 7px;
+  background: #fff;
+  color: #02665e;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ap-home-photo-add:hover { border-color: #02665e; background: #f1f8f5; }
+.ap-home-photo-toolbar[data-empty] .ap-home-photo-add { border-color: #02665e; background: #02665e; color: #fff; }
+.ap-home-photo-toolbar[data-empty] .ap-home-photo-add:hover { border-color: #044e47; background: #044e47; }
+@container photo-gallery (max-width: 390px) {
+  .ap-home-photo-toolbar { grid-template-columns: 36px minmax(0, 1fr); align-items: start; }
+  .ap-home-photo-toolbar .ap-home-photo-add { grid-column: 2; justify-self: start; }
+}
+.ap-home-photo-add svg { width: 16px; height: 16px; }
+.ap-home-photo-gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ap-home-photo-gallery .ap-photo {
+  width: 100%;
+  min-width: 0;
+  height: clamp(90px, 15cqi, 150px);
+}
+.ap-home-photo-area { width: 100%; margin-top: 5px; padding: 5px; border: 1px solid #a9cfc3; border-radius: 6px; background: #fff; color: #063f3a; }
+.ap-home-photo-gallery .ap-photo { border-color: #d3e4de; background: #f7fbf9; }
+.ap-home-photo-review { min-width: 0; padding: 14px 20px 20px; border-block-start: 1px solid #dfebe7; }
+.ap-home-photo-review-inner { display: grid; gap: 14px; padding: 14px; border: 1px solid #dfebe7; border-radius: 8px; background: #f7fbf9; }
+.ap-home-photo-review .ap-us-progress { padding-top: 0; border: 0; }
+.ap-home-photo-review .ap-us-progress-head span { color: #063f3a; font-size: 13px; }
+.ap-home-photo-review .ap-us-progress-head b { color: #02665e; }
+.ap-home-photo-review .ap-us-bar { background: #dfebe7; }
+.ap-home-photo-review .ap-us-bar i { background: #02665e; }
+.ap-home-photo-review .ap-us-checks { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.ap-home-photo-review .ap-us-checks li { color: #566b65; }
+.ap-home-photo-review .ap-us-checks li.is-done { color: #10221f; }
+.ap-home-photo-review .ap-checklist-dot { border-color: #8ba89f; }
+.ap-home-photo-review .ap-us-checks li.is-done .ap-checklist-dot { border-color: #a9cfc3; background: #dff2ec; color: #02665e; }
+@container rental-card (min-width: 780px) {
+  .ap-home-photo-layout { grid-template-columns: minmax(0, 1fr) minmax(220px, 26%); }
+  .ap-home-photo-review { border-block-start: 0; border-inline-start: 1px solid #dfebe7; }
+  .ap-home-photo-review-inner { position: sticky; top: 18px; }
+}
+@container rental-card (max-width: 520px) {
+  .ap-home-photo-main, .ap-home-photo-review { padding-inline: 14px; }
+}
+@container photo-gallery (max-width: 470px) {
+  .ap-home-photo-tabs { gap: 12px; }
+  .ap-home-photo-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container photo-gallery (max-width: 250px) {
+  .ap-home-photo-gallery { grid-template-columns: minmax(0, 1fr); }
+}
+
+.ap-feature-body { display: grid; gap: 12px; padding: 12px 20px 18px; }
+.ap-feature-line { display: grid; gap: 4px; }
+.ap-feature-drawer { position: relative; min-width: 0; }
+.ap-feature-drawer:not(:last-child)::before {
+  position: absolute;
+  inset-block: 23px -27px;
+  inset-inline-start: 14px;
+  width: 2px;
+  background: #cfe2dc;
+  content: "";
+  pointer-events: none;
+}
+.ap-feature-drawer > summary {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto 16px;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 6px 10px 6px 0;
+  border-bottom: 1px solid #edf3f1;
+  border-radius: 7px;
+  color: #063f3a;
+  cursor: pointer;
+  list-style: none;
+}
+.ap-feature-drawer > summary::-webkit-details-marker { display: none; }
+.ap-feature-drawer > summary:hover, .ap-feature-drawer[open] > summary { border-color: #dfebe7; background: #f1f8f5; }
+.ap-home-features summary:focus-visible,
+.ap-home-features :is(.ap-kitchen-choice, .ap-check):focus-within { outline: 2px solid #2b7389; outline-offset: 1px; }
+.ap-feature-drawer > summary > strong { font-size: 14px; font-weight: 600; }
+.ap-feature-node {
+  position: relative;
+  justify-self: center;
+  width: 13px;
+  height: 13px;
+  border: 2px solid #2f8573;
+  border-radius: 50%;
+  background: #fff;
+}
+.ap-feature-drawer[open] .ap-feature-node { background: #02665e; border-color: #02665e; box-shadow: 0 0 0 3px #dff2ec; }
+.ap-feature-summary { color: #566b65; font-size: 12px; text-align: end; }
+.ap-feature-chevron { width: 16px; height: 16px; color: #02665e; }
+.ap-feature-drawer[open] .ap-feature-chevron { transform: rotate(180deg); }
+.ap-feature-content { display: grid; min-width: 0; gap: 10px; padding: 12px 10px 14px 38px; }
+.ap-home-features :is(.ap-checks, .ap-kitchen-choices) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+.ap-home-features :is(.ap-check, .ap-kitchen-choice) { border-color: #d3e4de; background: #fff; color: #40564f; }
+.ap-home-features :is(.ap-check, .ap-kitchen-choice):hover { border-color: #7fb8a8; background: #f7fbf9; color: #063f3a; }
+.ap-home-features :is(.ap-check.is-on, .ap-kitchen-choice.is-on) { border-color: #a9cfc3; background: #eaf5f0; color: #063f3a; }
+.ap-home-features .ap-check > span:not(.ap-check-ico) { overflow-wrap: anywhere; white-space: normal; }
+.ap-home-features .ap-check:not(.is-on)::after { box-shadow: inset 0 0 0 1.5px #8ba89f; }
+.ap-home-features .ap-kitchen-choice-copy small { color: #566b65; }
+.ap-home-features .ap-kitchen-choice-mark { color: #fff; border-color: #a9cfc3; }
+.ap-home-features .ap-kitchen-choice.is-on .ap-kitchen-choice-mark { border-color: #02665e; }
+.ap-feature-warning { margin: 0; color: #8a4526; }
+.ap-home-features .ap-amenity-same { border-color: #a9cfc3; background: #f1f8f5; color: #40564f; }
+.ap-home-features .ap-amenity-same :is(strong, svg) { color: #02665e; }
+.add-property-view .ap-home-features .ap-amenity-pack { border-color: #a9cfc3; color: #02665e; }
+.add-property-view .ap-home-features .ap-amenity-pack:hover { background: #e3f3ed; }
+
+@container (max-width: 520px) {
+  .ap-feature-body { padding-inline: 14px; }
+  .ap-feature-drawer > summary { gap: 5px; padding-right: 5px; }
+  .ap-feature-drawer > summary > strong { font-size: 13px; }
+  .ap-feature-content { padding-inline: 35px 4px; }
+}
+
+.ap-bedroom-card .ap-bedroom-title { color: #063f3a; font-size: 14px; font-weight: 600; }
+.ap-rental-total span { color: #566b65; font-size: 14px; font-weight: 500; letter-spacing: normal; }
+.ap-layout-card .ap-layout-header { align-items: center; padding: 18px 20px; gap: 12px 24px; }
+.ap-layout-heading { display: flex; align-items: center; gap: 6px; }
+.ap-layout-heading h3 { color: #566b65; font-size: 13px; font-weight: 600; }
+.ap-layout-heading .ap-info-btn { color: #566b65; }
+.ap-layout-heading .ap-info-btn:hover, .ap-layout-heading .ap-info-btn.is-on { background: #e3f3ed; color: #02665e; }
+.ap-layout-card .ap-layout-name { margin: 2px 0 5px; font-size: clamp(20px, 4cqi, 26px); overflow-wrap: anywhere; }
+.ap-layout-capacity {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  flex: 0 1 auto;
+  max-width: 100%;
+  margin: 0;
+  padding: 8px 0;
+  border: 1px solid #dfebe7;
+  border-radius: 8px;
+  background: #f7fbf9;
+}
+.ap-layout-capacity > div { display: flex; flex-direction: column; justify-content: space-between; padding: 3px 14px; }
+.ap-layout-capacity > div + div { border-inline-start: 1px solid #dfebe7; }
+.ap-layout-capacity dt { color: #566b65; font-size: 12px; }
+.ap-layout-capacity dd { margin: 2px 0 0; color: #063f3a; font-size: 21px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.ap-layout-capacity dd small { color: #566b65; font-size: 14px; font-weight: 500; }
+.ap-unit-layout-workspace { display: grid; grid-template-columns: minmax(0, 1fr); }
+.ap-unit-layout-details, .ap-unit-layout-bedrooms { min-width: 0; }
+.ap-unit-layout-details { container: unit-layout-details / inline-size; }
+.ap-unit-layout-bedrooms { container: unit-layout-bedrooms / inline-size; border-block-start: 1px solid #dfebe7; }
+.ap-layout-bedroom-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 16px 20px 2px; }
+.ap-layout-bedroom-heading h3 { margin: 0; color: #063f3a; font-size: 16px; font-weight: 600; }
+.ap-layout-bedroom-heading > button { min-height: 36px; padding: 6px 12px; }
+.ap-unit-layout-bedrooms :is(.ap-bedroom-fields, .ap-bedroom-description) { max-width: none; }
+@container rental-card (min-width: 930px) {
+  .ap-unit-layout-workspace { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+  .ap-unit-layout-bedrooms { border-block-start: 0; border-inline-start: 1px solid #dfebe7; }
+  .ap-unit-layout-details .ap-layout-header { display: grid; align-items: start; }
+}
+.ap-layout-fields { padding: 12px 20px 16px; }
+.ap-layout-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(9rem, 22%, 13rem);
+  align-items: start;
+  gap: 12px 16px;
+}
+.ap-layout-name-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7.5rem;
+  height: 42px;
+  overflow: hidden;
+  border: 1px solid #a9cfc3;
+  border-radius: 7px;
+  background: #fff;
+}
+.ap-layout-name-control:focus-within { border-color: #02665e; box-shadow: 0 0 0 3px #dff2ec; }
+.add-property-view .ap-layout-card .ap-layout-name-control > .ap-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.add-property-view .ap-layout-card .ap-layout-name-control > .ap-input:focus { box-shadow: none; }
+.add-property-view .ap-layout-card .ap-layout-name-control > .ap-layout-suggestions {
+  width: 100%;
+  min-width: 0;
+  padding: 0 24px 0 10px;
+  border: 0;
+  border-inline-start: 1px solid #dfebe7;
+  border-radius: 0;
+  background: #f1f8f5 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2302665e' stroke-width='1.5'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 8px center / 13px;
+  appearance: none;
+  color: #02665e;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.ap-layout-suggestions:focus-visible { outline: 2px solid #2b7389; outline-offset: -3px; }
+.add-property-view .ap-layout-card .ap-stepper {
+  height: 42px;
+  border-color: #a9cfc3;
+  border-radius: 7px;
+  background: #fff;
+}
+.add-property-view .ap-layout-card .ap-stepper:focus-within { border-color: #02665e; box-shadow: 0 0 0 3px #dff2ec; }
+.add-property-view .ap-layout-card .ap-stepper input { min-width: 0; color: #10221f; }
+.ap-layout-card .ap-step-btn { width: 42px; background: #f1f8f5; color: #02665e; }
+.ap-layout-card .ap-step-btn:hover:not(:disabled) { background: #02665e; color: #fff; }
+.ap-layout-card .ap-step-btn:disabled { color: #566b65; opacity: .65; }
+.ap-layout-card .ap-unit-mismatch { color: #566b65; }
+.add-property-view .ap-layout-card .ap-unit-mismatch button { color: #02665e; }
+
+@container (max-width: 520px) {
+  .ap-layout-card .ap-layout-header { padding-inline: 14px; }
+  .ap-layout-capacity { width: 100%; }
+  .ap-layout-capacity > div { padding-inline: 9px; }
+  .ap-layout-bedroom-heading { padding-inline: 14px; }
+  .ap-layout-fields { padding-inline: 14px; }
+  .ap-layout-columns { grid-template-columns: minmax(0, 1fr); }
+  .ap-layout-fields .ap-stepper { max-width: 12rem; }
+}
+.ap-bedroom-scroll { overflow-x: auto; }
+.ap-bedroom-road {
+  width: min(100%, 38rem);
+  min-width: calc(var(--stops) * 7.25rem);
+}
+.ap-bedroom-road:has(> button:only-of-type) { width: 9rem; }
+.ap-bedroom-road button b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ap-bedroom-card .ap-bedroom-detail-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 0;
+  color: #063f3a;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ap-bedroom-detail-title span { color: #566b65; font-size: 12px; font-weight: 400; }
+.ap-bedroom-remove {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #566b65;
+  font: inherit;
+  cursor: pointer;
+}
+.ap-bedroom-remove:hover { background: #fdf2ea; color: #8a4526; }
+.ap-bedroom-remove svg { width: 15px; height: 15px; }
+
+.ap-bedroom-fields {
+  display: grid;
+  gap: 14px 24px;
+  max-width: 46rem;
+  padding: 8px 20px 20px;
+}
+.ap-bedroom-fields.is-unfurnished { grid-template-columns: minmax(0, 1fr) minmax(270px, 1fr); }
+.add-property-view .ap-rental-card .ap-label {
+  display: block;
+  margin: 0 0 5px;
+  color: #063f3a;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ap-rental-card .ap-label .text-red-300 { color: #9d4031; }
+.add-property-view .ap-rental-card :is(.ap-unit-bedroom-name-input, .ap-bedroom-more-count input, .ap-input) {
+  min-height: 42px;
+  border-color: #a9cfc3;
+  border-radius: 7px;
+  background: #fff;
+  color: #10221f;
+}
+.add-property-view .ap-bedroom-card .ap-unit-bedroom-name-input { padding: 0 10px; font-size: 14px; }
+.add-property-view .ap-rental-card :is(.ap-unit-bedroom-name-input, .ap-bedroom-more-count input, .ap-input)::placeholder { color: #566b65; }
+.add-property-view .ap-rental-card :is(.ap-unit-bedroom-name-input, .ap-bedroom-more-count input, .ap-input):focus { border-color: #02665e; box-shadow: 0 0 0 3px #dff2ec; }
+.ap-bedroom-card .ap-bedroom-capacity { display: block; margin: 0; padding: 0; border: 0; background: transparent; }
+.ap-bedroom-card .ap-bedroom-quick-count { gap: 6px; }
+.add-property-view .ap-bedroom-card .ap-bedroom-quick-count > button {
+  width: 42px;
+  height: 42px;
+  border-color: #a9cfc3;
+  background: #fff;
+  color: #02665e;
+}
+.add-property-view .ap-bedroom-card .ap-bedroom-quick-count > button:hover { border-color: #02665e; background: #e3f3ed; }
+.add-property-view .ap-bedroom-card .ap-bedroom-quick-count > button.is-on { border-color: #02665e; background: #02665e; color: #fff; }
+.ap-bedroom-card .ap-bedroom-more-count { gap: 6px; color: #566b65; font-size: 12px; }
+.add-property-view .ap-bedroom-card .ap-bedroom-status { min-height: 0; margin: 0 20px 16px; color: #8a4526; }
+.ap-bedroom-description { max-width: 46rem; padding: 0 20px 20px; }
+.ap-bedroom-description > div { margin-top: 0; }
+
+.ap-bedroom-card .ap-bedroom-beds-label { margin: 0; }
+.ap-bedroom-card .ap-bed { border-color: #dfebe7; background: #fff; }
+.ap-bedroom-card .ap-bed.is-on { border-color: #a9cfc3; background: #f0f8f4; }
+.ap-bedroom-card .ap-bed-name { color: #063f3a; }
+.add-property-view .ap-bedroom-card :is(.ap-bed-size, .ap-bed-step-val) { color: #566b65; }
+.ap-bedroom-card :is(.ap-bed-ico, .ap-bed-step) { border-color: #dfebe7; background: #eef4f1; color: #02665e; }
+.add-property-view .ap-bedroom-card .ap-bed-step-btn { color: #02665e; background: #e3f3ed; }
+.add-property-view .ap-bedroom-card .ap-bed-step-btn:hover:not(:disabled) { background: #02665e; color: #fff; }
+
+@container (max-width: 620px) {
+  .ap-bedroom-card > header > button { width: 100%; }
+  .ap-bedroom-fields { padding: 8px 14px 14px; }
+  .ap-bedroom-fields.is-unfurnished { grid-template-columns: minmax(0, 1fr); }
+  .ap-bedroom-description { padding: 0 14px 14px; }
+  .add-property-view .ap-bedroom-card .ap-bedroom-status { margin-inline: 14px; }
+}
+@media (pointer: coarse) {
+  .add-property-view .ap-bedroom-card :is(.ap-bedroom-quick-count > button, .ap-bedroom-more-count input, .ap-unit-bedroom-name-input) { min-height: 44px; }
+}

@@ -26,6 +26,7 @@ import { computeApprovalFingerprint } from "./fingerprint.js";
 import { guestCheckInAlertAccepted } from "../../lib/checkInConfirmationSms.js";
 import { customerBookingReference } from "../../lib/customerBookingReference.js";
 import { payoutReleaseEnabled } from "./release.js";
+import { payoutStops } from "./payoutStop.js";
 import { disbursementSendingEnabled } from "./senderSwitch.js";
 import { lockOwnerWithdrawalDay, ownerWithdrawalDay, ownerWithdrawalLimit } from "./ownerWithdrawalLimit.js";
 import { azamPayDisburse } from "../azampay/disbursement/client.js";
@@ -41,7 +42,7 @@ import { retentionFields } from "../../lib/auditRetention.js";
 import { markEventTransferPaid } from "../../lib/eventHireBookings.js";
 import { applyRecoveryDeduction, grossBalanceOf } from "../../lib/tourRecoveryOffset.js";
 
-const SOURCE_LABEL: Record<string, string> = {
+export const SOURCE_LABEL: Record<string, string> = {
   OWNER_INVOICE: "owner payout",
   OWNER_WITHDRAWAL: "owner withdrawal",
   TOUR_BOOKING: "tour operator payout",
@@ -100,9 +101,14 @@ export class PayoutStateError extends Error {
  * money-out boundary (submitToAzamPay) so no single request can send more than
  * the operator has authorized, regardless of what the source record claims.
  */
-function assertWithinAmountCeiling(amount: Prisma.Decimal): void {
+export function singlePayoutCeiling(): number | null {
   const raw = Number(process.env.AZAMPAY_DISBURSE_MAX_AMOUNT);
-  if (!Number.isFinite(raw) || raw <= 0) return;
+  return Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
+function assertWithinAmountCeiling(amount: Prisma.Decimal): void {
+  const raw = singlePayoutCeiling();
+  if (raw === null) return;
   if (Number(amount) > raw) {
     throw new PayoutStateError(
       `Disbursement amount ${amount.toString()} exceeds the configured ceiling AZAMPAY_DISBURSE_MAX_AMOUNT=${raw}. ` +
@@ -321,6 +327,20 @@ export async function recordAmountMismatch(
   if (firstRecord) await alertPayoutAdmins("payout_amount_mismatch", disbursementId, { reason: message });
 }
 
+/**
+ * We sent this payout and never learned whether AzamPay took it. It has no
+ * AzamPay reference, so no status check can settle it: a person has to look at
+ * the AzamPay statement. It used to wait silently in SUBMITTED.
+ */
+export async function recordUnknownOutcome(disbursementId: number, why: string): Promise<void> {
+  const reason = truncateReason(`AzamPay submission outcome is unknown; reconcile before retrying: ${why}`);
+  const noted = await prisma.disbursement.updateMany({
+    where: { id: disbursementId, status: "SUBMITTED", pgReferenceId: null },
+    data: { securityReviewReason: reason },
+  });
+  if (noted.count === 1) await alertPayoutAdmins("payout_outcome_unknown", disbursementId, { reason });
+}
+
 /** Persists a callback identifier/provider mismatch without settling or stopping reconciliation. */
 export async function recordProviderCorrelationMismatch(
   disbursementId: number,
@@ -383,26 +403,25 @@ export function activeSourceKeyFor(sourceType: PayoutSourceType, sourceId: numbe
   return `${sourceType}:${sourceId}`;
 }
 
-/** Best-effort audit trail, mirroring the pattern already used for driver/sales payouts. Never blocks the payout action itself. */
+/**
+ * Written inside the transaction it describes, and strict: a payout must not be
+ * requested or approved without a record of who did it.
+ */
 async function writeAudit(
   tx: Prisma.TransactionClient,
   params: { actorId: number | null; action: string; disbursementId: number; beforeJson?: unknown; afterJson?: unknown }
 ): Promise<void> {
-  try {
-    await tx.auditLog.create({
-      data: {
-        actorId: params.actorId,
-        actorRole: "ADMIN",
-        action: params.action,
-        entity: "DISBURSEMENT",
-        entityId: params.disbursementId,
-        beforeJson: (params.beforeJson ?? null) as Prisma.InputJsonValue,
-        afterJson: (params.afterJson ?? null) as Prisma.InputJsonValue,
-      },
-    });
-  } catch {
-    // Audit logging must never fail the underlying payout action.
-  }
+  await tx.auditLog.create({
+    data: {
+      actorId: params.actorId,
+      actorRole: params.actorId === null ? "SYSTEM" : "ADMIN",
+      action: params.action,
+      entity: "DISBURSEMENT",
+      entityId: params.disbursementId,
+      beforeJson: (params.beforeJson ?? null) as Prisma.InputJsonValue,
+      afterJson: (params.afterJson ?? null) as Prisma.InputJsonValue,
+    },
+  });
 }
 
 function eventHashFor(disbursementId: number, eventType: string, payload: Record<string, unknown>): string {
@@ -774,6 +793,10 @@ export async function submitToAzamPay(disbursementId: number): Promise<Disbursem
   const { assertPriorFailuresConfirmed } = await import("./failedPayoutGuard.js");
   await assertPriorFailuresConfirmed(disbursement, disbursement.payoutAccount.userId);
 
+  // A pause placed after this payout was batched or released still stops it.
+  const stop = (await payoutStops([{ ...disbursement, payeeUserId: disbursement.payoutAccount.userId }])).get(disbursementId);
+  if (stop) throw new PayoutStateError(`${stop}. Disbursement ${disbursementId} was not sent and waits until this is lifted.`);
+
   // Cross-process submission claim. Without this, two workers (or a worker
   // racing the admin retry route) can both read AUTHORIZED and both call the
   // money-out API before either stores the provider response.
@@ -873,14 +896,7 @@ export async function submitToAzamPay(disbursementId: number): Promise<Disbursem
         // Duplicate reference, network failure, or another unknown outcome may
         // mean the provider accepted the payout. Keep it claimed and visible;
         // an automatic retry here is a potential duplicate payment.
-        await prisma.disbursement.updateMany({
-          where: { id: disbursementId, status: "SUBMITTED", pgReferenceId: null },
-          data: {
-            securityReviewReason: truncateReason(
-              `AzamPay submission outcome is unknown; reconcile before retrying: ${err.providerMessage ?? err.message}`
-            ),
-          },
-        });
+        await recordUnknownOutcome(disbursementId, err.providerMessage ?? err.message);
       }
     } else {
       // Token/configuration/checksum/crypto failures occur before the

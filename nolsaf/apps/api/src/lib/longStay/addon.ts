@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { LONG_STAY_TERM_MONTHS, isLongStayPropertyType, longStayOpen } from "./fees.js";
-import { currentLongStayRates, landlordGate, landlordGateRefusal, parseLongStayTerms, publicLongStayPrice, rentForTerm,publicLongStayView, rowToTerms, termsToRow, todayInEat, wholeHomeRefusal, LongStayListingError } from "./listing.js";
+import { currentLongStayRates, depositForRent, furnishingInventoryRefusal, landlordGate, landlordGateRefusal, parseLongStayTerms, publicLongStayPrice, rentForTerm,publicLongStayView, rowToTerms, termsToRow, todayInEat, wholeHomeRefusal, LongStayListingError } from "./listing.js";
 import { Prisma } from "@prisma/client";
 import { addDays, addonLines, addonRoomLabel, clampTurnover, leaseStartsByTerm, MAX_TURNOVER_DAYS, optionCapacity, syncLeaseBlock, termsForLine, type AddonLine } from "./leaseBlock.js";
 import { publicInspectionReport, monthlyChecks, coversMonthlyChecks, inspectionCurrent } from "./inspection.js";
@@ -192,6 +192,11 @@ export async function saveAddon(db: any, property: PropertyRow, ownerId: number,
   const roomRefusal = addonLinesRefusal(property.roomsSpec, lines);
   if (roomRefusal) throw new LongStayListingError(roomRefusal);
   const terms = parseLongStayTerms(input.terms);
+  if (terms.residencyRules?.useBedroomCapacity !== undefined) {
+    throw new LongStayListingError("Set the occupancy limit directly for a monthly add-on.");
+  }
+  const furnishingRefusal = furnishingInventoryRefusal(property.roomsSpec, terms.furnished, lines?.map(line => line.roomCode));
+  if (furnishingRefusal) throw new LongStayListingError(furnishingRefusal);
   const targets = new Set<string | null>(lines ? lines.map(line => line.roomCode) : [null]);
   for (const group of terms.residencyRules?.monthlyAmenities ?? []) {
     if (!targets.delete(group.roomCode)) throw new LongStayListingError("Choose amenities only once per monthly unit type.");
@@ -333,7 +338,7 @@ export async function publicAddonOffer(db: any, propertyId: number, row: any, ro
   // One offer per unit type let by the month (or one for the whole place), each on its own share of the calendar.
   const offer = async (line: AddonLine | null) => {
     const lineView = termsForLine(view, line);
-    if (line?.monthlyRent) lineView.depositAmount = lineView.securityDepositMonths ? rentForTerm(lineView, lineView.minTermMonths) * lineView.securityDepositMonths : 0;
+    if (line?.monthlyRent) lineView.depositAmount = depositForRent(lineView, rentForTerm(lineView, lineView.minTermMonths));
     const startsByTerm = await leaseStartsByTerm(db, {
       propertyId, roomCode: line?.roomCode ?? null, maxLeases: line?.maxLeases ?? 1,
     }, roomsSpec, from, addDays(today, MAX_DAYS_TO_MOVE_IN), terms, row.turnoverDays ?? 0);

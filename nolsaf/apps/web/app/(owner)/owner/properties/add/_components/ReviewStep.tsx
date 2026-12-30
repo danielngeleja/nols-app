@@ -8,6 +8,8 @@ import { AddPropertySection } from "./AddPropertySection";
 import { StepFooter } from "./StepFooter";
 import { PropertyVisualizationPreview } from "./PropertyVisualizationPreview";
 import { floorName, type FloorUses } from "./floorUses";
+import { longStayDepositLabel } from "@nolsaf/shared";
+import { FURNISHING_LABELS } from "@/lib/listingInventory";
 
 type StepMeta = {
   index: number;
@@ -416,15 +418,18 @@ function MonthlyReview({ ls }: { ls: NonNullable<ReviewData["longStay"]> }) {
   const fmt = (n: number) => `${c} ${n.toLocaleString("en-US", { minimumFractionDigits: c === "TZS" ? 0 : 2, maximumFractionDigits: c === "TZS" ? 0 : 2 })}`;
   const d6 = Number(t.discounts.m6) || 0;
   const d12 = Number(t.discounts.m12) || 0;
+  const depositDiscount = t.minTermMonths >= 12 ? d12 || d6 : t.minTermMonths >= 6 ? d6 : 0;
+  const depositRent = Math.round(rent * (100 - depositDiscount) / 100);
   const BILL: Record<string, string> = { water: "Water", electricity: "Electricity", internet: "Internet", security: "Security guard", serviceCharge: "Service charge" };
   const inRent = Object.entries(t.utilities).filter(([, v]) => v === "INCLUDED").map(([k]) => BILL[k]);
   const tenantPays = Object.entries(t.utilities).filter(([, v]) => v === "TENANT").map(([k]) => `${BILL[k]}${Number((t.billEstimates as any)[k]) ? ` ~${fmt(Number((t.billEstimates as any)[k]))}` : ""}`);
   const facts: Array<[string, React.ReactNode]> = [
     ["Rent", rent ? <>{fmt(rent)} a month{d6 || d12 ? <span className="block text-[12px] text-teal-300">{[d6 ? `${d6}% off 6+ months` : null, d12 ? `${d12}% off 12 months` : null].filter(Boolean).join(" · ")}</span> : null}</> : <span className="text-amber-300">Not set</span>],
     ["Lease", `${t.minTermMonths} ${t.maxTermMonths ? `to ${t.maxTermMonths}` : "or more"} months`],
+    ["Furnishing", t.furnished ? FURNISHING_LABELS[t.furnished] : <span className="text-amber-300">Choose in Listing setup</span>],
     ["Paid before move-in", `${t.upfrontMonths} month${t.upfrontMonths === 1 ? "" : "s"} (1 through NoLSAF)`],
     ["Available from", t.availableFrom ? new Date(`${t.availableFrom}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : <span className="text-amber-300">Not set</span>],
-    ["Deposit, to you", t.securityDepositMonths == null ? <span className="text-amber-300">Not chosen</span> : t.securityDepositMonths ? `${t.securityDepositMonths} month${t.securityDepositMonths === 1 ? "" : "s"}${rent ? `, ${fmt(rent * t.securityDepositMonths)}` : ""}` : "None"],
+    ["Deposit, to you", t.securityDepositMonths == null ? <span className="text-amber-300">Not chosen</span> : t.securityDepositCustom ? `Custom amount, ${fmt(Number(t.securityDepositAmount))}` : t.securityDepositMonths ? `${longStayDepositLabel(t.securityDepositMonths)}${rent ? `, ${fmt(Math.round(depositRent * t.securityDepositMonths))}` : ""}` : "None"],
     ["Notice to leave", t.noticePeriodDays == null ? <span className="text-amber-300">Not chosen</span> : `${t.noticePeriodDays} days`],
     ["In the rent", inRent.length ? inRent.join(", ") : "No bills"],
     ["Tenant pays", tenantPays.length ? tenantPays.join(", ") : "Nothing extra"],

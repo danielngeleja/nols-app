@@ -19,6 +19,7 @@ import { Prisma } from "@prisma/client";
 import { notifyAdmins, notifyOwner } from "../../lib/notifications.js";
 import { retentionFields } from "../../lib/auditRetention.js";
 import { confirmedCustomerPaymentForBooking } from "./eligibility.js";
+import { lockOwnerWithdrawalDay } from "./ownerWithdrawalLimit.js";
 
 const OWNER_INVOICE_PREFIX = "OINV-";
 const DUE_BUSINESS_DAYS = 7;
@@ -28,7 +29,7 @@ const CENT = 0.005;
 export type RecoveryKind = "REFUND" | "CHARGEBACK";
 
 export class RecoveryError extends Error {
-  constructor(readonly code: "NOT_PAID" | "NOTHING_TO_RECOVER" | "NOT_FOUND" | "NOT_OPEN", message: string) {
+  constructor(readonly code: "NOT_PAID" | "NOTHING_TO_RECOVER" | "TOO_MUCH" | "NOT_FOUND" | "NOT_OPEN", message: string) {
     super(message);
     this.name = "RecoveryError";
   }
@@ -112,24 +113,54 @@ export async function recordRecovery(input: {
   if (!claim) throw new RecoveryError("NOT_PAID", "The owner has not been paid for this stay, so nothing is recovered. The payout hold applies instead.");
 
   const guestPaid = Number(await confirmedCustomerPaymentForBooking(input.bookingId, "TZS").catch(() => 0));
-  const amount = ownerShareOfGuestAmount({ guestAmount: input.guestAmount, ownerNet: claim.ownerNet, guestPaid, ownerPaid: claim.ownerPaid });
-  if (!(amount > 0)) throw new RecoveryError("NOTHING_TO_RECOVER", "The owner's share of this amount is zero.");
+  // A mistyped notice must not cost the owner money: a guest cannot get back more than they paid.
+  if (input.kind === "CHARGEBACK" && guestPaid > 0 && input.guestAmount > guestPaid + CENT) {
+    throw new RecoveryError("TOO_MUCH", `The guest paid ${formatTzs(guestPaid)} for this stay, so ${formatTzs(input.guestAmount)} cannot have been charged back. Check the notice.`);
+  }
+  const share = ownerShareOfGuestAmount({ guestAmount: input.guestAmount, ownerNet: claim.ownerNet, guestPaid, ownerPaid: claim.ownerPaid });
+  if (!(share > 0)) throw new RecoveryError("NOTHING_TO_RECOVER", "The owner's share of this amount is zero.");
 
   let recovery;
+  let amount = share;
   try {
-    recovery = await prisma.ownerPayoutRecovery.create({
-      data: {
-        ownerId: claim.ownerId,
-        bookingId: input.bookingId,
-        sourceInvoiceId: claim.invoiceId,
-        kind: input.kind,
-        reference: input.reference,
-        guestAmount: new Prisma.Decimal(round2(input.guestAmount)),
-        amount: new Prisma.Decimal(amount),
-        dueAt: addBusinessDays(now, DUE_BUSINESS_DAYS),
-        createdById: input.createdById ?? null,
-        note: input.note ? String(input.note).slice(0, 500) : null,
-      },
+    // One debt at a time per owner, and the debt and its audit row together:
+    // a refund and a chargeback on one stay never add up to more than the
+    // owner was paid for it.
+    recovery = await prisma.$transaction(async (tx) => {
+      await lockOwnerWithdrawalDay(tx, claim.ownerId);
+      const earlier = await tx.ownerPayoutRecovery.findMany({
+        where: { bookingId: input.bookingId, status: { not: "WAIVED" } },
+        select: { amount: true },
+      });
+      const room = round2(claim.ownerPaid - earlier.reduce((sum, row) => sum + Number(row.amount), 0));
+      amount = round2(Math.min(share, room));
+      if (!(amount > 0)) throw new RecoveryError("NOTHING_TO_RECOVER", "Everything the owner was paid for this stay is already being recovered.");
+      const created = await tx.ownerPayoutRecovery.create({
+        data: {
+          ownerId: claim.ownerId,
+          bookingId: input.bookingId,
+          sourceInvoiceId: claim.invoiceId,
+          kind: input.kind,
+          reference: input.reference,
+          guestAmount: new Prisma.Decimal(round2(input.guestAmount)),
+          amount: new Prisma.Decimal(amount),
+          dueAt: addBusinessDays(now, DUE_BUSINESS_DAYS),
+          createdById: input.createdById ?? null,
+          note: input.note ? String(input.note).slice(0, 500) : null,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId: input.createdById ?? null,
+          actorRole: input.createdById ? "ADMIN" : "SYSTEM",
+          action: "OWNER_PAYOUT_RECOVERY_OPENED",
+          entity: "OwnerPayoutRecovery",
+          entityId: created.id,
+          afterJson: { kind: input.kind, reference: input.reference, bookingId: input.bookingId, guestAmount: input.guestAmount, amount },
+          ...retentionFields("FINANCIAL", now),
+        },
+      });
+      return created;
     });
   } catch (err: any) {
     if (err?.code === "P2002") {
@@ -140,19 +171,6 @@ export async function recordRecovery(input: {
     throw err;
   }
 
-  await prisma.auditLog
-    .create({
-      data: {
-        actorId: input.createdById ?? null,
-        actorRole: input.createdById ? "ADMIN" : "SYSTEM",
-        action: "OWNER_PAYOUT_RECOVERY_OPENED",
-        entity: "OwnerPayoutRecovery",
-        entityId: recovery.id,
-        afterJson: { kind: input.kind, reference: input.reference, bookingId: input.bookingId, guestAmount: input.guestAmount, amount },
-        ...retentionFields("FINANCIAL", now),
-      },
-    })
-    .catch(() => {});
   void notifyOwner(claim.ownerId, "owner_payout_recovery_opened", {
     amountText: formatTzs(amount),
     reasonText: input.kind === "CHARGEBACK" ? "a card payment the guest disputed with their bank" : "a refund approved for the guest",
@@ -347,27 +365,26 @@ export async function requestOverdueRepayments(now = new Date()): Promise<number
   return asked;
 }
 
-/** Admin closes a debt without collecting it (for example a goodwill decision). Needs a note. */
+/** Admin closes a debt without collecting it (for example a goodwill decision). Needs a note, and is never done without its audit row. */
 export async function waiveRecovery(id: number, adminId: number, note: string, now = new Date()) {
-  const waived = await prisma.ownerPayoutRecovery.updateMany({
-    where: { id, status: "OPEN" },
-    data: { status: "WAIVED", closedAt: now, note: note.slice(0, 500) },
-  });
-  if (waived.count !== 1) {
-    const exists = await prisma.ownerPayoutRecovery.findUnique({ where: { id }, select: { id: true } });
-    throw new RecoveryError(exists ? "NOT_OPEN" : "NOT_FOUND", exists ? "This recovery is already closed." : "Recovery not found.");
-  }
-  await prisma.auditLog
-    .create({
+  await prisma.$transaction(async (tx) => {
+    const debt = await tx.ownerPayoutRecovery.findUnique({ where: { id }, select: { ownerId: true, amount: true, recoveredAmount: true } });
+    if (!debt) throw new RecoveryError("NOT_FOUND", "Recovery not found.");
+    const waived = await tx.ownerPayoutRecovery.updateMany({
+      where: { id, status: "OPEN" },
+      data: { status: "WAIVED", closedAt: now, note: note.slice(0, 500) },
+    });
+    if (waived.count !== 1) throw new RecoveryError("NOT_OPEN", "This recovery is already closed.");
+    await tx.auditLog.create({
       data: {
         actorId: adminId,
         actorRole: "ADMIN",
         action: "OWNER_PAYOUT_RECOVERY_WAIVED",
         entity: "OwnerPayoutRecovery",
         entityId: id,
-        afterJson: { note },
+        afterJson: { note, ownerId: debt.ownerId, waivedAmount: round2(Number(debt.amount) - Number(debt.recoveredAmount)) },
         ...retentionFields("FINANCIAL", now),
       },
-    })
-    .catch(() => {});
+    });
+  });
 }

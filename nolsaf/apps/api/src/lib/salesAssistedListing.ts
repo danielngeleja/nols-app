@@ -350,7 +350,7 @@ export async function sendLongStayOwnerNotice(assistedId: number): Promise<boole
 
 const RENT_TERMS_SELECT = {
   monthlyRent: true, currency: true, minTermMonths: true, maxTermMonths: true, upfrontMonths: true,
-  securityDepositMonths: true, noticePeriodDays: true, furnished: true, utilities: true, discounts: true,
+  securityDepositMonths: true, securityDepositAmount: true, noticePeriodDays: true, furnished: true, utilities: true, discounts: true,
 } as const;
 
 const RENT_ROW_SELECT = {

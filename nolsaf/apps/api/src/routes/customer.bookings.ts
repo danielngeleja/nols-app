@@ -19,6 +19,7 @@ import {
 import { z } from "zod";
 import { StayReviewError, createStayReview, guestReviewSelect, guestReviewView, isFinishedStay } from "../lib/stayReviews.js";
 import { stayBookingStyle } from "../lib/stayBookingStyle.js";
+import { movedFrom } from "../lib/movedStay.js";
 
 export const router = Router();
 
@@ -304,6 +305,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
         })
       ).map((row) => row.propertyId),
     );
+    const moves = await movedFrom(bookings.map((b) => b.id));
     type BookingRow = (typeof bookings)[number];
     const bookingsWithValidity = await Promise.all(bookings.map(async (booking: BookingRow) => {
       const checkOut = new Date(booking.checkOut);
@@ -368,6 +370,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
         id: booking.id,
         bookingReference: customerBookingReference(booking.id),
         property,
+        movedFrom: moves.get(booking.id) ?? null,
         checkIn: booking.checkIn,
         checkOut: booking.checkOut,
         status: booking.status,
@@ -536,6 +539,7 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
     return res.json({
       ...booking,
       bookingReference: customerBookingReference(booking.id),
+      movedFrom: (await movedFrom([booking.id])).get(booking.id) ?? null,
       // Same shape as the list: the stored count plus how the stay is sold.
       rooms: Number((booking as any).roomsQty ?? 1) || 1,
       bookingStyle: stayBookingStyle((booking.property as any)?.roomsSpec),

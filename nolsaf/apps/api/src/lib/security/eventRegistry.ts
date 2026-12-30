@@ -115,6 +115,7 @@ export const SECURITY_EVENTS: Record<string, SecurityEventDef> = {
   EMPLOYEE_PAY_ACCOUNT_CONFIRMED: ev("MONEY_DESTINATION", "notice", "destination"),
   DISBURSEMENT_BATCH_INTEGRITY_MISMATCH: ev("MONEY_DESTINATION", "warning", "destination"),
   DISBURSEMENT_SECURITY_REVIEW_FLAGGED: ev("MONEY_DESTINATION", "warning", "destination"),
+  DISBURSEMENT_SECURITY_REVIEW_CLEARED: ev("MONEY_DESTINATION", "notice", "admin"),
 
   // DATA_ACCESS
   USER_DATA_EXPORT: ev("DATA_ACCESS", "notice"),
@@ -125,6 +126,8 @@ export const SECURITY_EVENTS: Record<string, SecurityEventDef> = {
   PAYMENT_DEALT_WITH: ev("DATA_ACCESS", "notice", "admin"),
   REPORT_PRINT: ev("DATA_ACCESS", "info", "admin"),
   OWNER_PAYOUT_RECORD_EXPORTED: ev("DATA_ACCESS", "notice", "admin"),
+  DISBURSEMENT_REPORT_EXPORTED: ev("DATA_ACCESS", "notice", "admin"),
+  DISBURSEMENT_ACCOUNT_NUMBER_VIEWED: ev("DATA_ACCESS", "notice", "admin"),
   NRMS_DISPUTE_EXPORT: ev("DATA_ACCESS", "info"),
   AUDIT_LOG_ACCESSED: ev("DATA_ACCESS", "info", "admin"),
   AUDIT_LOG_EXPORTED: ev("DATA_ACCESS", "notice", "admin"),

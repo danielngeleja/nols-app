@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { currentLongStayRates, rentForTerm, publicLongStayPrice, publicLongStayView, todayInEat } from "../lib/longStay/listing.js";
+import { currentLongStayRates, depositForRent, rentForTerm, publicLongStayPrice, publicLongStayView, todayInEat } from "../lib/longStay/listing.js";
 import { publicInspectionReport } from "../lib/longStay/inspection.js";
 import { publicAddonOffer } from "../lib/longStay/addon.js";
 import { toBrowseCard } from "../lib/publicPropertyDto.js";
@@ -583,7 +583,7 @@ const listPublicProperties: RequestHandler = async (req, res) => {
           minTermMonths: { lte: leaseMonths },
           OR: [{ maxTermMonths: null }, { maxTermMonths: { gte: leaseMonths } }],
         } : {}),
-        ...(noDeposit ? { securityDepositMonths: 0 } : {}),
+        ...(noDeposit ? { securityDepositMonths: 0, securityDepositAmount: null } : {}),
       } };
     }
     if (minBedrooms || hasPriceRange) {
@@ -2076,7 +2076,7 @@ router.get("/:idOrSlug/long-stay-payment-guide.pdf", limitPaymentGuide as Reques
     area: [property.district, property.regionName].filter(Boolean).join(", "),
     currency: terms.currency,
     termMonths: terms.minTermMonths,
-    deposit: line ? rentForTerm(terms, terms.minTermMonths) * (terms.securityDepositMonths ?? 0) : terms.depositAmount,
+    deposit: line ? depositForRent(terms, rentForTerm(terms, terms.minTermMonths)) : terms.depositAmount,
     utilities: terms.utilities,
     billEstimates: terms.billEstimates,
     price,

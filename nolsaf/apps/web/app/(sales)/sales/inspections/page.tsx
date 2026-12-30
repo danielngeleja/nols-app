@@ -59,7 +59,7 @@ const SHORT: Record<string, string> = {
   STRUCTURE: "No leaks or damp",
   SAFETY: "No wiring or fire risk",
   ACCESS: "Road access in rain",
-  FURNISHING: "Furniture as listed",
+  FURNISHING: "Supplied items as listed",
   UTILITIES_AS_LISTED: "Utilities as listed",
 };
 
@@ -760,6 +760,10 @@ function ReportForm({ item, data, onDone, onCancel }: { item: Inspection; data: 
           right={<span className="text-[13px] font-bold tabular-nums text-slate-900">{answered} of {checklist.length}</span>} />
         {isOpen(2) ? (
           <div className="mt-2 pl-10">
+            {item.home.listing?.furnished && <div className="mb-3 rounded-lg border border-solid border-[#cbe5dd] bg-[#f4faf8] px-3 py-2 text-xs leading-5 text-[#164d45]">
+              <strong className="block text-sm">{item.home.listing.furnished === "UNFURNISHED" ? "Unfurnished home" : item.home.listing.furnished === "SEMI" ? "Semi-furnished home" : "Furnished home"}</strong>
+              <span>{item.home.listing.furnished === "UNFURNISHED" ? "Confirm no beds or movable furniture are supplied. Check any fixed fittings against the listing." : item.home.listing.furnished === "SEMI" ? "Check only the beds, furniture and appliances the owner lists as supplied. Empty bedrooms are allowed." : "Check the supplied beds and listed furniture in each bedroom."}</span>
+            </div>}
             <p className="m-0 mt-1 text-[11.5px] font-semibold text-slate-500">Required home checks</p>
             <ul className="m-0 list-none divide-y divide-slate-100 p-0">{data.checklist.filter(c => c.required).map(standardRow)}</ul>
             {item.monthlyChecks?.length ? (

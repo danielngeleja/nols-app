@@ -95,6 +95,7 @@ type Booking = {
   paymentNeedsReview?: boolean;
   paymentOutcome?: "PROCESSING" | "SLOW" | "FAILED" | "NO_RESULT" | null;
   bookingCode: string | null;
+  movedFrom?: { title: string; at: string | null } | null;
   paymentCase?: { reference?: string; status: string; resolution?: string | null; createdAt: string; updatedAt: string } | null;
   paymentReportEligibility?: { state: "CODE_AVAILABLE" | "READY" | "WAITING" | "UNVERIFIED"; availableAt: string | null };
   codeStatus: string | null;
@@ -992,6 +993,7 @@ export default function MyBookingsPage() {
                         </div>
                       ) : null}
                       <div className="mt-1.5 text-[13px] text-slate-700">{facts.join(" · ")}</div>
+                      {booking.movedFrom ? <div className="mt-1 text-[13px] font-semibold text-[#02665e]">Moved here from {booking.movedFrom.title}{booking.codeStatus === "ACTIVE" ? ", use the new code" : ""}</div> : null}
                       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11.5px] text-slate-400">
                         {booking.bookingCode ? <span>Code {booking.bookingCode}</span> : null}
                         {booking.invoice?.receiptNumber ? <span>Receipt {booking.invoice.receiptNumber}</span> : null}

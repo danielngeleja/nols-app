@@ -54,6 +54,7 @@ export const ADMIN_NOTIFICATION_KINDS: Record<string, AdminKind> = {
   // One open alert while approved payouts wait for a batch; resolves itself once batched.
   payout_ready_to_batch: act("attention", "money"),
   payout_amount_mismatch: act("critical", "money"),
+  payout_outcome_unknown: act("critical", "money"),
   payout_correlation_mismatch: act("critical", "money"),
   owner_payout_withdrawal_review: act("critical", "money"),
   owner_payout_withdrawal_requested: act("attention", "money"),

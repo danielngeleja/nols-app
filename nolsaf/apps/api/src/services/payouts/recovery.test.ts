@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 const m = vi.hoisted(() => ({
   prisma: {
     $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
     ownerPayoutRecovery: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), findUniqueOrThrow: vi.fn() },
     ownerPayoutRecoveryApplication: { create: vi.fn(), aggregate: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
     invoice: { findFirst: vi.fn() },
@@ -20,7 +21,7 @@ vi.mock("@nolsaf/prisma", () => ({ prisma: m.prisma }));
 vi.mock("./eligibility.js", () => ({ confirmedCustomerPaymentForBooking: m.collected }));
 vi.mock("../../lib/notifications.js", () => ({ notifyOwner: m.notifyOwner, notifyAdmins: m.notifyAdmins }));
 
-import { addBusinessDays, applyRecoveriesToClaim, ensureRecoveryDeduction, ownerShareOfGuestAmount, recordRecovery } from "./recovery.js";
+import { addBusinessDays, applyRecoveriesToClaim, ensureRecoveryDeduction, ownerShareOfGuestAmount, recordRecovery, waiveRecovery } from "./recovery.js";
 
 const NOW = new Date("2026-10-07T09:00:00Z"); // Wednesday
 
@@ -28,6 +29,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.prisma.$transaction.mockImplementation(async (fn: any) => fn(m.prisma));
   m.prisma.auditLog.create.mockResolvedValue({});
+  m.prisma.$queryRaw.mockResolvedValue([{ id: 3 }]);
+  m.prisma.ownerPayoutRecovery.findMany.mockResolvedValue([]);
   m.notifyOwner.mockResolvedValue(undefined);
   m.prisma.ownerPayoutRecovery.findUnique.mockResolvedValue(null);
   m.prisma.invoice.findFirst.mockResolvedValue({ id: 101, ownerId: 3, netPayable: new Prisma.Decimal(180000) });
@@ -112,6 +115,45 @@ describe("recordRecovery", () => {
     m.prisma.ownerPayoutRecovery.findUnique.mockResolvedValue({ id: 7 });
     expect(await recordRecovery({ kind: "CHARGEBACK", reference: "cb:X1", bookingId: 501, guestAmount: 50000 })).toEqual({ id: 7 });
     expect(m.prisma.ownerPayoutRecovery.create).not.toHaveBeenCalled();
+  });
+
+  it("never takes back more than the owner was paid, across a refund and a chargeback", async () => {
+    m.prisma.ownerPayoutRecovery.findMany.mockResolvedValue([{ amount: new Prisma.Decimal(150000) }]);
+    await recordRecovery({ kind: "CHARGEBACK", reference: "cb:X2", bookingId: 501, guestAmount: 200000 });
+    expect(Number(m.prisma.ownerPayoutRecovery.create.mock.calls[0][0].data.amount)).toBe(30000);
+    m.prisma.ownerPayoutRecovery.create.mockClear();
+    m.prisma.ownerPayoutRecovery.findMany.mockResolvedValue([{ amount: new Prisma.Decimal(180000) }]);
+    await expect(recordRecovery({ kind: "CHARGEBACK", reference: "cb:X3", bookingId: 501, guestAmount: 200000 })).rejects.toMatchObject({ code: "NOTHING_TO_RECOVER" });
+    expect(m.prisma.ownerPayoutRecovery.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses a chargeback larger than the guest paid", async () => {
+    await expect(recordRecovery({ kind: "CHARGEBACK", reference: "cb:X4", bookingId: 501, guestAmount: 2000000 })).rejects.toMatchObject({ code: "TOO_MUCH" });
+    expect(m.prisma.ownerPayoutRecovery.create).not.toHaveBeenCalled();
+  });
+
+  it("does not record a debt when its audit row cannot be written", async () => {
+    m.prisma.auditLog.create.mockRejectedValue(new Error("audit down"));
+    await expect(recordRecovery({ kind: "CHARGEBACK", reference: "cb:X5", bookingId: 501, guestAmount: 50000 })).rejects.toThrow("audit down");
+    expect(m.notifyOwner).not.toHaveBeenCalled();
+  });
+});
+
+describe("waiveRecovery", () => {
+  beforeEach(() => m.prisma.ownerPayoutRecovery.findUnique.mockResolvedValue({ ownerId: 3, amount: new Prisma.Decimal(45000), recoveredAmount: new Prisma.Decimal(5000) }));
+
+  it("records who forgave how much, in the same step", async () => {
+    m.prisma.ownerPayoutRecovery.updateMany.mockResolvedValue({ count: 1 });
+    await waiveRecovery(1, 8, "Goodwill after a long dispute", NOW);
+    expect(m.prisma.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: "OWNER_PAYOUT_RECOVERY_WAIVED", actorId: 8, afterJson: expect.objectContaining({ waivedAmount: 40000 }) }) });
+    m.prisma.auditLog.create.mockRejectedValue(new Error("audit down"));
+    await expect(waiveRecovery(1, 8, "Goodwill after a long dispute", NOW)).rejects.toThrow("audit down");
+  });
+
+  it("refuses a debt that is already closed", async () => {
+    m.prisma.ownerPayoutRecovery.updateMany.mockResolvedValue({ count: 0 });
+    await expect(waiveRecovery(1, 8, "Goodwill after a long dispute", NOW)).rejects.toMatchObject({ code: "NOT_OPEN" });
+    expect(m.prisma.auditLog.create).not.toHaveBeenCalled();
   });
 });
 

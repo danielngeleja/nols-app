@@ -558,12 +558,14 @@ export async function resolveAmountWithdrawalHandoff(input: {
         where: { challengeId: challenge.id, cancelledAt: null }, data: { cancelledAt: now },
       });
     }
-    await tx.payoutWithdrawalChallenge.update({ where: { id: challenge.id }, data: {
+    // Claimed on the state that was reviewed, so two admins deciding at once cannot both win.
+    const taken = await tx.payoutWithdrawalChallenge.updateMany({ where: { id: challenge.id, handoffStatus: "REVIEW_REQUIRED" }, data: {
       handoffStatus: input.action === "RETRY" ? "PENDING" : "CANCELLED",
       handoffAttempts: input.action === "RETRY" ? 0 : undefined,
       handoffLeaseUntil: null,
       handoffNextAttemptAt: input.action === "RETRY" ? now : null,
     } });
+    if (taken.count !== 1) throw new WithdrawalError("CHANGED", "Another admin already dealt with this withdrawal.");
     await tx.auditLog.create({ data: {
       actorId: input.adminId, actorRole: "ADMIN", action: `OWNER_AMOUNT_WITHDRAWAL_HANDOFF_${input.action}`,
       entity: "PayoutWithdrawalChallenge", entityId: challenge.id,

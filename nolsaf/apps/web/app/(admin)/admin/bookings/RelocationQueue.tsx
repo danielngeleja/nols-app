@@ -1,96 +1,63 @@
 "use client";
-import { useState, useEffect } from "react";
+
+// Guests who are being moved to another place, above the list of bookings.
+// It opens by itself when something waits, and is one line when nothing does.
+
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, ArrowRightLeft, ChevronDown } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import css from "./[id]/relocate.module.css";
-type Row = {
-  id: number;
-  reference: string;
-  fromTitle: string;
-  updatedAt: string;
-  status: string;
-  offers: { title: string; status: string }[];
-};
+import PageProblem from "@/components/ui/PageProblem";
+import css from "./queue.module.css";
+
+type Scope = "active" | "refusals" | "settlements" | "history";
+type Row = { id: number; reference: string; guest: string | null; checkIn: string; fromTitle: string; updatedAt: string; status: string; offers: { title: string; status: string }[] };
+type Results = { rows: Row[]; more: boolean; counts: Record<Scope, number> };
+const TABS: Array<[Scope, string]> = [["active", "Moving now"], ["refusals", "Refusals to judge"], ["settlements", "Accounts to close"], ["history", "Finished"]];
+const NEXT: Record<string, string> = { INVESTIGATING: "Find a place", SEARCHING: "Find a place", AWAITING_OWNER: "Call the owner", AWAITING_GUEST: "Call the guest", READY: "Ready to move", REFUND_REQUIRED: "Decide the refund", RELOCATED: "Moved", CLOSED: "Stopped" };
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Africa/Dar_es_Salaam" });
+
 export default function RelocationQueue() {
-  const [open, setOpen] = useState(false);
-  const [scope, setScope] = useState("active");
+  const [open, setOpen] = useState<boolean | null>(null);
+  const [scope, setScope] = useState<Scope>("active");
   const [page, setPage] = useState(0);
-  const [results, setResults] = useState<{ rows: Row[]; more: boolean }>();
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const abort = new AbortController();
-    setError(false);
-    setResults(undefined);
-    apiClient
-      .get("/api/admin/bookings/relocation-cases", { params: { scope, page }, signal: abort.signal })
-      .then(({ data }) => {
-        if (!abort.signal.aborted) setResults(data);
-      })
-      .catch(() => {
-        if (!abort.signal.aborted) setError(true);
-      });
-    return () => abort.abort();
-  }, [open, scope, page]);
+  const [data, setData] = useState<Results | null>(null);
+  const [failed, setFailed] = useState<unknown>(null);
+  const load = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const got = await apiClient.get<Results>("/api/admin/bookings/relocation-cases", { params: { scope, page }, signal });
+      setData(got.data); setFailed(null); setOpen((now) => now ?? got.data.counts.active > 0);
+    } catch (cause) { if (!signal?.aborted) setFailed(cause); }
+  }, [scope, page]);
+  useEffect(() => { const stop = new AbortController(); void load(stop.signal); return () => stop.abort(); }, [load]);
+
+  if (failed && !data) return <PageProblem what="moved guests" title="The guests being moved did not open" cause={failed} onRetry={() => void load()} compact />;
+  if (!data || !TABS.some(([key]) => data.counts[key])) return null;
+  const { active, refusals, settlements } = data.counts, waits = active + refusals + settlements;
   return (
-    <details className={css.queue} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className={css.queueHead}>
-        <span className={css.queueIcon}><ArrowRightLeft size={18} aria-hidden /></span>
-        <span className={css.queueTitle}><b>Relocation cases</b><small>Find moves, owner responses and refund reviews</small></span>
-        {open && results && <span className={css.queueCount}>{results.rows.length} on this page</span>}
-        <ChevronDown className={css.queueChevron} size={17} aria-hidden />
-      </summary>
-      {open && (
-        <div className={css.queueBody}>
-          <label className={css.queueFilter}>
-            <span>Show cases</span>
-            <select
-              value={scope}
-              onChange={(e) => {
-                setScope(e.target.value);
-                setPage(0);
-              }}
-            >
-              <option value="active">Open cases and refund reviews</option>
-              <option value="refusals">Owner refusals awaiting review</option>
-              <option value="settlements">Settlements awaiting reconciliation</option>
-              <option value="history">Relocated and closed cases</option>
-            </select>
-          </label>
-          {error ? (
-            <p className={css.queueMessage} role="alert">Unable to load cases. Close and reopen to retry.</p>
-          ) : !results ? (
-            <p className={css.queueMessage} role="status">Loading cases…</p>
-          ) : (
-            <>
-              {!results.rows.length && <p className={css.queueMessage}>No cases in this view.</p>}
-              {results.rows.map((row) => (
-                <Link className={css.queueRow} href={"/admin/bookings/" + encodeURIComponent(row.reference)} key={row.id}>
-                  <span className={css.queueRowName}>
-                    <b>{row.fromTitle}</b>
-                    <small>Case #{row.id}{row.offers[0] ? ` · To ${row.offers[0].title}` : ""}</small>
-                  </span>
-                  <span className={css.queueRowState}>{row.status.toLowerCase().replaceAll("_", " ")}</span>
-                  <small className={css.queueDate}>{new Date(row.updatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</small>
-                  <ArrowRight size={16} aria-hidden />
-                </Link>
-              ))}
-              {(page > 0 || results.more) && (
-                <nav className={css.queuePager}>
-                  <button disabled={!page} onClick={() => setPage(page - 1)}>
-                    Previous
-                  </button>
-                  <span>Page {page + 1}</span>
-                  <button disabled={!results.more} onClick={() => setPage(page + 1)}>
-                    Next
-                  </button>
-                </nav>
-              )}
-            </>
-          )}
-        </div>
-      )}
-    </details>
+    <section className={css.queue} aria-label="Guests being moved">
+      <button type="button" className={css.head} aria-expanded={Boolean(open)} onClick={() => setOpen(!open)}>
+        <i aria-hidden><ArrowRightLeft /></i><b>Guests being moved</b>
+        <span data-need={waits || undefined}>{waits ? [active && `${active} moving`, refusals && `${refusals} to judge`, settlements && `${settlements} to close`].filter(Boolean).join(", ") : "Nothing waits"}</span>
+        <ChevronDown aria-hidden />
+      </button>
+      {open ? <>
+        <div className={css.tabs} role="group" aria-label="Show">{TABS.map(([key, name]) => <button key={key} type="button" aria-pressed={scope === key} onClick={() => { setScope(key); setPage(0); }}>{name}<small data-need={(key !== "history" && data.counts[key] > 0) || undefined}>{data.counts[key]}</small></button>)}</div>
+        {failed ? <p className={css.none} role="alert">This did not load. <button type="button" onClick={() => void load()}>Try again</button></p> : null}
+        {data.rows.length ? <ul>{data.rows.map((row) => {
+          const to = row.offers[0] && !["OWNER_DECLINED", "GUEST_DECLINED", "WITHDRAWN"].includes(row.offers[0].status) ? row.offers[0].title : null;
+          const finished = row.status === "RELOCATED" || row.status === "CLOSED";
+          return (
+            <li key={row.id}><Link href={`/admin/bookings/${encodeURIComponent(row.reference)}`}>
+              <span><b>{row.guest ?? "Guest not named"}</b><small>{finished ? `Closed ${day(row.updatedAt)}` : `Arrives ${day(row.checkIn)}`}</small></span>
+              <span className={css.path}><span>{row.fromTitle}</span><ArrowRight aria-label="to" /><span data-none={!to || undefined}>{to ?? (finished ? "Not moved" : "Not chosen yet")}</span></span>
+              <strong data-need={(scope !== "history" && (!finished || scope !== "active")) || undefined}>{scope === "refusals" ? "Judge the refusal" : scope === "settlements" ? "Close the accounts" : NEXT[row.status] ?? row.status.toLowerCase()}</strong>
+              <ChevronRight aria-hidden />
+            </Link></li>
+          );
+        })}</ul> : <p className={css.none}>Nothing here.</p>}
+        {page > 0 || data.more ? <nav aria-label="Pages"><button type="button" aria-label="Previous page" disabled={!page} onClick={() => setPage(page - 1)}><ChevronLeft aria-hidden /></button><b>{page + 1}</b><button type="button" aria-label="Next page" disabled={!data.more} onClick={() => setPage(page + 1)}><ChevronRight aria-hidden /></button></nav> : null}
+      </> : null}
+    </section>
   );
 }

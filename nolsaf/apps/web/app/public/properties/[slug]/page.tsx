@@ -3176,6 +3176,7 @@ export default function PublicPropertyDetailPage() {
             {isLongStay && !activeTerms?.room && roomRows.length > 0 ? (
               <LongStayHomeLayout
                 homes={layoutRows}
+                furnishing={activeTerms?.furnished}
                 totalBedrooms={property.totalBedrooms}
                 totalBathrooms={property.totalBathrooms}
                 maxOccupants={activeTerms?.residencyRules?.maxOccupants}
@@ -3200,6 +3201,7 @@ export default function PublicPropertyDetailPage() {
             {activeTerms?.room && monthlyRoomRows.length > 0 ? (
               <LongStayHomeLayout
                 homes={layoutRows}
+                furnishing={activeTerms?.furnished}
                 totalBedrooms={null}
                 totalBathrooms={null}
                 maxOccupants={activeTerms?.residencyRules?.maxOccupants}

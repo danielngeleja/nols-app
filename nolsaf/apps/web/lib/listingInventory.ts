@@ -1,16 +1,112 @@
 export type BedKey = "twin" | "full" | "queen" | "king";
 export type BedroomLayout = { name: string; beds: Record<BedKey, number>; sleeps?: number };
+export type Furnishing = "FURNISHED" | "SEMI" | "UNFURNISHED";
 
-export function firstIncompleteBedroomIndex(bedrooms: BedroomLayout[]): number {
+export const FURNISHING_LABELS: Record<Furnishing, string> = {
+  FURNISHED: "Furnished",
+  SEMI: "Semi-furnished",
+  UNFURNISHED: "Unfurnished",
+};
+
+export function bedsRequired(furnishing: Furnishing | null | undefined): boolean {
+  return furnishing !== "SEMI" && furnishing !== "UNFURNISHED";
+}
+
+export const LONG_STAY_HOME_FURNISHINGS = [
+  "Sofa set", "Dining table", "Freestanding wardrobe", "Curtains", "Washing machine", "TV", "Mosquito nets",
+] as const;
+
+export const LONG_STAY_KITCHEN_APPLIANCES = ["Stove", "Oven", "Refrigerator", "Freezer", "Microwave"] as const;
+
+export const LONG_STAY_BATHROOM_FEATURES = ["Shower", "Bathtub", "Toilet", "Sink", "Fitted mirror"] as const;
+export const LONG_STAY_BATHROOM_SUPPLIES = ["Hairdryer", "Trash Bin", "Toilet Brush", "Bath Mat", "Towel"] as const;
+export const WATER_HEATER = "Water heater";
+
+const hotelBathroomExtras = new Set(["free toiletries", "toiletries", "toilet paper", "slippers", "bathrobe"]);
+const bathroomSupplies = new Set(LONG_STAY_BATHROOM_SUPPLIES.map(item => item.toLowerCase()));
+const bathroomNames = new Map([...LONG_STAY_BATHROOM_FEATURES, ...LONG_STAY_BATHROOM_SUPPLIES]
+  .map(item => [item.toLowerCase(), item]));
+bathroomNames.set("mirror", "Fitted mirror");
+
+function isWaterHeater(item: unknown): boolean {
+  return typeof item === "string" && item.trim().toLowerCase() === WATER_HEATER.toLowerCase();
+}
+
+const longStayFurnishings = new Set([
+  ...LONG_STAY_HOME_FURNISHINGS,
+  ...LONG_STAY_KITCHEN_APPLIANCES,
+  "Wardrobes", "Wardrobe", "Table", "Chair", "Desk", "Couches", "Blackout Curtains", "Bedside Lamps",
+  "Flat Screen TV", "Mini Fridge", "Coffee Maker", "Electric kettle", "Iron", "PS Station", "Clothes Rack",
+  "Cookware", "Dishes and cutlery",
+].map(item => item.toLowerCase()));
+
+export function isLongStaySuppliedFurnishing(item: unknown): boolean {
+  return typeof item === "string" && longStayFurnishings.has(item.trim().toLowerCase());
+}
+
+export function listsSuppliedFurnishing(items: unknown): boolean {
+  return Array.isArray(items) && items.some(isLongStaySuppliedFurnishing);
+}
+
+export const NO_SUPPLIED_BEDS = { twin: 0, full: 0, queen: 0, king: 0 } as const;
+
+export function monthlyRoomAmenities(items: string[], unfurnished: boolean): string[] {
+  return [...new Set(items.filter(item => {
+    if (typeof item !== "string") return false;
+    const name = item.trim().toLowerCase();
+    return name !== "beds and mattresses" && !hotelBathroomExtras.has(name) &&
+      (!unfurnished || (!bathroomSupplies.has(name) && !isLongStaySuppliedFurnishing(item)));
+  }).map(item => isWaterHeater(item) ? WATER_HEATER : item))];
+}
+
+export function monthlyBathroomItems(items: string[], unfurnished: boolean): string[] {
+  const features: string[] = [];
+  for (const item of items) {
+    if (typeof item !== "string") continue;
+    const key = item.trim().toLowerCase();
+    const name = bathroomNames.get(key);
+    if (name && (!unfurnished || !bathroomSupplies.has(key))) features.push(name);
+  }
+  return [...new Set(features)];
+}
+
+export function monthlyRoomInventory<T extends {
+  beds: Record<BedKey, number>;
+  bedrooms?: BedroomLayout[];
+  otherAmenities?: string[];
+  amenities?: string[];
+  bathItems?: string[];
+  towelColor?: string;
+}>(room: T, unfurnished: boolean): T {
+  const other = Array.isArray(room.otherAmenities) ? room.otherAmenities : [];
+  const legacy = Array.isArray(room.amenities) ? room.amenities : [];
+  const bath = Array.isArray(room.bathItems) ? room.bathItems : [];
+  const hasWaterHeater = bath.some(isWaterHeater) || legacy.some(isWaterHeater);
+  return {
+    ...room,
+    ...(Array.isArray(room.otherAmenities) || hasWaterHeater
+      ? { otherAmenities: monthlyRoomAmenities(hasWaterHeater ? [...other, WATER_HEATER] : other, unfurnished) }
+      : {}),
+    ...(Array.isArray(room.amenities) && { amenities: monthlyRoomAmenities(legacy.filter(item => !isWaterHeater(item)), unfurnished) }),
+    ...(Array.isArray(room.bathItems) && { bathItems: monthlyBathroomItems(bath, unfurnished) }),
+    ...(room.towelColor && { towelColor: "" }),
+    ...(unfurnished && {
+      beds: NO_SUPPLIED_BEDS,
+      ...(Array.isArray(room.bedrooms) && { bedrooms: room.bedrooms.map(bedroom => ({ ...bedroom, beds: NO_SUPPLIED_BEDS })) }),
+    }),
+  };
+}
+
+export function firstIncompleteBedroomIndex(bedrooms: BedroomLayout[], requireBeds = true): number {
   return bedrooms.findIndex((bedroom) =>
     !bedroom?.name?.trim() ||
-    !(["twin", "full", "queen", "king"] as BedKey[]).some((key) => Number(bedroom?.beds?.[key]) > 0) ||
+    (requireBeds && !(["twin", "full", "queen", "king"] as BedKey[]).some((key) => Number(bedroom?.beds?.[key]) > 0)) ||
     !Number.isInteger(Number(bedroom?.sleeps)) || Number(bedroom?.sleeps) < 1 || Number(bedroom?.sleeps) > 99
   );
 }
 
-export function hasCompleteBedrooms(bedrooms: BedroomLayout[] | undefined): boolean {
-  return Array.isArray(bedrooms) && bedrooms.length > 0 && firstIncompleteBedroomIndex(bedrooms) === -1;
+export function hasCompleteBedrooms(bedrooms: BedroomLayout[] | undefined, requireBeds = true): boolean {
+  return Array.isArray(bedrooms) && bedrooms.length > 0 && firstIncompleteBedroomIndex(bedrooms, requireBeds) === -1;
 }
 
 export function aggregateBedroomBeds(bedrooms: BedroomLayout[]): Record<BedKey, number> {
@@ -35,4 +131,23 @@ export function sleepingCapacity(beds: Record<BedKey, number>): number {
 
 export function declaredGuestCapacity(bedrooms: BedroomLayout[]): number {
   return bedrooms.reduce((sum, bedroom) => sum + (Number.isInteger(Number(bedroom.sleeps)) && Number(bedroom.sleeps) >= 1 && Number(bedroom.sleeps) <= 99 ? Number(bedroom.sleeps) : 0), 0);
+}
+
+type LeaseLayout = { bookingMode?: string; bedrooms?: BedroomLayout[]; maxGuestsPerUnit?: number };
+
+export function leaseUnitCapacity(layout: LeaseLayout | null | undefined): number | null {
+  if (!layout) return null;
+  const valid = (value: unknown) => Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 99;
+  if (layout.bookingMode === "ROOM") return valid(layout.maxGuestsPerUnit) ? Number(layout.maxGuestsPerUnit) : null;
+  const bedrooms = layout.bedrooms;
+  return Array.isArray(bedrooms) && bedrooms.length && bedrooms.every(bedroom => valid(bedroom?.sleeps))
+    ? declaredGuestCapacity(bedrooms)
+    : null;
+}
+
+export function leaseListingCapacity(layouts: ReadonlyArray<LeaseLayout | null | undefined>): number | null {
+  const capacities = layouts.map(leaseUnitCapacity);
+  return capacities.length && capacities.every(capacity => capacity != null)
+    ? capacities.reduce<number>((max, capacity) => Math.max(max, capacity ?? 0), 0)
+    : null;
 }

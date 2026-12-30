@@ -434,7 +434,7 @@ export function ServicesStep({
             {/* ---------------------------------------------------------------
                 3. Nearby places
                --------------------------------------------------------------- */}
-            <NearbyPlacesCard cardNo={3} places={nearbyFacilities as any} setPlaces={setNearbyFacilities as any} propertyLatitude={propertyLatitude} propertyLongitude={propertyLongitude} />
+            <NearbyPlacesCard places={nearbyFacilities as any} setPlaces={setNearbyFacilities as any} propertyLatitude={propertyLatitude} propertyLongitude={propertyLongitude} />
           </div>
         </div>
       )}

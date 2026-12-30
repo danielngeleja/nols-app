@@ -11,7 +11,7 @@
  */
 import { createHash } from "node:crypto";
 
-export const LEASE_VERSION = "LS-2026.12a-draft";
+export const LEASE_VERSION = "LS-2026.12b-draft";
 
 export type LeaseInput = {
   tenancyRef: string;
@@ -29,6 +29,7 @@ export type LeaseInput = {
   tenantFee: number;
   balanceDue: number;
   securityDepositMonths: number;
+  securityDepositAmount?: number | null;
   noticePeriodDays: number;
   furnished: string;
   utilities: Record<string, string>;
@@ -112,20 +113,21 @@ export function buildLease(input: LeaseInput): string {
 
 // For pre-snapshot agreements only. Never substitute today's wording for an unknown release.
 export function rebuildLease(input: LeaseInput, version: string): string | null {
-  if (version !== LEASE_VERSION && version !== "LS-2026.11c-draft") return null;
+  if (version !== LEASE_VERSION && version !== "LS-2026.12a-draft" && version !== "LS-2026.11c-draft") return null;
   return renderLease(input, version);
 }
 
 function renderLease(input: LeaseInput, version: string): string {
   const legacy = version === "LS-2026.11c-draft";
   const m = (n: number) => money(n, input.currency);
-  const months = (n: number) => `${n} month${n === 1 ? "" : "s"}`;
+  const months = (n: number) => n === 0.5 ? "half a month" : `${n} month${n === 1 ? "" : "s"}`;
   const notice = `${input.noticePeriodDays} days`;
   const included = Object.entries(input.utilities).filter(([, v]) => v === "INCLUDED").map(([k]) => UTILITY[k] || k);
   const tenantPays = Object.entries(input.utilities).filter(([, v]) => v !== "INCLUDED").map(([k]) => UTILITY[k] || k);
   const methods = input.balanceMethods.map((x) => (x === "BANK" ? "bank transfer" : "mobile money")).join(" or ") || "bank transfer";
   const prepaidTotal = input.monthlyRent * input.upfrontMonths;
-  const depositAmount = input.monthlyRent * input.securityDepositMonths;
+  const depositAmount = input.securityDepositAmount ?? Math.round(input.monthlyRent * input.securityDepositMonths);
+  const hasDeposit = depositAmount > 0;
   const place = `${input.homeTitle}${input.homeArea ? `, ${input.homeArea}` : ""}`;
   const room = !legacy && input.roomLet ? input.roomLet.replace(/\s+/g, " ").trim().slice(0, 120) : "";
   const home = room ? `One ${room} room (or unit) at ${place}, assigned by the Landlord at move-in` : place;
@@ -157,7 +159,7 @@ function renderLease(input: LeaseInput, version: string): string {
     `Prepaid rent\t${months(input.upfrontMonths)}, ${m(prepaidTotal)} in total`,
     `Paid through ${op.platform}\t${m(input.firstMonthViaNolsaf)} (first month) plus the ${op.platform} tenant service fee of ${m(input.tenantFee)}`,
     `Paid to the Landlord at move-in\t${input.upfrontMonths > 1 ? `${m(input.balanceDue)}, by ${methods}` : "Nothing further"}`,
-    `Security deposit\t${input.securityDepositMonths ? `${months(input.securityDepositMonths)} of rent, ${m(depositAmount)}, held by the Landlord` : "None"}`,
+    `Security deposit\t${hasDeposit ? `${input.securityDepositAmount == null ? `${months(input.securityDepositMonths)} of rent` : "Fixed amount"}, ${m(depositAmount)}, held by the Landlord` : "None"}`,
     `Utilities included\t${included.length ? included.join(", ") : "None"}`,
     `Utilities paid by the Tenant\t${tenantPays.length ? tenantPays.join(", ") : "None"}`,
     `Maximum occupants\t${input.maxOccupants ? String(input.maxOccupants) : "As agreed between the Parties"}`,
@@ -200,10 +202,10 @@ function renderLease(input: LeaseInput, version: string): string {
     `5.5 ${op.platform} shall pay the first month's rent, less its commission, to the Landlord after move-in is confirmed under clause 7.3.`,
     ``,
     `6. Security deposit`,
-    input.securityDepositMonths
+    hasDeposit
       ? `6.1 The Tenant shall pay a security deposit of ${m(depositAmount)} to the Landlord on the Move-in Date. The deposit is held by the Landlord and never by ${op.platform}.`
       : `6.1 No security deposit is payable under this Agreement.`,
-    input.securityDepositMonths
+    hasDeposit
       ? `6.2 The Landlord shall return the deposit within 14 days after the Tenant gives up possession, less only the reasonable cost of repairing damage beyond fair wear and tear shown by the move-in and move-out condition records in the App. The Landlord shall give the Tenant a written account of every deduction.`
       : `6.2 Clause 6.1 does not limit the Tenant's liability for damage to the Premises.`,
     ``,

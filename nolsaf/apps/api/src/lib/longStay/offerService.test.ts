@@ -3,7 +3,8 @@ import { reserveSchema } from "./tenancyService.js";
 import { quoteForHome, acceptLease, acceptOffer, cancelClashingReservations, checkOfferTerms, createReservation, lapseUnansweredReservations, leaseTextOf, reservationLapsed } from "./offerService.js";
 import { addMonths, buildLease, leaseHash, leaseRulesFrom, LEASE_VERSION } from "./lease.js";
 import { houseRulesOf } from "./offerService.js";
-import { termsToRow } from "./listing.js";
+import { rowToTerms, termsToRow } from "./listing.js";
+import { sampleLeaseText } from "./leasePreview.js";
 
 const TODAY = "2026-11-21";
 const listing = termsToRow({
@@ -156,6 +157,29 @@ describe("acceptOffer", () => {
     expect(leaseTextOf({ termsSnapshot: data.termsSnapshot, leaseHash: data.leaseHash })).toContain("TZS 22,500");
   });
 
+  it.each([
+    ["FURNISHED", "furnished"],
+    ["SEMI", "semi-furnished"],
+    ["UNFURNISHED", "unfurnished"],
+  ])("carries listing furnishing %s into the sample and accepted lease", async (furnished, label) => {
+    const db = fakeDb();
+    const property = await db.property.findUnique();
+    property.longStayListing = { ...listing, furnished };
+    db.property.findUnique.mockResolvedValue(property);
+    const premises = `Premises\tSea View Flats, Kinondoni, Dar es Salaam, let ${label}`;
+
+    const sample = await sampleLeaseText(db, {
+      terms: rowToTerms(property.longStayListing), houseRules: null, landlordName: "Mr Juma",
+      homeTitle: property.title, homeArea: "Kinondoni, Dar es Salaam", today: TODAY,
+    });
+    expect(sample.text.split("\n")).toContain(premises);
+
+    await acceptOffer(db, offered, 3, TODAY);
+    const snapshot = db.tenancy.updateMany.mock.calls[0][0].data.termsSnapshot;
+    expect(snapshot.lease.furnished).toBe(furnished);
+    expect(snapshot.leaseText.split("\n")).toContain(premises);
+  });
+
   describe("on a monthly add-on (section 16)", () => {
     const addonListing = { ...listing, kind: "ADDON", addonStatus: "APPROVED", roomCode: "Studio", maxLeases: 1, turnoverDays: 2 };
     const addonDb = (bookings: any[]) => {
@@ -264,6 +288,13 @@ describe("lease", () => {
     expect(text).toContain("No security deposit is payable");
     expect(text).toContain("Paid to the Landlord at move-in\tNothing further");
     expect(text).toContain("5.4 Rent for each month of the Term after the prepaid period");
+  });
+
+  it("writes the chosen half-month or custom amount into the lease", () => {
+    expect(buildLease({ ...input, currency: "TZS", monthlyRent: 800_000, securityDepositMonths: 0.5 }))
+      .toContain("Security deposit\thalf a month of rent, TZS 400,000");
+    expect(buildLease({ ...input, currency: "TZS", monthlyRent: 800_000, securityDepositMonths: 0, securityDepositAmount: 350_000 }))
+      .toContain("Security deposit\tFixed amount, TZS 350,000");
   });
 
   it("is refused when the stored hash does not match the text", () => {

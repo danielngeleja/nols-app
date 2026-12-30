@@ -25,6 +25,8 @@ import {
   Star,
   Sparkles,
   ScanLine,
+  ArrowRight,
+  KeyRound,
 } from "lucide-react";
 import Link from "next/link";
 import PreferencesPrompt from "@/app/account/karibu/PreferencesPrompt";
@@ -51,6 +53,8 @@ type BookingDetail = {
   isPaid: boolean;
   bookingCode?: string | null;
   codeStatus?: string | null;
+  /** Set when NoLSAF moved this stay here from another place. */
+  movedFrom?: { title: string; at: string | null } | null;
   createdAt: string;
   updatedAt: string;
   property: {
@@ -335,6 +339,25 @@ export default function BookingDetailPage() {
           {/* Rate the stay: shown once it is finished, or with the guest's review once posted */}
           {booking.review && (booking.review.state || booking.review.mine) ? (
             <RateStayCard bookingReference={booking.bookingReference} propertyTitle={booking.property.title} info={booking.review} />
+          ) : null}
+
+          {/* NoLSAF moved the stay: what changed, and what did not */}
+          {booking.movedFrom ? (
+            <section role="status" className="rounded-2xl border border-solid border-[#02665e]/25 bg-[#edf8f4] px-5 py-4">
+              <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-bold text-[#063f3a]">
+                <span className="font-semibold text-slate-600 line-through">{booking.movedFrom.title}</span>
+                <ArrowRight className="h-4 w-4 flex-shrink-0 text-[#02665e]" aria-label="moved to" />
+                <span>{booking.property.title}</span>
+              </p>
+              <p className="m-0 mt-1 text-[13.5px] text-slate-700">
+                NoLSAF moved your stay{booking.movedFrom.at ? ` on ${new Date(booking.movedFrom.at).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "Africa/Dar_es_Salaam" })}` : ""}. Same dates, and nothing more to pay.
+              </p>
+              {code && codeStatus === "ACTIVE" ? (
+                <p className="m-0 mt-2 flex flex-wrap items-center gap-2 text-[13.5px] font-semibold text-[#02665e]">
+                  <KeyRound className="h-4 w-4 flex-shrink-0" aria-hidden /> Your new code is {code}. The old one no longer works.
+                </p>
+              ) : null}
+            </section>
           ) : null}
 
           {/* Your stay */}

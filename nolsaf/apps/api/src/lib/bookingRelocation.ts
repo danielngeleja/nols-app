@@ -15,6 +15,8 @@ import { bedsToCodePart, effectiveRoomSelectionCode, roomsSpecEntries, roomTypeN
 import { accommodationTotals, nightlyNetFor } from "./stayPrice.js";
 import { normalizeCommissionPercent, resolveOwnerPayoutAmount } from "./accommodationPayout.js";
 import { monthlyPriorityRefusal } from "./longStay/leaseBlock.js";
+import { addedRideRef } from "./rideAddon.js";
+import { publishTold, sendToOwners, tellAsked, tellGuest, tellMoved, tellNotNeeded, type Told } from "./bookingRelocationNotices.js";
 
 type Db = Prisma.TransactionClient;
 class Conflict extends Error {}
@@ -400,7 +402,29 @@ function checkGuests(b: Stay, input: z.infer<typeof search>) {
     throw new Conflict("Include every adult and child on the original reservation.");
 }
 
-export async function relocate(db: Db, req: Request, bookingId: number, input: Move) {
+/**
+ * Rides the guest paid for on their own, still going to a property. The ride is a separate order,
+ * so moving the stay does not move it: a person has to tell the driver.
+ */
+export async function ridesTo(db: Pick<Db, "transportBooking">, stay: { userId: number | null; checkIn: Date; checkOut: Date }, propertyId: number) {
+  if (!stay.userId) return [];
+  const rides = await db.transportBooking.findMany({
+    where: {
+      userId: stay.userId,
+      propertyId,
+      paymentStatus: "PAID",
+      paymentRef: { startsWith: "RDE-" },
+      status: { notIn: ["COMPLETED", "CANCELED", "CANCELLED"] },
+      scheduledDate: { gte: new Date(+stay.checkIn - 86400000), lt: new Date(+stay.checkOut + 86400000) },
+    },
+    select: { scheduledDate: true, vehicleType: true, fromAddress: true, driver: { select: { name: true, phone: true } } },
+    orderBy: { scheduledDate: "asc" },
+    take: 10,
+  });
+  return rides.map((ride) => ({ at: ride.scheduledDate, vehicle: ride.vehicleType, from: ride.fromAddress, driver: ride.driver }));
+}
+
+export async function relocate(db: Db, req: Request, bookingId: number, input: Move, told: Told = []) {
   if (input.propertyId === input.fromId) throw new Conflict("Select a different property.");
   for (const key of [input.fromId, input.propertyId].sort((a, b) => a - b)) await lockPropertyInventory(db, key);
   await db.$queryRaw`SELECT id FROM booking WHERE id = ${bookingId} FOR UPDATE`;
@@ -480,47 +504,29 @@ export async function relocate(db: Db, req: Request, bookingId: number, input: M
       resolvedById: (req as any).user.id,
     },
   });
+  // An unpaid ride was priced to the old address. The guest can ask again from the new one.
+  if (b.userId)
+    await db.transportBooking.updateMany({
+      where: { userId: b.userId, paymentRef: addedRideRef(b.id), status: "PAYMENT_PENDING" },
+      data: { status: "CANCELED" },
+    });
   await auditOrThrow(
     db,
     req,
     "BOOKING_RELOCATED",
     "BOOKING",
-    { propertyId: b.propertyId, ownerId: b.property.ownerId, title: b.property.title, roomCode: b.roomCode },
+    {
+      propertyId: b.propertyId,
+      ownerId: b.property.ownerId,
+      title: b.property.title,
+      roomCode: b.roomCode,
+      // The code itself is gone. Its fingerprint lets a desk say why it stopped working.
+      oldCodeHash: b.code?.codeHash ?? null,
+    },
     { ...input, title: p.title, km: offer.km },
     b.id,
   );
-  const note =
-    "Booking #" + b.id + " · " + b.checkIn.toISOString().slice(0, 10) + " to " + b.checkOut.toISOString().slice(0, 10);
-  await db.notification.createMany({
-    data: [
-      {
-        ownerId: b.property.ownerId,
-        type: "booking",
-        title: "Booking relocated",
-        body: note + " has moved from " + b.property.title + ". The old code is invalid. No payout is due.",
-      },
-      {
-        ownerId: p.ownerId,
-        type: "booking",
-        title: "Paid stay confirmed",
-        body: note + " at " + p.title + " is paid. Do not charge the guest again.",
-      },
-      ...(b.userId
-        ? [
-            {
-              userId: b.userId,
-              type: "booking",
-              title: "Your new stay is confirmed",
-              body:
-                "Your stay is now at " +
-                p.title +
-                ". Open My Bookings for your new arrival code. The old code is no longer valid. No extra payment is due.",
-              meta: { bookingId: b.id, kind: "booking_relocated" },
-            },
-          ]
-        : []),
-    ],
-  });
+  await tellMoved(db, told, b, b.property, p);
   return [b.property.ownerId, p.ownerId];
 }
 
@@ -584,14 +590,37 @@ export async function caseHistory(db: Db, bookingId: number) {
         _count: { _all: true },
       })
     : [];
+  const staff = [...new Set(cases.flatMap((c) => [c.openedBy, c.closedBy, ...c.offers.flatMap((o) => [o.ownerRecordedBy, o.guestRecordedBy])]))].filter(
+    (key): key is number => key != null,
+  );
+  const names = staff.length ? await db.user.findMany({ where: { id: { in: staff } }, select: { id: true, name: true } }) : [];
+  const nameOf = (key: number | null) => names.find((n) => n.id === key)?.name ?? null;
   return cases.map((c) => ({
     ...c,
+    openedByName: nameOf(c.openedBy),
+    closedByName: nameOf(c.closedBy),
+    offers: c.offers.map((o) => ({ ...o, ownerRecordedByName: nameOf(o.ownerRecordedBy), guestRecordedByName: nameOf(o.guestRecordedBy) })),
     unjustifiedCount: counts.find((n) => n.ownerId === c.fromOwnerId)?._count._all ?? 0,
   }));
 }
 
-type Dispatch = { owners: number[]; requestId: number; codeId: number; inbox: boolean; phone: string | null };
-export async function changeCase(db: Db, req: Request, bookingId: number, input: Action): Promise<Dispatch | null> {
+type Dispatch = {
+  owners: number[];
+  requestId: number;
+  codeId: number;
+  inbox: boolean;
+  phone: string | null;
+  fromTitle: string;
+  ownerNet: number;
+};
+/** Notes for the people involved are written here and put in `told`, to be sent live once this is saved. */
+export async function changeCase(
+  db: Db,
+  req: Request,
+  bookingId: number,
+  input: Action,
+  told: Told = [],
+): Promise<Dispatch | null> {
   const actor = Number(req.user?.id);
   if (!Number.isSafeInteger(actor) || actor < 1) throw new Conflict("Sign in again.");
   const now = new Date();
@@ -645,6 +674,11 @@ export async function changeCase(db: Db, req: Request, bookingId: number, input:
   if ("offerId" in input && (!current || current.id !== input.offerId)) throw new Conflict(stale);
   let dispatch: Dispatch | null = null;
   const data: Prisma.BookingRelocationUpdateInput = {};
+  const moving = () =>
+    db.booking.findUniqueOrThrow({
+      where: { id: bookingId },
+      select: { id: true, userId: true, checkIn: true, checkOut: true, roomsQty: true },
+    });
   switch (input.action) {
     case "REVIEW":
       if (!c.refusal || c.refusal.finding !== "REPORTED") throw new Conflict(stale);
@@ -706,6 +740,7 @@ export async function changeCase(db: Db, req: Request, bookingId: number, input:
           ownerNet: o.ownerNet,
         },
       });
+      await tellAsked(db, told, b, { ...o, guests: input.guests });
       data.status = "AWAITING_OWNER";
       break;
     }
@@ -734,6 +769,8 @@ export async function changeCase(db: Db, req: Request, bookingId: number, input:
             },
       });
       data.status = !input.accepted ? "SEARCHING" : owner ? "AWAITING_GUEST" : "READY";
+      if (owner && input.accepted) await tellGuest(db, told, await moving(), c.fromTitle, current, "PROPOSED");
+      if (!owner && !input.accepted) await tellNotNeeded(db, told, await moving(), current);
       break;
     }
     case "WITHDRAW":
@@ -741,6 +778,14 @@ export async function changeCase(db: Db, req: Request, bookingId: number, input:
     case "CLOSE":
       if (input.action === "REFUND" && c.status === "REFUND_REQUIRED") throw new Conflict(stale);
       if (current) await db.bookingRelocationOffer.update({ where: { id: current.id }, data: { status: "WITHDRAWN" } });
+      {
+        const stay = await moving(),
+          guestKnew = !!current && current.status !== "PENDING";
+        if (current) await tellNotNeeded(db, told, stay, current);
+        if (input.action === "REFUND") await tellGuest(db, told, stay, c.fromTitle, null, "REFUND");
+        else if (guestKnew)
+          await tellGuest(db, told, stay, c.fromTitle, current, input.action === "WITHDRAW" ? "WITHDRAWN" : "CLOSED");
+      }
       if (input.action === "WITHDRAW") data.status = "SEARCHING";
       else {
         data.resolution = input.note;
@@ -774,7 +819,7 @@ export async function changeCase(db: Db, req: Request, bookingId: number, input:
         guestAccepted: true,
         ownerAccepted: true,
       });
-      const owners = await relocate(db, req, bookingId, move);
+      const owners = await relocate(db, req, bookingId, move, told);
       if (owners[0] !== c.fromOwnerId) throw new Conflict(stale);
       const recipient = await db.booking.findUniqueOrThrow({
         where: { id: bookingId },
@@ -799,6 +844,8 @@ export async function changeCase(db: Db, req: Request, bookingId: number, input:
         codeId: recipient.code.id,
         inbox: !!recipient.userId,
         phone: recipient.guestPhone,
+        fromTitle: c.fromTitle,
+        ownerNet: Number(current.ownerNet),
       };
       await db.bookingRelocationOffer.update({ where: { id: current.id }, data: { status: "CONFIRMED" } });
       await db.relocationSettlement.create({
@@ -832,7 +879,10 @@ export async function changeCase(db: Db, req: Request, bookingId: number, input:
 }
 
 export async function deliverRelocation(bookingId: number, job: Dispatch) {
-  const result = await sendBookingCodeNotification(bookingId, { relocationCodeId: job.codeId }).catch(() => null);
+  const [result, owners] = await Promise.all([
+    sendBookingCodeNotification(bookingId, { relocationCodeId: job.codeId }).catch(() => null),
+    sendToOwners(bookingId, job),
+  ]);
   const sent = !!result?.smsSent;
   if (sent || (job.inbox && !job.phone?.trim())) {
     try {
@@ -857,6 +907,7 @@ export async function deliverRelocation(bookingId: number, job: Dispatch) {
     inbox: job.inbox,
     emailSent: !!result?.emailSent,
     needsReview: !sent && (!job.inbox || !!job.phone?.trim()),
+    owners,
   };
 }
 
@@ -884,15 +935,23 @@ export function registerRelocation(router: Router, blockImpersonated: RequestHan
       .safeParse(req.query.page ?? 0);
     if (!page.success) return res.status(400).json({ error: "Invalid page." });
     const scope = req.query.scope;
-    const where: Prisma.BookingRelocationWhereInput =
-      scope === "history"
-        ? { active: null }
-        : scope === "refusals"
-          ? { refusal: { finding: "REPORTED" } }
-          : scope === "settlements"
-            ? { settlement: { is: { reconciledAt: null } } }
-            : { active: true };
+    const scopes = {
+      active: { active: true },
+      refusals: { refusal: { finding: "REPORTED" } },
+      settlements: { settlement: { is: { reconciledAt: null } } },
+      history: { active: null },
+    } satisfies Record<string, Prisma.BookingRelocationWhereInput>;
+    const where: Prisma.BookingRelocationWhereInput = ["refusals", "settlements", "history"].includes(String(scope))
+      ? scopes[scope as keyof typeof scopes]
+      : scopes.active;
     try {
+      const tally = (one: Prisma.BookingRelocationWhereInput) => prisma.bookingRelocation.count({ where: one });
+      const [active, refusals, settlements, history] = await Promise.all([
+        tally(scopes.active),
+        tally(scopes.refusals),
+        tally(scopes.settlements),
+        tally(scopes.history),
+      ]);
       const rows = await prisma.bookingRelocation.findMany({
         where,
         orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
@@ -904,11 +963,18 @@ export function registerRelocation(router: Router, blockImpersonated: RequestHan
           status: true,
           fromTitle: true,
           updatedAt: true,
+          booking: { select: { checkIn: true, guestName: true, user: { select: { name: true } } } },
           offers: { take: 1, orderBy: { id: "desc" }, select: { title: true, status: true } },
         },
       });
       return res.json({
-        rows: rows.slice(0, 20).map((r) => ({ ...r, reference: adminBookingReference(r.bookingId) })),
+        counts: { active, refusals, settlements, history },
+        rows: rows.slice(0, 20).map(({ booking, bookingId, ...r }) => ({
+          ...r,
+          reference: adminBookingReference(bookingId),
+          guest: booking.guestName || booking.user?.name || null,
+          checkIn: booking.checkIn,
+        })),
         more: rows.length > 20,
       });
     } catch (e) {
@@ -931,17 +997,20 @@ export function registerRelocation(router: Router, blockImpersonated: RequestHan
   router.post(
     "/:id/relocation",
     blockImpersonated,
-    (req, res, next) => (req.body?.action === "RECONCILE" ? finance(req, res, next) : next()),
+    // Both change who receives money, so both need a fresh finance code.
+    (req, res, next) => (["RECONCILE", "CONFIRM"].includes(req.body?.action) ? finance(req, res, next) : next()),
     async (req, res, next) => {
       const input = caseAction.safeParse(req.body);
       const key = Number(req.params.id);
       if (!input.success || !id.safeParse(key).success)
         return res.status(400).json({ error: "Check the case details, amounts and required notes." });
       try {
-        const job = await prisma.$transaction((tx: Db) => changeCase(tx, req, key, input.data), {
+        const told: Told = [];
+        const job = await prisma.$transaction((tx: Db) => changeCase(tx, req, key, input.data, told), {
           isolationLevel: "Serializable",
           timeout: 20000,
         });
+        publishTold(told);
         if (!job) return res.json({ ok: true });
         job.owners.forEach(invalidateOwnerReports);
         return res.json(await deliverRelocation(key, job));

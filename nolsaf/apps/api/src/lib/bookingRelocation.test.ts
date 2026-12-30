@@ -6,6 +6,7 @@ import {
   distanceKm,
   moveRequest,
   nearby,
+  registerRelocation,
   relocate,
   verifiedInvoice,
 } from "./bookingRelocation.js";
@@ -44,7 +45,7 @@ const booking = {
   checkIn: new Date("2099-01-01"),
   checkOut: new Date("2099-01-02"),
   roomsQty: 1,
-  code: { id: 5, status: "ACTIVE" },
+  code: { id: 5, status: "ACTIVE", codeHash: "old-hash" },
   payoutReleases: [],
   cancellationRequests: [],
   invoices: [invoice],
@@ -79,11 +80,12 @@ function fixture() {
   };
   return {
     $queryRaw: vi.fn(),
-    booking: { findUnique: vi.fn(async () => booking), update: vi.fn() },
+    booking: { findUnique: vi.fn(async () => booking), findUniqueOrThrow: vi.fn(async () => booking), update: vi.fn() },
     property: { findFirst: vi.fn(async () => target) },
     roomType: { findFirst: vi.fn(async () => ({ id: 4 })) },
     invoice: { updateMany: vi.fn() },
-    notification: { createMany: vi.fn() },
+    notification: { create: vi.fn(async ({ data }: any) => ({ id: 1, ...data })) },
+    transportBooking: { updateMany: vi.fn(), findMany: vi.fn(async () => []) },
     guestCodeRequest: { updateMany: vi.fn() },
     checkinCode: { deleteMany: vi.fn(async () => ({ count: 1 })), create: vi.fn() },
     reservation: { update: vi.fn() },
@@ -192,7 +194,8 @@ describe("Paid stay relocation", () => {
   });
   it("moves the same stay and payment, rotates the code and notifies all three parties", async () => {
     const db = fixture();
-    await relocate(db, req, 1, input);
+    const told: any[] = [];
+    await relocate(db, req, 1, input, told);
     expect(db.booking.update).toHaveBeenCalledWith({
       where: { id: 1 },
       data: { propertyId: 3, roomCode: null, status: "CONFIRMED" },
@@ -200,8 +203,47 @@ describe("Paid stay relocation", () => {
     expect(db.invoice.updateMany.mock.calls[0][0].data).toEqual({ ownerId: 22 });
     expect(db.checkinCode.deleteMany).toHaveBeenCalledBefore(db.checkinCode.create);
     expect(db.checkinCode.create.mock.calls[0][0].data.code).toHaveLength(8);
-    expect(db.notification.createMany.mock.calls[0][0].data).toHaveLength(3);
-    expect(auditOrThrow).toHaveBeenCalled();
+    expect(told.map((n) => [n.ownerId ?? n.userId, n.meta.kind])).toEqual([
+      [11, "booking_moved_away"],
+      [22, "booking_moved_here"],
+      [88, "booking_relocated"],
+    ]);
+    expect(JSON.stringify(told)).not.toMatch(/Booking #|"code"/);
+    expect(told[0].body).not.toContain("New");
+    expect(told[0].meta).toEqual({ kind: "booking_moved_away" });
+    expect(vi.mocked(auditOrThrow).mock.calls.at(-1)?.[4]).toMatchObject({ oldCodeHash: "old-hash" });
+  });
+  it("closes an unpaid ride to the old address, and only that one", async () => {
+    const db = fixture();
+    await relocate(db, req, 1, input);
+    expect(db.transportBooking.updateMany).toHaveBeenCalledWith({
+      where: { userId: 88, paymentRef: "ADDRIDE:1", status: "PAYMENT_PENDING" },
+      data: { status: "CANCELED" },
+    });
+  });
+  it.each([
+    ["CLOSE", "OWNER_ACCEPTED", ["booking_move_off", "booking_move_closed"]],
+    ["CLOSE", "PENDING", ["booking_move_off"]],
+    ["REFUND", "PENDING", ["booking_move_off", "booking_move_refund"]],
+    ["WITHDRAW", "ACCEPTED", ["booking_move_off", "booking_move_withdrawn"]],
+  ])("%s on a %s offer tells exactly the people who knew", async (action, status, kinds) => {
+    const db = fixture(),
+      told: any[] = [];
+    db.bookingRelocation = {
+      updateMany: vi.fn(async () => ({ count: 1 })),
+      update: vi.fn(),
+      findUniqueOrThrow: vi.fn(async () => ({
+        id: 1,
+        active: true,
+        status: "READY",
+        fromTitle: "Old",
+        offers: [{ id: 9, status, ownerId: 22, title: "New" }],
+      })),
+    };
+    db.bookingRelocationOffer = { update: vi.fn() };
+    const extra = action === "WITHDRAW" ? { offerId: 9 } : { note: "No longer needed" };
+    await changeCase(db, req, 1, { action, caseId: 1, revision: 2, ...extra } as any, told);
+    expect(told.map((n) => n.meta.kind)).toEqual(kinds);
   });
   it("retires the old operational reservation and allocates the new one", async () => {
     const db = fixture();
@@ -230,5 +272,21 @@ describe("Paid stay relocation", () => {
     vi.mocked(computeDraftBookingAvailability).mockResolvedValueOnce({ available: false } as any);
     await expect(relocate(db, req, 1, input)).rejects.toThrow(/changed/);
     expect(db.booking.update).not.toHaveBeenCalled();
+  });
+});
+describe("who may finish a move", () => {
+  it.each([
+    ["CONFIRM", true],
+    ["RECONCILE", true],
+    ["OFFER", false],
+    ["CLOSE", false],
+  ])("%s asks for the finance code: %s", (action, asked) => {
+    const router = { get: vi.fn(), post: vi.fn() } as any,
+      finance = vi.fn(),
+      next = vi.fn();
+    registerRelocation(router, vi.fn(), finance);
+    router.post.mock.calls[0][2]({ body: { action } }, {}, next);
+    expect(finance).toHaveBeenCalledTimes(asked ? 1 : 0);
+    expect(next).toHaveBeenCalledTimes(asked ? 0 : 1);
   });
 });

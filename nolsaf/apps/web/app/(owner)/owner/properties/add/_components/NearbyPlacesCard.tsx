@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { straightLineKm } from "@/lib/nearbyPlaceDistance";
 import {
   AlertCircle,
@@ -69,6 +69,18 @@ const GROUPS: { label: string; types: PlaceType[] }[] = [
   { label: "Transport", types: ["Airport", "Bus station", "Train station", "Petrol station", "Main road"] },
   { label: "Public places", types: ["Police station", "Conference center", "Stadium", "Shopping mall"] },
 ];
+
+function PlaceTypeOptions({ lockedTypes, initialType }: { lockedTypes: Set<PlaceType>; initialType?: PlaceType }) {
+  return GROUPS.map((group) => (
+    <optgroup key={group.label} label={group.label}>
+      {group.types.map((type) => (
+        <option key={type} value={type} disabled={type !== initialType && lockedTypes.has(type) && !isCatalogType(type)}>
+          {type}
+        </option>
+      ))}
+    </optgroup>
+  ));
+}
 
 const TYPE_ICONS: Record<PlaceType, Icon> = {
   Hospital: Hospital,
@@ -182,9 +194,7 @@ function PlaceForm({
 
   return (
     <div className="ap-place-form">
-      {!isNew ? (
-        <div className="ap-fields-3">
-          <div>
+      <div className="ap-nearby-type-field">
             <label className="ap-label" htmlFor={`place-type-${draft.id}`}>Type</label>
             <select
               id={`place-type-${draft.id}`}
@@ -194,28 +204,22 @@ function PlaceForm({
                 setDistanceText("");
                 set({ type: t, name: "", pointCode: undefined, distanceKm: "", distanceKind: undefined, ownership: WITH_OWNERSHIP.includes(t) ? draft.ownership : "" });
               }}
-              className="ap-select is-set"
+              className="ap-nearby-select"
             >
-              {GROUPS.flatMap((g) => g.types).map((t) => (
-                <option key={t} value={t} disabled={t !== initial.type && lockedTypes.has(t) && !isCatalogType(t)}>
-                  {t}
-                </option>
-              ))}
+              <PlaceTypeOptions lockedTypes={lockedTypes} initialType={initial.type} />
             </select>
-          </div>
-        </div>
-      ) : null}
+      </div>
 
-      <div className={`ap-place-main${isCatalogType(draft.type) && catalogOptions.length > 0 && (!draft.pointCode || (points.length > 0 && !selectedPoint)) ? " has-name" : ""}`}>
+      <div className={`ap-place-main${isCatalogType(draft.type) && catalogOptions.length > 0 && (!draft.pointCode || (points.length > 0 && !selectedPoint)) ? " has-name" : ""}${WITH_OWNERSHIP.includes(draft.type) ? " has-ownership" : ""}`}>
         {isCatalogType(draft.type) && catalogOptions.length > 0 ? <div>
           {<><label className="ap-label" htmlFor={`place-catalog-${draft.id}`}>{draft.type}</label>
-            <div className="ap-place-select-wrap"><select id={`place-catalog-${draft.id}`} className="ap-select" value={draft.pointCode ?? ""} onChange={(event) => {
+            <div className="ap-place-select-wrap"><select id={`place-catalog-${draft.id}`} className="ap-nearby-select" value={draft.pointCode ?? ""} onChange={(event) => {
               const point = points.find((item) => item.id === event.target.value);
               if (!point) { setDistanceText(""); set({ pointCode: undefined, name: "", distanceKm: "", distanceKind: undefined }); return; }
               const distanceKm = from ? straightLineKm(from, { lat: point.lat, lng: point.lng }) : "";
               setDistanceText(distanceKm === "" ? "" : String(distanceKm));
               set({ pointCode: point.id, name: point.label, distanceKm, distanceKind: "straight_line" });
-            }}><option value="">My place is not listed</option>{catalogOptions.map((point) => <option key={point.id} value={point.id} disabled={point.id !== initial.pointCode && usedPointCodes.has(point.id)}>{point.label} · {point.city}</option>)}</select><ChevronDown className="h-4 w-4" aria-hidden="true" /></div>
+            }}><option value="">Enter a place manually</option>{catalogOptions.map((point) => <option key={point.id} value={point.id} disabled={point.id !== initial.pointCode && usedPointCodes.has(point.id)}>{point.label} · {point.city}</option>)}</select><ChevronDown className="h-4 w-4" aria-hidden="true" /></div>
           </>}
         </div> : null}
         {!draft.pointCode || (points.length > 0 && !selectedPoint) ? <div>
@@ -228,7 +232,7 @@ function PlaceForm({
             onChange={(e) => set({ name: e.target.value })}
             readOnly={Boolean(selectedPoint)}
             placeholder={PLACEHOLDERS[draft.type]}
-            className={`ap-input${nameError ? " is-invalid" : draft.name.trim().length >= 2 ? " is-set" : ""}`}
+            className={`ap-nearby-input${nameError ? " is-invalid" : ""}`}
           />
           {nameError ? <p className="ap-field-error">{nameError}</p> : null}</>
         </div> : null}
@@ -253,11 +257,8 @@ function PlaceForm({
           </div>
           {distanceError ? <p className="ap-field-error">{distanceError}</p> : null}</>}
         </div>
-      </div>
-
-      <div className="ap-place-secondary">
         {WITH_OWNERSHIP.includes(draft.type) ? (
-          <div>
+          <div className="ap-nearby-ownership">
             <span className="ap-label">Ownership</span>
             <div className="ap-toggles" role="radiogroup" aria-label="Ownership">
               {(["Public/Government", "Private"] as const).map((o) => (
@@ -275,6 +276,9 @@ function PlaceForm({
             </div>
           </div>
         ) : null}
+      </div>
+
+      <div className="ap-place-secondary">
         <div className="ap-place-reach-field">
           <span className="ap-label">Reachable by</span>
           <div className="ap-reach ap-place-reach" role="group" aria-label="Reachable by">
@@ -297,7 +301,7 @@ function PlaceForm({
         </div>
         <div className="ap-place-link-field">
           <label className="ap-label" htmlFor={`place-url-${draft.id}`}>Website or map link <span className="ap-label-opt">optional</span></label>
-          <input id={`place-url-${draft.id}`} type="url" value={draft.url ?? ""} onChange={(e) => set({ url: e.target.value })} placeholder="https://" className={`ap-input${urlError ? " is-invalid" : ""}`} />
+          <input id={`place-url-${draft.id}`} type="url" value={draft.url ?? ""} onChange={(e) => set({ url: e.target.value })} placeholder="https://" className={`ap-nearby-input${urlError ? " is-invalid" : ""}`} />
           {urlError ? <p className="ap-field-error">{urlError}</p> : null}
         </div>
       </div>
@@ -317,13 +321,11 @@ function PlaceForm({
 
 /* ------------------------------------------------------------------ card -- */
 export function NearbyPlacesCard({
-  cardNo,
   places,
   setPlaces,
   propertyLatitude,
   propertyLongitude,
 }: {
-  cardNo: number;
   places: NearbyPlace[];
   setPlaces: (updater: (prev: NearbyPlace[]) => NearbyPlace[]) => void;
   propertyLatitude: number | "";
@@ -331,9 +333,28 @@ export function NearbyPlacesCard({
 }) {
   const [composing, setComposing] = useState<NearbyPlace | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const [points, setPoints] = useState<PickupPoint[]>([]);
   const [catalogError, setCatalogError] = useState(false);
   const lockedTypes = new Set(places.map((p) => p.type));
+  const editingPlace = places.find((place) => place.id === editingId);
+  const activePlace = editingPlace ?? composing;
+  const showEditor = adding || Boolean(editingPlace);
+  const editorHeading = useRef<HTMLHeadingElement>(null);
+  const firstTypeSelect = useRef<HTMLSelectElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+
+  const closeEditor = () => {
+    setAdding(false);
+    setEditingId(null);
+    setComposing(null);
+    addButton.current?.focus();
+  };
+
+  useEffect(() => {
+    if (activePlace?.id) editorHeading.current?.focus();
+    else if (adding) firstTypeSelect.current?.focus();
+  }, [activePlace?.id, adding]);
 
   useEffect(() => {
     let active = true;
@@ -362,25 +383,32 @@ export function NearbyPlacesCard({
   }, [points, propertyLatitude, propertyLongitude, setPlaces]);
 
   return (
-    <section className="ap-card">
-      <header className="ap-card-head">
-        <span className="ap-card-head-no">{cardNo}</span>
-        <div className="ap-card-head-copy">
-          <h3 className="ap-card-title">Nearby places</h3>
-          <p className="ap-card-sub">Hospitals, transport and landmarks guests ask about.</p>
+    <section className="ap-nearby-card">
+      <header className="ap-nearby-head">
+        <span className="ap-nearby-heading-icon"><MapPin size={19} aria-hidden /></span>
+        <div className="ap-nearby-head-copy">
+          <h3>Nearby places</h3>
+          <p>Hospitals, transport and landmarks guests ask about.</p>
         </div>
         {places.length > 0 ? (
-          <span className="ap-card-tag">
+          <span className="ap-nearby-count">
             <Check className="h-3.5 w-3.5" aria-hidden />
             {places.length} added
           </span>
         ) : (
-          <span className="ap-card-tag is-todo">Optional</span>
+          <span className="ap-nearby-optional">Optional</span>
         )}
+        <button ref={addButton} type="button" className="ap-nearby-add" aria-expanded={adding} onClick={() => {
+          if (adding) { closeEditor(); return; }
+          setEditingId(null);
+          setAdding(true);
+        }}>
+          <Plus size={16} aria-hidden /> Add place
+        </button>
       </header>
 
       {places.length > 0 ? (
-        <div className="ap-place-tiles">
+        <div className="ap-place-tiles" aria-label="Saved nearby places">
           {places.map((p, idx) => {
             const Icon = TYPE_ICONS[p.type] || MapPin;
             const own = p.ownership ? (p.ownership === "Private" ? "Private" : "Public") : "";
@@ -391,8 +419,8 @@ export function NearbyPlacesCard({
                     <Icon className="h-3.5 w-3.5" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="m-0 truncate text-[13.5px] font-semibold text-white" title={p.name}>{p.name}</p>
-                    <p className="m-0 truncate text-[11.5px] text-white/50">
+                    <p className="ap-nearby-saved-name" title={p.name}>{p.name}</p>
+                    <p className="ap-nearby-saved-meta">
                       {p.type}
                       {own ? ` · ${own}` : ""}
                     </p>
@@ -402,6 +430,7 @@ export function NearbyPlacesCard({
                       type="button"
                       onClick={() => {
                         setComposing(null);
+                        setAdding(false);
                         setEditingId(editingId === p.id ? null : p.id);
                       }}
                       className="ap-icon-btn is-sm"
@@ -431,7 +460,7 @@ export function NearbyPlacesCard({
                       <strong>{p.distanceKm}</strong> km{p.distanceKind === "straight_line" ? " straight line" : ""}
                     </span>
                   ) : (
-                    <span className="text-[11.5px] text-white/40">No distance</span>
+                    <span className="ap-nearby-saved-meta">No distance</span>
                   )}
                   <span className="flex min-w-0 flex-1 items-center gap-1">
                     {REACH.filter((r) => p.reachableBy?.includes(r.mode)).map(({ mode, label, Icon: ModeIcon }) => (
@@ -452,98 +481,42 @@ export function NearbyPlacesCard({
         </div>
       ) : null}
 
-      {editingId && places.some((p) => p.id === editingId) ? (
-        <div className="ap-card-body ap-divided">
-          <PlaceForm
-            key={editingId}
-            initial={places.find((p) => p.id === editingId)!}
-            isNew={false}
-            lockedTypes={lockedTypes}
-            points={points}
-            usedPointCodes={new Set(places.filter((p) => p.id !== editingId).map((p) => p.pointCode).filter((value): value is string => Boolean(value)))}
-            propertyLatitude={propertyLatitude}
-            propertyLongitude={propertyLongitude}
-            onCancel={() => setEditingId(null)}
-            onSave={(next) => {
-              setPlaces((list) => list.map((x) => (x.id === editingId ? next : x)));
-              setEditingId(null);
-            }}
-          />
-        </div>
-      ) : null}
-
-      {/* Add a place: three columns of kinds, then one short form below */}
-      <div className={`ap-svc-cols${places.length > 0 ? " ap-divided" : ""}`}>
-        {GROUPS.map((g) => (
-          <div key={g.label} className="ap-svc-col">
-            <div className="ap-svc-group">
-              <div className="ap-svc-head">
-                <span>{g.label}</span>
+      <div className="ap-nearby-workspace">
+        {showEditor && (
+          <div className="ap-nearby-editor">
+            <h4 ref={editorHeading} tabIndex={-1}>{editingPlace ? `Edit ${editingPlace.name}` : "New nearby place"}</h4>
+            {activePlace ? (
+                <PlaceForm
+                  key={activePlace.id}
+                  initial={activePlace}
+                  isNew={!editingPlace}
+                  lockedTypes={lockedTypes}
+                  points={points}
+                  usedPointCodes={new Set(places.filter((p) => p.id !== editingId).map((p) => p.pointCode).filter((value): value is string => Boolean(value)))}
+                  propertyLatitude={propertyLatitude}
+                  propertyLongitude={propertyLongitude}
+                  onCancel={closeEditor}
+                  onSave={(p) => {
+                    setPlaces((list) => editingPlace ? list.map((place) => place.id === editingPlace.id ? p : place) : [...list, p]);
+                    closeEditor();
+                  }}
+                />
+            ) : (
+              <div className="ap-nearby-type-field">
+                <label className="ap-label" htmlFor="nearby-new-type">Place type</label>
+                <select id="nearby-new-type" ref={firstTypeSelect} className="ap-nearby-select" value="" onChange={(event) => setComposing(emptyPlace(event.target.value as PlaceType))}>
+                  <option value="" disabled>Choose a place type</option>
+                  <PlaceTypeOptions lockedTypes={lockedTypes} />
+                </select>
               </div>
-              {g.types.map((t) => {
-                const Icon = TYPE_ICONS[t];
-                const added = lockedTypes.has(t) && !isCatalogType(t);
-                const on = composing?.type === t;
-                return (
-                  <button
-                    key={t}
-                    type="button"
-                    disabled={added}
-                    aria-pressed={on}
-                    onClick={() => {
-                      setEditingId(null);
-                      setComposing(on ? null : emptyPlace(t));
-                    }}
-                    className={`ap-svc-item ap-place-pick${on ? " is-on" : ""}${added ? " is-added" : ""}`}
-                  >
-                    <span className="ap-svc-ico">
-                      <Icon className="h-3.5 w-3.5" />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-left">{t}</span>
-                    {added ? (
-                      <span className="ap-place-state is-added">
-                        <Check className="h-3 w-3" /> Added
-                      </span>
-                    ) : (
-                      <span className="ap-place-state">
-                        <Plus className="h-3 w-3" /> {on ? "Adding" : "Add"}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+            )}
           </div>
-        ))}
-      </div>
-
-      {composing ? (
-        <div className="ap-card-body ap-divided">
-          <PlaceForm
-            key={composing.id}
-            initial={composing}
-            isNew
-            lockedTypes={lockedTypes}
-            points={points}
-            usedPointCodes={new Set(places.map((p) => p.pointCode).filter((value): value is string => Boolean(value)))}
-            propertyLatitude={propertyLatitude}
-            propertyLongitude={propertyLongitude}
-            onCancel={() => setComposing(null)}
-            onSave={(p) => {
-              setPlaces((list) => [...list, p]);
-              setComposing(null);
-            }}
-          />
-        </div>
-      ) : places.length === 0 ? (
-        <div className="ap-card-body ap-divided">
-          <p className="m-0 ap-note">
+        )}
+        {catalogError && <p className="ap-nearby-status" role="status">
             <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            Guests often check the nearest hospital and how to get from the airport.
-            {catalogError ? " The known transport locations are unavailable; you can still add a place manually." : ""}
-          </p>
-        </div>
-      ) : null}
+            The transport directory is unavailable. You can still enter a place manually.
+          </p>}
+      </div>
     </section>
   );
 }

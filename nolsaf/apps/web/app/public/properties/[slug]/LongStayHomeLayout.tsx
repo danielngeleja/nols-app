@@ -28,9 +28,9 @@ export function bedroomBedsLabel(summary: string): string {
 }
 
 
-function BedroomBeds({ summary }: { summary: string }) {
+function BedroomBeds({ summary, furnishing }: { summary: string; furnishing?: string | null }) {
   const beds = summary.split(",").map((item) => item.trim()).filter((item) => item && item !== "-");
-  if (!beds.length) return <p className="m-0 py-1 text-[13px] text-slate-600">Beds not listed</p>;
+  if (!beds.length) return <p className="m-0 py-1 text-[13px] text-slate-600">{furnishing === "UNFURNISHED" || furnishing === "SEMI" ? "No bed supplied — bring your own" : "Beds not listed"}</p>;
 
   return (
     <ul className="m-0 list-none p-0">
@@ -58,11 +58,12 @@ function BedroomBeds({ summary }: { summary: string }) {
   );
 }
 
-export default function LongStayHomeLayout({ homes, totalBedrooms, totalBathrooms, maxOccupants }: {
+export default function LongStayHomeLayout({ homes, totalBedrooms, totalBathrooms, maxOccupants, furnishing }: {
   homes: Home[];
   totalBedrooms: number | null;
   totalBathrooms: number | null;
   maxOccupants?: number;
+  furnishing?: string | null;
 }) {
   if (!homes.length) return null;
 
@@ -72,6 +73,7 @@ export default function LongStayHomeLayout({ homes, totalBedrooms, totalBathroom
         <House className="size-5 shrink-0 text-[#02665e]" aria-hidden />
         <h2 id="home-layout-title" className="m-0 text-lg font-semibold tracking-tight text-slate-950">{homes.length === 1 && homes[0].monthlyCount ? "Monthly stay" : "Home layout"}</h2>
       </header>
+      <p className="mb-3 mt-0 text-[13px] leading-5 text-slate-600">{furnishing === "UNFURNISHED" ? "Unfurnished · No beds supplied. Bring your own furniture; any fixed fittings are listed below." : furnishing === "SEMI" ? "Semi-furnished · Only the beds and items shown below are supplied." : "Furnished · Beds and listed furniture are supplied."}</p>
       <div className="space-y-3">
         {homes.map((home, index) => {
           const entireHome = home.bookingMode === "ENTIRE_UNIT" && home.unitStyle !== "UNIT";
@@ -158,9 +160,9 @@ export default function LongStayHomeLayout({ homes, totalBedrooms, totalBathroom
                   </dl>
                 ) : null}
               </div>
-              {bedLayout || hasBeds ? (
+              {bedLayout || hasBeds || furnishing === "UNFURNISHED" || furnishing === "SEMI" ? (
                 <div className="min-w-0 border-0 border-t border-solid border-[#dce7e3] bg-gradient-to-b from-[#f1f9f7] to-[#f8fafc] px-3 py-2.5 sm:px-4 sm:py-3">
-                  <h4 className="m-0 mb-2 text-[11px] font-bold uppercase tracking-[0.09em] text-[#28645a]">{bedLayout ? "Bedroom layout" : "Beds in this home"}</h4>
+                  <h4 className="m-0 mb-2 text-[11px] font-bold uppercase tracking-[0.09em] text-[#28645a]">{bedLayout ? "Bedroom layout and supplied beds" : "Beds supplied with this home"}</h4>
                   {bedLayout ? (
                     <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] items-stretch gap-2 p-0">
                       {home.bedrooms.map((bedroom, bedroomIndex) => (
@@ -169,13 +171,13 @@ export default function LongStayHomeLayout({ homes, totalBedrooms, totalBathroom
                             <DoorOpen className="size-4 shrink-0 text-[#02665e]" aria-hidden />
                             <h5 className="m-0 min-w-0 break-words text-sm font-semibold text-slate-950">{bedroom.name}</h5>
                           </div>
-                          <BedroomBeds summary={bedroom.bedsSummary} />
+                          <BedroomBeds summary={bedroom.bedsSummary} furnishing={furnishing} />
                         </li>
                       ))}
                     </ul>
                   ) : (
                     <div className="max-w-sm rounded-md border border-solid border-[#d8e7e0] bg-white px-3">
-                      <BedroomBeds summary={home.bedsSummary} />
+                      <BedroomBeds summary={home.bedsSummary} furnishing={furnishing} />
                     </div>
                   )}
                 </div>

@@ -7,6 +7,7 @@ import { sendSms } from "./sms.js";
 import { sendMail } from "./mailer.js";
 import { getBookingValidationWindowStatus } from "./bookingValidationWindow.js";
 import { updateNoLsafBookingStatus } from "./nolsafMarketplaceNrms.js";
+import { movedCode } from "./movedStay.js";
 import { onBookingCheckedIn } from "../services/payouts/release.js";
 import { stayBookingStyle } from "./stayBookingStyle.js";
 
@@ -479,6 +480,9 @@ export async function validateBookingCode(
     }
 
     if (!checkinCode) {
+      // A code closed by a move is deleted, not kept. Both owners of the move are told why it fails.
+      const moved = ownerId != null ? await movedCode(codeHash, ownerId).catch(() => null) : null;
+      if (moved) return { valid: false, error: moved.error, closedBookingId: moved.bookingId };
       console.error("[validateBookingCode] Code not found");
       return { valid: false, error: "Invalid booking code" };
     }

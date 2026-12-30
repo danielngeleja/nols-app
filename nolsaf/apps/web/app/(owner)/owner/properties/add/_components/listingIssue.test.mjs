@@ -26,9 +26,11 @@ test("dates follow Dar es Salaam", () => {
 });
 
 test("a step names exactly what is unfinished", () => {
-  const ok = { roomError: null, servicesDone: true, parkingPriceMissing: false, bathroomsMissing: false, guestsMissing: false, photoCount: 3 };
+  const ok = { furnishingMissing: false, roomError: null, servicesDone: true, parkingPriceMissing: false, bathroomsMissing: false, guestsMissing: false, photoCount: 3 };
   for (const from of [1, 2, 3, 4, 5]) assert.equal(stepBlocker(from, from + 1, ok), null);
   assert.equal(stepBlocker(1, 2, { ...ok, roomError: "Add a room" }), null, "rooms can be opened while unfinished");
+  assert.equal(stepBlocker(1, 2, { ...ok, furnishingMissing: true }).title, "Choose a furnishing level");
+  assert.equal(stepBlocker(2, 3, { ...ok, furnishingMissing: true }).step, STEP.setup);
   assert.equal(stepBlocker(2, 3, { ...ok, roomError: "Add a room" }).kind, "stop");
   assert.equal(stepBlocker(4, 5, { ...ok, roomError: "Add a room" }).step, STEP.rooms);
   assert.match(stepBlocker(3, 4, { ...ok, servicesDone: false, parkingPriceMissing: true }).title, /parking price/);

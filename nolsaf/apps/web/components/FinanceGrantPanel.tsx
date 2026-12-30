@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, Check, KeyRound, Loader2, LockKeyhole, RotateCw, ShieldCheck, X } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 
@@ -145,9 +146,10 @@ export default function FinanceGrantPanel({ showTrigger = true, listenForRequire
         </div>
       )}
 
-      {open && (
+      {/* On the body and above every popup, so an action inside one never waits on a hidden code window. */}
+      {open && createPortal(
         <div
-          className="fixed inset-0 z-[100] overflow-y-auto bg-slate-950/50 px-3 py-3 backdrop-blur-[2px] sm:grid sm:place-items-center sm:p-4"
+          className="fixed inset-0 z-[10050] [&_*]:box-border overflow-y-auto bg-slate-950/50 px-3 py-3 backdrop-blur-[2px] sm:grid sm:place-items-center sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="finance-grant-title"
@@ -397,7 +399,8 @@ export default function FinanceGrantPanel({ showTrigger = true, listenForRequire
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

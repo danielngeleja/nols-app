@@ -38,6 +38,7 @@ export function yearAfter(day: string): string {
 }
 
 type StepFacts = {
+  furnishingMissing: boolean;
   roomError: string | null;
   servicesDone: boolean;
   parkingPriceMissing: boolean;
@@ -48,6 +49,13 @@ type StepFacts = {
 
 /** What stops someone moving from one step to a later one, or null when nothing does. */
 export function stepBlocker(from: number, to: number, facts: StepFacts): ListingIssue | null {
+  if (to > STEP.setup && facts.furnishingMissing) {
+    const title = "Choose a furnishing level";
+    const text = "Select Furnished, Semi-furnished, or Unfurnished for this monthly rental.";
+    return from === STEP.setup
+      ? { kind: "stop", title, text }
+      : { kind: "step", title, text, step: STEP.setup, action: "Open listing setup" };
+  }
   if (to > STEP.rooms && facts.roomError) {
     return from === STEP.rooms
       ? { kind: "stop", title: "Finish this step first", text: facts.roomError }

@@ -52,7 +52,7 @@ const DETAILS: Array<Detail<Facts>> = [
   {
     asked: /\b(deposit|dhamana)\b/,
     say: (_, lang) => t(lang,
-      "The security deposit is set by each landlord: none, or 1 or 2 months of rent. You pay it straight to the landlord on move-in day, after walking through the home. NoLSAF does not hold it.\n\nThe landlord returns it within 14 days after you leave, and may keep only the cost of damage beyond normal wear, with a written account. Your move-in and move-out photos are the evidence.",
+      "The security deposit is set by each landlord: none, half a month, 1 or 2 months of rent, or a fixed TZS amount. You see the amount before reserving and pay it straight to the landlord on move-in day, after walking through the home. NoLSAF does not hold it.\n\nThe landlord returns it within 14 days after you leave, and may keep only the cost of damage beyond normal wear, with a written account. Your move-in and move-out photos are the evidence.",
       "Dhamana inawekwa na kila mwenye nyumba: hakuna, au kodi ya mwezi 1 au 2. Unamlipa mwenye nyumba moja kwa moja siku ya kuhamia, baada ya kuikagua nyumba. NoLSAF haiishikilii.\n\nMwenye nyumba anairudisha ndani ya siku 14 baada ya wewe kuondoka, na anaweza kukata gharama ya uharibifu usio wa kawaida tu, kwa maelezo ya maandishi. Picha za kuhamia na kuondoka ndizo ushahidi."),
   },
   {

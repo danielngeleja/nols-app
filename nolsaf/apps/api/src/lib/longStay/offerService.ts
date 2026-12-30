@@ -353,6 +353,7 @@ export async function acceptOffer(db: any, tenancy: any, landlordId: number, tod
     tenantFee: quote.tenantFee,
     balanceDue: quote.balanceDue,
     securityDepositMonths: terms.securityDepositMonths,
+    securityDepositAmount: terms.securityDepositAmount ?? null,
     noticePeriodDays: terms.noticePeriodDays,
     furnished: terms.furnished,
     utilities: terms.utilities,

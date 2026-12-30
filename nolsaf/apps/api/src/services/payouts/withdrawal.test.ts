@@ -615,7 +615,7 @@ describe("finance handoff resolution", () => {
   it("returns a side-effect-free request for a new OTP with an audit record", async () => {
     expect(await resolveWithdrawalHandoff({ releaseId: 11, action: "RESET", adminId: 8, note: "Checked invoice and provider: no payout exists.", now: NOW })).toBe("RESET");
     expect(m.prisma.payoutRelease.updateMany).toHaveBeenCalledWith({ where: { id: 11, status: "WITHDRAWING" }, data: { status: "AVAILABLE" } });
-    expect(m.prisma.payoutWithdrawalJob.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "CANCELLED" }) }));
+    expect(m.prisma.payoutWithdrawalJob.updateMany).toHaveBeenCalledWith({ where: { id: 1, status: "REVIEW_REQUIRED" }, data: expect.objectContaining({ status: "CANCELLED" }) });
     expect(m.prisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ action: "OWNER_WITHDRAWAL_HANDOFF_RESET", actorId: 8 }) }));
     expect(m.notifyOwner).toHaveBeenCalledWith(3, "owner_payout_withdrawal_reset", { releaseId: 11 });
   });
@@ -630,9 +630,18 @@ describe("finance handoff resolution", () => {
     expect(m.prisma.payoutRelease.updateMany).not.toHaveBeenCalled();
   });
 
+  it("lets only one of two admins deciding at once win", async () => {
+    m.prisma.payoutWithdrawalJob.updateMany.mockResolvedValue({ count: 0 });
+    for (const action of ["RETRY", "RESET"] as const) {
+      await expect(resolveWithdrawalHandoff({ releaseId: 11, action, adminId: 8, note: "Checked while another admin decided.", now: NOW })).rejects.toMatchObject({ code: "CHANGED" });
+    }
+    expect(m.prisma.auditLog.create).not.toHaveBeenCalled();
+    expect(m.notifyOwner).not.toHaveBeenCalled();
+  });
+
   it("requeues a reviewed job without creating a second payout", async () => {
     expect(await resolveWithdrawalHandoff({ releaseId: 11, action: "RETRY", adminId: 8, note: "Account and invoice verified after provider check.", now: NOW })).toBe("RETRY");
-    expect(m.prisma.payoutWithdrawalJob.update).toHaveBeenCalledWith({ where: { id: 1 }, data: {
+    expect(m.prisma.payoutWithdrawalJob.updateMany).toHaveBeenCalledWith({ where: { id: 1, status: "REVIEW_REQUIRED" }, data: {
       status: "PENDING", attempts: 0, nextAttemptAt: NOW, leaseUntil: null, lastError: null,
     } });
     expect(m.startAuto).not.toHaveBeenCalled();

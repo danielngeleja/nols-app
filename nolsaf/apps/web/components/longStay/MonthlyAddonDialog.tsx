@@ -157,7 +157,12 @@ export default function MonthlyAddonDialog({ propertyKey, propertyTitle, onClose
   const monthlyUnits = picked.reduce((sum, room) => sum + room.maxLeases, 0);
   const roomsBody = wholeAllowed ? null : picked.map(({ roomCode, maxLeases, monthlyRent }) => ({ roomCode, maxLeases, monthlyRent }));
   const first = picked[0] ?? null;
-  const termsComplete = longStayTermsComplete(terms);
+  // The same fixed deposit applies to every room type. Check it against the
+  // cheapest selected rent, including that type's own rent override.
+  const lowestSelectedRent = picked.length
+    ? Math.min(...picked.map((room) => room.monthlyRent || rent))
+    : rent;
+  const termsComplete = longStayTermsComplete({ ...terms, monthlyRent: lowestSelectedRent });
   const rulesComplete = Boolean(rules.smokingPolicy && rules.overnightGuests);
   const roomsComplete = wholeAllowed || picked.length > 0;
   // Ready to send: the terms, the living rules a tenant signs, and at least one type.
@@ -330,7 +335,7 @@ export default function MonthlyAddonDialog({ propertyKey, propertyTitle, onClose
                         <span className="mt-1.5 flex flex-wrap gap-1.5">
                           <Chip>{terms.minTermMonths}{terms.maxTermMonths ? `-${terms.maxTermMonths}` : "+"} months</Chip>
                           <Chip>{terms.upfrontMonths} {terms.upfrontMonths === 1 ? "month" : "months"} up front</Chip>
-                          {terms.securityDepositMonths != null ? <Chip>{terms.securityDepositMonths ? `${terms.securityDepositMonths} mo deposit` : "No deposit"}</Chip> : null}
+                          {terms.securityDepositMonths != null ? <Chip>{terms.securityDepositCustom ? `TZS ${Number(terms.securityDepositAmount).toLocaleString("en-US")} deposit` : terms.securityDepositMonths === 0.5 ? "½ month deposit" : terms.securityDepositMonths ? `${terms.securityDepositMonths} mo deposit` : "No deposit"}</Chip> : null}
                           {terms.currency !== "TZS" ? <Chip warn>Set new rent in TZS</Chip> : !termsComplete ? <Chip warn>Terms unfinished</Chip> : null}
                         </span>
                       </span>

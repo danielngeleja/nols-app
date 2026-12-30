@@ -33,6 +33,7 @@ type Terms = {
   furnished: "FURNISHED" | "SEMI" | "UNFURNISHED";
   utilities: Record<string, "INCLUDED" | "TENANT">;
   securityDepositMonths: number;
+  securityDepositAmount?: number | null;
   noticePeriodDays: number;
   balanceMethods: string[];
   residencyRules: { monthlyAmenities?: Array<{ roomCode: string | null; items: string[] }>; petsAllowed: boolean; maxOccupants: number } | null;
@@ -289,7 +290,7 @@ export default function LongStayReview({ propertyId, expectLongStay, onMode, onC
                 <Row label="Monthly rent" value={money(unit?.rent ?? t.monthlyRent, t.currency)} strong />
                 <Row label="Term" value={`${t.minTermMonths}${t.maxTermMonths ? ` to ${t.maxTermMonths}` : "+"} months`} />
                 <Row label="Paid up front" value={`${t.upfrontMonths} ${t.upfrontMonths === 1 ? "month" : "months"}`} />
-                <Row label="Deposit (to landlord)" value={t.securityDepositMonths ? `${t.securityDepositMonths} ${t.securityDepositMonths === 1 ? "month" : "months"}` : "None"} />
+                <Row label="Deposit (to landlord)" value={t.securityDepositAmount != null ? `TZS ${t.securityDepositAmount.toLocaleString("en-US")} fixed` : t.securityDepositMonths ? t.securityDepositMonths === 0.5 ? "Half a month" : `${t.securityDepositMonths} ${t.securityDepositMonths === 1 ? "month" : "months"}` : "None"} />
                 <Row label="Notice" value={`${t.noticePeriodDays} days`} />
                 <Row label="Furnishing" value={FURNISHED_LABEL[t.furnished]} />
                 <Row label="Balance paid by" value={t.balanceMethods.map((m) => (m === "BANK" ? "Bank" : "Mobile money")).join(", ")} />

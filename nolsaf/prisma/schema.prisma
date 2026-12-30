@@ -12366,8 +12366,9 @@ model LongStayListing {
   furnished             String   @db.VarChar(12)
   /// { water, electricity, internet, security, serviceCharge }: INCLUDED | TENANT
   utilities             Json
-  /// 0, 1 or 2. Collected by the landlord, never by NoLSAF.
-  securityDepositMonths Int      @default(0)
+  /// 0, 0.5, 1 or 2. A fixed TZS amount, when set, takes precedence.
+  securityDepositMonths Float    @default(0) @db.Double
+  securityDepositAmount Int?
   noticePeriodDays      Int      @default(30)
   /// Subset of BANK, MOBILE_MONEY. Cash is not offered in v1.
   balanceMethods        Json

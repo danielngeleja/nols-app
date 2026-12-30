@@ -456,6 +456,10 @@ export async function notifyAdmins(template: string, data: any) {
           title: "Payout amount differs from the provider",
           body: `Payout #${data.disbursementId}: ${data.reason || "the provider reported a different amount"}. Check the provider statement before it settles. Review it in Disbursements.`
         },
+        payout_outcome_unknown: {
+          title: "Payout sent, no answer from AzamPay",
+          body: `Payout #${data.disbursementId}: we do not know if AzamPay paid it. Find it on the AzamPay statement before anyone pays this again.`
+        },
         payout_correlation_mismatch: {
           title: "Payout callback does not match",
           body: `Payout #${data.disbursementId}: ${data.reason || "a provider callback did not match this payout"}. It was not settled from that callback. Review it in Disbursements.`

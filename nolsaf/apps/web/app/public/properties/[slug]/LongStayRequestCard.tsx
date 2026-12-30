@@ -25,6 +25,7 @@ export type PublicLongStay = {
   furnished: "FURNISHED" | "SEMI" | "UNFURNISHED";
   utilities: Record<string, "INCLUDED" | "TENANT">;
   securityDepositMonths: number;
+  securityDepositAmount?: number | null;
   noticePeriodDays: number;
   residencyRules: { monthlyAmenities?: Array<{ roomCode: string | null; items: string[] }>; petsAllowed: boolean; maxOccupants: number } | null;
   discounts?: { m6: number | null; m12: number | null } | null;
@@ -267,7 +268,7 @@ export default function LongStayRequestCard({ propertySlug, propertyTitle, longS
       <div className="space-y-3 px-4 pb-4 sm:px-5">
         {minimum ? (
           <PaymentPlan price={minimum} months={longStay.minTermMonths} currency={longStay.currency}
-            listedRent={longStay.monthlyRent} depositMonths={longStay.securityDepositMonths} />
+            listedRent={longStay.monthlyRent} depositMonths={longStay.securityDepositMonths} customDepositAmount={longStay.securityDepositAmount} />
         ) : (
           <p className="m-0 text-xs text-slate-600">Listed rent only. The payment breakdown is temporarily unavailable.</p>
         )}
@@ -469,7 +470,7 @@ export default function LongStayRequestCard({ propertySlug, propertyTitle, longS
                 <section aria-label="Payment breakdown" className="min-w-0">
                   {quote ? (
                     <PaymentPlan price={quote} months={term} currency={quote.currency} listedRent={quote.listedRent}
-                      depositMonths={longStay.securityDepositMonths} discount={quote.discountPercent} />
+                      depositMonths={longStay.securityDepositMonths} customDepositAmount={longStay.securityDepositAmount} discount={quote.discountPercent} />
                   ) : matchingPricing ? (
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
                       <p role="status" className="m-0">The payment breakdown is temporarily unavailable.</p>
@@ -497,10 +498,10 @@ export default function LongStayRequestCard({ propertySlug, propertyTitle, longS
   );
 }
 
-function PaymentPlan({ price, months, currency, listedRent, depositMonths, discount }: {
-  price: LeasePrice; months: number; currency: string; listedRent: number; depositMonths: number; discount?: number;
+function PaymentPlan({ price, months, currency, listedRent, depositMonths, customDepositAmount, discount }: {
+  price: LeasePrice; months: number; currency: string; listedRent: number; depositMonths: number; customDepositAmount?: number | null; discount?: number;
 }) {
-  const plan = leaseSummary(price, currency, listedRent, months, depositMonths);
+  const plan = leaseSummary(price, currency, listedRent, months, depositMonths, customDepositAmount);
   const format = (v: number) => money(v, currency);
   const steps = [
     { title: "NoLSAF · After signing", total: price.bookingAmount,

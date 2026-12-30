@@ -177,7 +177,6 @@
 .room[data-selected="true"] {
   border-color: #02665e;
   background: #f1faf6;
-  box-shadow: inset 3px 0 #02665e;
 }
 .select {
   display: grid;

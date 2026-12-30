@@ -15,6 +15,7 @@ export default function DisbursementModal({
   children,
   wide = false,
   locked = false,
+  area = "Disbursements",
 }: {
   title: string;
   subtitle?: string;
@@ -25,11 +26,14 @@ export default function DisbursementModal({
   wide?: boolean;
   /** While a request is in flight the dialog cannot be dismissed. */
   locked?: boolean;
+  /** The desk this window belongs to, above its title. */
+  area?: string;
 }) {
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !locked) onClose();
+      // The finance code window can stand in front; Escape closes only that one.
+      if (event.key === "Escape" && !locked && !document.getElementById("finance-grant-title")) onClose();
     };
     document.body.style.overflow = "hidden";
     window.addEventListener("keydown", handleEscape);
@@ -59,7 +63,7 @@ export default function DisbursementModal({
           <div className="flex min-w-0 items-center gap-3">
             {icon && <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-emerald-700 text-white">{icon}</span>}
             <div className="min-w-0">
-              <p className="m-0 text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-700">Disbursements</p>
+              <p className="m-0 text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-700">{area}</p>
               <h3 className="mb-0 mt-0.5 text-lg font-bold tracking-tight text-neutral-950">{title}</h3>
               {subtitle && <p className="mb-0 mt-0.5 text-xs text-neutral-500">{subtitle}</p>}
             </div>

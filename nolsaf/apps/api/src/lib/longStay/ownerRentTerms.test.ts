@@ -36,8 +36,15 @@ describe("owner rent terms", () => {
     expect(rentTermsFingerprint({ ...base, monthlyRent: "450000" })).not.toBe(fp);
     expect(rentTermsFingerprint({ ...base, upfrontMonths: 3 })).not.toBe(fp);
     expect(rentTermsFingerprint({ ...base, securityDepositMonths: 2 })).not.toBe(fp);
+    expect(rentTermsFingerprint({ ...base, securityDepositMonths: 0.5 })).not.toBe(fp);
+    expect(rentTermsFingerprint({ ...base, securityDepositMonths: 0, securityDepositAmount: 200_000 })).not.toBe(fp);
     expect(rentTermsFingerprint({ ...base, discounts: JSON.stringify({ m6: 0, m12: 10 }) })).not.toBe(fp);
     expect(rentTermsFingerprint({ ...base, discounts: JSON.stringify({ m6: 0, m12: 5 }) })).toBe(fp);
+  });
+
+  it("states half-month and custom deposits clearly", () => {
+    expect(rentTermsLines({ ...base, securityDepositMonths: 0.5 }).find((l) => l.label === "Security deposit")?.value).toBe("half a month, kept by you");
+    expect(rentTermsLines({ ...base, securityDepositMonths: 0, securityDepositAmount: 200_000 }).find((l) => l.label === "Security deposit")?.value).toBe("TSh 200,000, kept by you");
   });
 
   it("puts the rent and the link in the owner SMS", () => {

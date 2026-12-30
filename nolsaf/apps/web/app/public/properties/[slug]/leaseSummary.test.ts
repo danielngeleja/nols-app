@@ -26,6 +26,12 @@ test("one month upfront keeps later rent separate and counts a deposit once", ()
   });
   assert.equal(leaseSummary(price, "USD", 1234.55, 6, 0).atMoveIn, 0);
 });
+
+test("half-month and fixed TZS deposits appear in the move-in total", () => {
+  assert.equal(leaseSummary(six, "TZS", 1000000, 6, 0.5).deposit, 460000);
+  assert.equal(leaseSummary(six, "TZS", 1000000, 6, 0, 350000).atMoveIn, 4950000);
+  assert.equal(leaseSummary({ ...six, monthlyRent: 800001 }, "TZS", 800001, 6, 0.5).deposit, 400001);
+});
 test("only label an applied discount for the quoted term", () => {
   const listing = { monthlyRent: 1000000, discounts: { m6: 8, m12: null }, minimumLeasePrice: six, minTermMonths: 6 };
   assert.equal(minimumDiscount(listing), 8);

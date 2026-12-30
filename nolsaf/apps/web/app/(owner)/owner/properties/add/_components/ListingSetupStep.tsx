@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { ArrowRight, Check, ChevronLeft, Clock, Lock, Moon, PartyPopper } from "lucide-react";
+import { FURNISHING_LABELS, type Furnishing } from "@/lib/listingInventory";
 import { bookingModesForPropertyType, isRoomOnlyPropertyType, type PropertyBookingMode } from "@/lib/propertyBookingMode";
 import { AddPropertySection } from "./AddPropertySection";
 import { EventTip, journeyOf, ModeTip, PlaceArt, StyleTip, styleCopy } from "./SetupGuide";
@@ -12,7 +13,13 @@ export function NightlyOffering() {
   </div>;
 }
 
-export function ListingSetupStep({ isVisible, sectionRef, rentalModeSlot, eventHire, onEventHireChange, monthly, propertyType, bookingMode, savedCount, onBookingModeChange, onPrev, onNext }: {
+const FURNISHING_CHOICES: Array<[Furnishing, string]> = [
+  ["FURNISHED", "Beds and furniture are supplied."],
+  ["SEMI", "List the furniture and appliances you supply. Tenants bring the rest."],
+  ["UNFURNISHED", "Tenants bring their furniture and beds. List any fixed fittings."],
+];
+
+export function ListingSetupStep({ isVisible, sectionRef, rentalModeSlot, eventHire, onEventHireChange, monthly, furnishing, onFurnishingChange, propertyType, bookingMode, savedCount, onBookingModeChange, onPrev, onNext }: {
   isVisible: boolean;
   sectionRef: (el: HTMLElement | null) => void;
   rentalModeSlot: ReactNode;
@@ -20,6 +27,8 @@ export function ListingSetupStep({ isVisible, sectionRef, rentalModeSlot, eventH
   eventHire?: boolean;
   onEventHireChange?: (included: boolean) => void;
   monthly: boolean;
+  furnishing: Furnishing | null;
+  onFurnishingChange: (value: Furnishing) => void;
   propertyType: string;
   bookingMode: PropertyBookingMode;
   savedCount: number;
@@ -49,6 +58,26 @@ export function ListingSetupStep({ isVisible, sectionRef, rentalModeSlot, eventH
             <div className="ap-setup-heading"><h2>How long do people stay?</h2><ModeTip monthly={monthly} /></div>
             <div className="ap-setup-control"><div className="ap-setup-offerings">{rentalModeSlot || <NightlyOffering />}</div></div>
           </div>
+          {monthly ? (
+            <div className="ap-setup-row">
+              <div className="ap-setup-heading"><h2 id="listing-furnishing">Furnishing</h2></div>
+              <div className="ap-setup-control">
+                <p id="listing-furnishing-hint" className="mb-2 mt-0 text-sm text-white/75">Choose what comes with the rental. This appears on the listing and in the lease.</p>
+                <div className="ap-setup-booking-options" role="radiogroup" aria-labelledby="listing-furnishing" aria-describedby="listing-furnishing-hint" aria-required="true">
+                  {FURNISHING_CHOICES.map(([choice, detail]) => {
+                    const selected = furnishing === choice;
+                    return (
+                      <label key={choice} className={`ap-setup-booking-choice focus-within:outline focus-within:outline-2 focus-within:outline-teal-300${selected ? " is-selected" : ""}`}>
+                        <input type="radio" name="monthly-furnishing" value={choice} checked={selected} onChange={() => onFurnishingChange(choice)} className="sr-only" />
+                        <span className="ap-setup-copy"><strong>{FURNISHING_LABELS[choice]}</strong><small>{detail}</small></span>
+                        <span className="ap-setup-radio" aria-hidden>{selected ? <Check /> : null}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : null}
           <div className="ap-setup-row ap-setup-booking">
             <div className="ap-setup-heading"><h2>What does one {person} take?</h2><StyleTip mode={bookingMode} monthly={monthly} /></div>
             <div className="ap-setup-control">

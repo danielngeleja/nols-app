@@ -25,7 +25,7 @@ import { classifyBookingAttempt } from "../lib/bookingAttemptState.js";
 import { bookingsInNeed, doorsFor, ownerCodeHabit } from "../lib/bookingDoor.js";
 import { bookingPulse, MOMENTS, momentWhere } from "../lib/bookingPulse.js";
 import { plainCell } from "../lib/csv.js";
-import { registerRelocation, caseHistory } from "../lib/bookingRelocation.js";
+import { registerRelocation, caseHistory, ridesTo } from "../lib/bookingRelocation.js";
 
 export const router = Router();
 router.use(requireAuth as unknown as RequestHandler, requireRole("ADMIN") as unknown as RequestHandler);
@@ -572,14 +572,12 @@ router.get("/:id", async (req, res) => {
     const ownerId = (b as any).property?.owner?.id;
     const [doors, codeHabit] = await Promise.all([doorsFor(prisma, [b]), ownerId ? ownerCodeHabit(prisma, ownerId) : null]);
     
+    const relocationCases = await caseHistory(prisma, id);
     const response: any = {
       ...b,
-      relocationCases: await caseHistory(prisma, id),
-      relocations: await prisma.auditLog.findMany({
-        where: { entity: "BOOKING", entityId: id, action: "BOOKING_RELOCATED" },
-        select: { createdAt: true, actorId: true, beforeJson: true, afterJson: true },
-        orderBy: { createdAt: "desc" },
-      }),
+      relocationCases,
+      // Paid rides that still go to the place the guest is leaving, or already left.
+      rides: await ridesTo(prisma, b, relocationCases.find((row) => row.status === "RELOCATED")?.fromPropertyId ?? b.propertyId),
       door: doors.get(b.id),
       codeHabit,
       attemptState: attempt?.state ?? null,

@@ -44,7 +44,7 @@ import { AzamPayDisburseError } from "../azampay/disbursement/errors.js";
 import { PayoutStateError, submitToAzamPay, truncateReason } from "./ledger.js";
 import { highValue } from "../../lib/privilegedPolicy.js";
 import { twoPersonReleaseRequired } from "./releaseChallenge.js";
-import { heldOwnerIds } from "./ownerPayoutControl.js";
+import { payoutStops } from "./payoutStop.js";
 
 export class BatchStateError extends Error {
   constructor(message: string) {
@@ -84,7 +84,7 @@ function generateBatchReference(): string {
  * production should always set it: without it, formBatch sweeps every approved
  * payout in the system into one batch and a single click sends the lot.
  */
-function batchTotalCeiling(): number | null {
+export function batchTotalCeiling(): number | null {
   const raw = Number(process.env.AZAMPAY_DISBURSE_MAX_BATCH_TOTAL);
   return Number.isFinite(raw) && raw > 0 ? raw : null;
 }
@@ -140,21 +140,19 @@ async function writeAudit(
   tx: Prisma.TransactionClient,
   params: { actorId: number | null; action: string; entity: "DISBURSEMENT" | "DISBURSEMENT_BATCH"; entityId: number; beforeJson?: unknown; afterJson?: unknown }
 ): Promise<void> {
-  try {
-    await tx.auditLog.create({
-      data: {
-        actorId: params.actorId,
-        actorRole: params.actorId === null ? "SYSTEM" : "ADMIN",
-        action: params.action,
-        entity: params.entity,
-        entityId: params.entityId,
-        beforeJson: (params.beforeJson ?? null) as Prisma.InputJsonValue,
-        afterJson: (params.afterJson ?? null) as Prisma.InputJsonValue,
-      },
-    });
-  } catch {
-    // Audit logging must never fail the underlying action.
-  }
+  // Strict, inside the caller's transaction: money must not be released
+  // without a record of who released it.
+  await tx.auditLog.create({
+    data: {
+      actorId: params.actorId,
+      actorRole: params.actorId === null ? "SYSTEM" : "ADMIN",
+      action: params.action,
+      entity: params.entity,
+      entityId: params.entityId,
+      beforeJson: (params.beforeJson ?? null) as Prisma.InputJsonValue,
+      afterJson: (params.afterJson ?? null) as Prisma.InputJsonValue,
+    },
+  });
 }
 
 /**
@@ -301,12 +299,12 @@ async function formBatchLocked(opts: { actorId: number | null; mode: "MANUAL" | 
   const included: Array<Disbursement & { payoutAccount: PayoutAccount }> = [];
   const excluded: Array<{ disbursementId: number; reason: string }> = [];
   const deferred: number[] = [];
-  // Owners an admin paused (ownerPayoutControl.ts): their approved payouts stay
-  // out of every batch, automatic or manual, until the pause is lifted.
-  const held = await heldOwnerIds([...new Set<number>(candidates.map((c) => c.payoutAccount.userId))]);
+  // Paused payees: their approved payouts stay out of every batch, automatic
+  // or manual, until the pause is lifted.
+  const stopped = await payoutStops(candidates.map((c) => ({ ...c, payeeUserId: c.payoutAccount.userId })));
 
   for (const item of candidates) {
-    if (held.has(item.payoutAccount.userId)) {
+    if (stopped.has(item.id)) {
       deferred.push(item.id);
       continue;
     }
@@ -815,7 +813,10 @@ export async function processBatch(batchId: number): Promise<ProcessBatchResult>
 }
 
 async function processBatchLocked(batchId: number): Promise<ProcessBatchResult> {
-  const batch = await prisma.disbursementBatch.findUnique({ where: { id: batchId }, include: { items: true } });
+  const batch = await prisma.disbursementBatch.findUnique({
+    where: { id: batchId },
+    include: { items: { include: { payoutAccount: { select: { userId: true } } } } },
+  });
   if (!batch) throw new BatchStateError(`Batch ${batchId} not found`);
   if (batch.status !== "AUTHORIZED" && batch.status !== "PROCESSING") {
     throw new BatchStateError(`Batch ${batchId} is ${batch.status}, expected AUTHORIZED or PROCESSING`);
@@ -831,7 +832,11 @@ async function processBatchLocked(batchId: number): Promise<ProcessBatchResult> 
   const submitted: number[] = [];
   const failed: Array<{ disbursementId: number; error: string }> = [];
   const concurrency = resolveDisburseConcurrency();
-  const authorizedItems = batch.items.filter((i) => i.status === "AUTHORIZED");
+  const released = batch.items.filter((i) => i.status === "AUTHORIZED");
+  // Left AUTHORIZED without an error event, or every pass would add another one.
+  // submitToAzamPay asks again at the last moment.
+  const stopped = await payoutStops(released.map((i) => ({ ...i, payeeUserId: i.payoutAccount.userId })));
+  const authorizedItems = released.filter((i) => !stopped.has(i.id));
 
   for (const group of chunk<Disbursement>(authorizedItems, concurrency)) {
     const results = await Promise.allSettled(group.map((item) => submitToAzamPay(item.id)));

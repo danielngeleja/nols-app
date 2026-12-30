@@ -71,7 +71,7 @@ const THEMES: Array<{ key: string; title: string; blurb: string; Icon: typeof Ho
   { key: "real", title: "Real and as listed", blurb: "The home exists, is where it says, and may be let", Icon: BadgeCheck, keys: ["MATCHES_LISTING", "LOCATION", "RIGHT_TO_LET"] },
   { key: "basics", title: "Everyday essentials", blurb: "Water, power, toilet and bathroom", Icon: Droplets, keys: ["WATER", "POWER", "SANITATION"] },
   { key: "safe", title: "Safe and sound", blurb: "Locks, structure, wiring and fire risk", Icon: Lock, keys: ["SECURITY", "STRUCTURE", "SAFETY"] },
-  { key: "comfort", title: "Living comfort", blurb: "Access, furniture and bills as listed", Icon: Sofa, keys: ["ACCESS", "FURNISHING", "UTILITIES_AS_LISTED"] },
+  { key: "comfort", title: "Living comfort", blurb: "Access, supplied items and bills as listed", Icon: Sofa, keys: ["ACCESS", "FURNISHING", "UTILITIES_AS_LISTED"] },
 ];
 
 function grade(score: number) {

@@ -801,6 +801,11 @@ export async function resolveWithdrawalHandoff(input: {
     const job = await tx.payoutWithdrawalJob.findFirst({
       where: { releaseId: input.releaseId }, orderBy: { id: "desc" },
     });
+    // Claimed on the state that was reviewed, so two admins deciding at once cannot both win.
+    const takeReviewedJob = async (jobId: number, data: Prisma.PayoutWithdrawalJobUpdateManyMutationInput) => {
+      const taken = await tx.payoutWithdrawalJob.updateMany({ where: { id: jobId, status: "REVIEW_REQUIRED" }, data });
+      if (taken.count !== 1) throw new WithdrawalError("CHANGED", "Another admin already dealt with this withdrawal.", 409);
+    };
     if (!release || release.status !== "WITHDRAWING" ||
       (job && (job.status !== "REVIEW_REQUIRED" || job.ownerId !== release.ownerId || job.invoiceId !== release.sourceId))) {
       throw new WithdrawalError("CHANGED", "This withdrawal is no longer awaiting finance review.", 409);
@@ -822,11 +827,11 @@ export async function resolveWithdrawalHandoff(input: {
         data: { status: "AVAILABLE", ...(job?.challengeId === null ? { availableAt: now } : {}) },
       });
       if (returned.count !== 1) throw new WithdrawalError("CHANGED", "The withdrawal changed during review.", 409);
-      if (job) await tx.payoutWithdrawalJob.update({ where: { id: job.id }, data: { status: "CANCELLED", leaseUntil: null, lastError: input.note } });
+      if (job) await takeReviewedJob(job.id, { status: "CANCELLED", leaseUntil: null, lastError: input.note });
     } else {
-      await tx.payoutWithdrawalJob.update({ where: { id: job!.id }, data: {
+      await takeReviewedJob(job!.id, {
         status: "PENDING", attempts: 0, nextAttemptAt: now, leaseUntil: null, lastError: null,
-      } });
+      });
     }
     await tx.auditLog.create({ data: {
       actorId: input.adminId, actorRole: "ADMIN", action: `OWNER_WITHDRAWAL_HANDOFF_${input.action}`,

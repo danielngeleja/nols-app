@@ -17,11 +17,12 @@
  * Nothing here writes. This module reads and formats.
  */
 
+import { accountNumberSearch } from "./accountSearch.js";
 import { prisma } from "@nolsaf/prisma";
 import { Prisma } from "@prisma/client";
 import { plainCell } from "../../lib/csv.js";
 
-export const REPORT_SOURCE_TYPES = ["OWNER_INVOICE", "TOUR_BOOKING", "TOUR_ADVANCE", "DRIVER_TRIP", "SALES_PAYOUT", "EVENT_HIRE"] as const;
+export const REPORT_SOURCE_TYPES = ["OWNER_INVOICE", "OWNER_WITHDRAWAL", "TOUR_BOOKING", "TOUR_ADVANCE", "DRIVER_TRIP", "SALES_PAYOUT", "TENANCY", "EVENT_HIRE"] as const;
 export type ReportSourceType = (typeof REPORT_SOURCE_TYPES)[number];
 
 /**
@@ -29,15 +30,18 @@ export type ReportSourceType = (typeof REPORT_SOURCE_TYPES)[number];
  * one owner" are different questions, so groups and a single recipient are
  * separate filters rather than one overloaded field.
  */
-export const REPORT_GROUPS = ["OWNERS", "TOURS", "DRIVERS", "SALES", "EVENTS"] as const;
+export const REPORT_GROUPS = ["OWNERS", "TOURS", "DRIVERS", "SALES", "LONG_STAY", "EVENTS"] as const;
 export type ReportGroup = (typeof REPORT_GROUPS)[number];
 
-export const GROUP_TO_SOURCE_TYPE: Record<ReportGroup, ReportSourceType> = {
-  OWNERS: "OWNER_INVOICE",
-  TOURS: "TOUR_BOOKING",
-  DRIVERS: "DRIVER_TRIP",
-  SALES: "SALES_PAYOUT",
-  EVENTS: "EVENT_HIRE",
+/** Every way a group is paid. A source missing here is money missing from finance's file. */
+export const GROUP_TO_SOURCE_TYPES: Record<ReportGroup, readonly ReportSourceType[]> = {
+  OWNERS: ["OWNER_INVOICE", "OWNER_WITHDRAWAL"],
+  // The balance or a pre-trip advance.
+  TOURS: ["TOUR_BOOKING", "TOUR_ADVANCE"],
+  DRIVERS: ["DRIVER_TRIP"],
+  SALES: ["SALES_PAYOUT"],
+  LONG_STAY: ["TENANCY"],
+  EVENTS: ["EVENT_HIRE"],
 };
 
 export const DESTINATION_TYPES = ["MOBILE_MONEY", "BANK"] as const;
@@ -49,10 +53,12 @@ const DESTINATION_TYPE_LABEL: Record<string, string> = {
 
 const SOURCE_TYPE_TO_GROUP_LABEL: Record<string, string> = {
   OWNER_INVOICE: "Owner",
+  OWNER_WITHDRAWAL: "Owner withdrawal",
   TOUR_BOOKING: "Tour",
   TOUR_ADVANCE: "Tour advance",
   DRIVER_TRIP: "Driver",
   SALES_PAYOUT: "Sales",
+  TENANCY: "Long stay",
   EVENT_HIRE: "Event hire",
 };
 
@@ -147,10 +153,7 @@ export function buildReportWhere(filters: ReportFilters): Prisma.DisbursementWhe
   };
   const hasRange = filters.from !== undefined || filters.to !== undefined;
 
-  // A tour payout is either the balance or a pre-trip advance; "Tours" covers both.
-  const sourceTypes = filters.groups.flatMap((group) =>
-    group === "TOURS" ? (["TOUR_BOOKING", "TOUR_ADVANCE"] as ReportSourceType[]) : [GROUP_TO_SOURCE_TYPE[group]]
-  );
+  const sourceTypes = filters.groups.flatMap((group) => [...GROUP_TO_SOURCE_TYPES[group]]);
 
   // Both the beneficiary and the destination type live on the payout account,
   // so they have to be merged into one relation filter. Two separate
@@ -159,6 +162,8 @@ export function buildReportWhere(filters: ReportFilters): Prisma.DisbursementWhe
     ...(filters.recipientUserId ? { userId: filters.recipientUserId } : {}),
     ...(filters.destinationType ? { type: filters.destinationType } : {}),
   };
+
+  const byAccount = filters.q ? accountNumberSearch(filters.q) : null;
 
   return {
     ...(hasRange ? { [filters.dateField]: range } : {}),
@@ -178,7 +183,7 @@ export function buildReportWhere(filters: ReportFilters): Prisma.DisbursementWhe
             { fspReferenceId: { contains: filters.q } },
             { remarks: { contains: filters.q } },
             { payoutAccount: { is: { accountName: { contains: filters.q } } } },
-            { payoutAccount: { is: { accountNumber: { contains: filters.q } } } },
+            ...(byAccount ? [{ payoutAccount: { is: byAccount } }] : []),
           ],
         }
       : {}),
@@ -196,7 +201,7 @@ const ROW_INCLUDE = {
       accountName: true,
       isVerified: true,
       lastVerifiedAt: true,
-      user: { select: { id: true, name: true, email: true, phone: true } },
+      user: { select: { id: true, name: true } },
     },
   },
   batch: { select: { id: true, batchReference: true, status: true, authorizedAt: true } },
@@ -244,7 +249,9 @@ export async function loadReportSummary(filters: ReportFilters): Promise<ReportS
     prisma.disbursement.groupBy({ by: ["status"], where, _count: { _all: true }, _sum: { amount: true } }),
     prisma.disbursement.groupBy({ by: ["sourceType"], where, _count: { _all: true }, _sum: { amount: true } }),
     prisma.disbursement.groupBy({ by: ["bankName"], where, _count: { _all: true }, _sum: { amount: true } }),
-    prisma.disbursement.findMany({ where, select: { payoutAccountId: true }, distinct: ["payoutAccountId"] }),
+    // People, not accounts: someone who changed their number is still one recipient.
+    prisma.disbursement.findMany({ where, select: { payoutAccountId: true }, distinct: ["payoutAccountId"] }).then((rows: Array<{ payoutAccountId: number }>) =>
+      prisma.payoutAccount.findMany({ where: { id: { in: rows.map((row) => row.payoutAccountId) } }, select: { userId: true }, distinct: ["userId"] })),
   ]);
 
   const amount = (value: Prisma.Decimal | null) => (value ?? new Prisma.Decimal(0)).toString();
@@ -303,10 +310,10 @@ export async function loadReportRecipients(
     id: { in: grouped.map((entry) => entry.payoutAccountId) },
     ...(q ? { OR: [{ accountName: { contains: q } }, { user: { is: { name: { contains: q } } } }] } : {}),
   };
-  type RecipientAccount = { id: number; userId: number; accountName: string; user: { name: string | null; email: string | null } | null };
+  type RecipientAccount = { id: number; userId: number; accountName: string; user: { name: string | null } | null };
   const accounts: RecipientAccount[] = await prisma.payoutAccount.findMany({
     where: accountWhere,
-    select: { id: true, userId: true, accountName: true, user: { select: { name: true, email: true } } },
+    select: { id: true, userId: true, accountName: true, user: { select: { name: true } } },
   });
   const accountById = new Map(accounts.map((account) => [account.id, account] as const));
 
@@ -324,7 +331,7 @@ export async function loadReportRecipients(
     }
     byUser.set(account.userId, {
       userId: account.userId,
-      name: account.user?.name || account.user?.email || account.accountName,
+      name: account.user?.name || account.accountName,
       accountName: account.accountName,
       group: label,
       count: entry._count._all,
@@ -472,7 +479,7 @@ export function toReportCsv(rows: ReportRow[], options: CsvOptions): string {
         row.payoutAccount.isVerified ? "Verified" : "Not verified",
         stamp(row.payoutAccount.lastVerifiedAt),
         SOURCE_TYPE_TO_GROUP_LABEL[row.sourceType] ?? row.sourceType,
-        row.payoutAccount.user?.name || row.payoutAccount.user?.email || "",
+        row.payoutAccount.user?.name || row.payoutAccount.accountName,
         row.payoutAccount.userId,
         row.sourceType,
         row.sourceId,
@@ -505,7 +512,9 @@ export function toReportCsv(rows: ReportRow[], options: CsvOptions): string {
  */
 export function reportFileName(filters: ReportFilters): string {
   const scope = filters.groups.length === 1 ? filters.groups[0].toLowerCase() : filters.groups.length ? "mixed" : "all";
-  const part = (value?: Date) => (value ? value.toISOString().slice(0, 10) : "");
+  // The day the admin chose. In UTC, midnight in Tanzania is still the day before.
+  const day = (value: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: reportTimeZone(), year: "numeric", month: "2-digit", day: "2-digit" }).format(value);
+  const part = (value?: Date) => (value ? day(value) : "");
   const range = filters.from || filters.to ? `_${part(filters.from) || "start"}_${part(filters.to) || "today"}` : "";
-  return `NoLSAF_Disbursement_${scope}${range}_${new Date().toISOString().slice(0, 10)}.csv`;
+  return `NoLSAF_Disbursement_${scope}${range}_${day(new Date())}.csv`;
 }
