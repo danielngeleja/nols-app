@@ -234,6 +234,7 @@ publicRouter.get("/mark", offerLimit, ready(async (req, res) => {
   return res.json({ event: found ? { slug, title, dates, fee, soldOut } : null });
 }, { event: null }));
 
+const plainDay = (at: Date | null) => (at ? new Date(at).toISOString().slice(0, 10) : null);
 async function orderAt(req: any) {
   const key = String(req.params.order), order = ORDER_KEY.test(key) ? await db.eventOrder.findUnique({ where: { publicKey: key } }) : null;
   if (!order || !["PAID", "FULL"].includes(order.state)) throw refuse(404, "These tickets were not found.");
@@ -250,7 +251,7 @@ publicRouter.get("/:order", ticketLimit, maybeAuth as RequestHandler, ready(asyn
   const days = entryDays(event, settings)!, today = todayEat(), mine = Boolean(req.user?.id && booking.userId === req.user.id);
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
   return res.json({
-    event: { title: programme.title, dates: eventDaysInWords(event), organiser: settings.organiser.kind === "NOLSAF" ? "NoLSAF" : settings.organiser.name, slug: event.status === "LIVE" ? event.slug : null, calledOff: programme.calledOffAt ? programme.calledOffReason ?? "The event will not happen." : null },
+    event: { title: programme.title, dates: eventDaysInWords(event), startsOn: plainDay(event.startsOn), endsOn: plainDay(event.endsOn), organiser: settings.organiser.kind === "NOLSAF" ? "NoLSAF" : settings.organiser.name, slug: event.status === "LIVE" ? event.slug : null, calledOff: programme.calledOffAt ? programme.calledOffReason ?? "The event will not happen." : null },
     stay: { title: booking.property.title, area: [booking.property.district, booking.property.regionName].filter(Boolean).join(", "), checkIn: booking.checkIn, checkOut: booking.checkOut, cancelled: booking.status === "CANCELED" },
     // The highest sponsors stand on the ticket itself.
     backers: programme.calledOffAt ? [] : (await backersOf(db, programme)).filter((b) => !b.rank || b.rank === "PLATINUM" || b.rank === "GOLD").slice(0, 6).map(({ name, provider, logo }) => ({ name, provider, logo })),

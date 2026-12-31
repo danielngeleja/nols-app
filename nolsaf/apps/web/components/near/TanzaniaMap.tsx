@@ -72,7 +72,7 @@ export default function TanzaniaMap({ towns, found, here, lit, going, onTown, on
   /** Come to rest here: marks for this look, and a sharp picture of it. */
   const rests = useCallback((look: MapView) => {
     if (!size || !TOKEN) { setView(look); return; }
-    const src = pictureOf(look, size, TOKEN, window.devicePixelRatio > 1);
+    const src = pictureOf(look, size, TOKEN, window.devicePixelRatio > 1, look.zoom < NEAR);
     setView(look);
     setLayers((was) => { const same = was.find((layer) => layer.src === src); return [...was.filter((layer) => layer !== same).slice(-3), same ?? { src, view: look, ready: false }]; });
   }, [size]);

@@ -200,6 +200,7 @@ describe("giving back", () => {
     h.user = null;
     const seen = await request(app).get(link);
     expect(seen.body).toMatchObject({ mine: false, tickets: [{ code, state: "VALID" }] });
+    expect(seen.body.event).toMatchObject({ startsOn: new Date(h.t.salesEvent[0].startsOn).toISOString().slice(0, 10), endsOn: new Date(h.t.salesEvent[0].endsOn).toISOString().slice(0, 10) });
     expect(seen.body.tickets[0].qr).toMatch(/^data:image\/png/);
     expect(JSON.stringify(seen.body)).not.toContain("2557");
     h.user = { id: 99, role: "CUSTOMER" };

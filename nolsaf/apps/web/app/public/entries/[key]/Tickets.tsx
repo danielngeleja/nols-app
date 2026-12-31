@@ -3,24 +3,47 @@
 import { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { BedDouble, CalendarDays, Check, Flag, PencilLine, Printer, Shirt, Undo2, X } from "lucide-react";
+import { BedDouble, Check, Flag, IdCard, type LucideIcon, PencilLine, Printer, Shirt, Undo2 } from "lucide-react";
 import api from "@/lib/apiClient";
 import { TicketBackers } from "@/components/events/Backers";
 import type { Backer } from "@/lib/backers";
 import PageProblem from "@/components/ui/PageProblem";
 import { missingFor, phoneOnly, type Runner } from "@/lib/eventEntry";
+import { kindOf, landOf } from "@/lib/eventScene";
+import { roadStop, toGo } from "@/lib/ticketRoad";
+import TicketScene from "./TicketScene";
 import css from "./tickets.module.css";
 
 type Ticket = { code: string; name: string; shirt: string; state: "VALID" | "OWED" | "REFUNDED"; why: string | null; reference: string | null; qr: string | null };
 type Answer = {
-  event: { title: string; dates: string; organiser: string | null; slug: string | null; calledOff: string | null }; stay: { title: string; area: string; checkIn: string; checkOut: string; cancelled: boolean };
+  event: { title: string; dates: string; startsOn?: string | null; endsOn?: string | null; organiser: string | null; slug: string | null; calledOff: string | null }; stay: { title: string; area: string; checkIn: string; checkOut: string; cancelled: boolean };
   backers?: Backer[]; mine: boolean; fee: number; shirts: string[]; returnUntil: string | null; nameUntil: string | null; tickets: Ticket[];
 };
 const money = (n: number) => `TSh ${n.toLocaleString("en-US")}`;
 const day = (at: string) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Africa/Dar_es_Salaam" });
+/** The day in Tanzania, now or at that moment. */
+const todayIn = (at?: string) => new Date((at ? Date.parse(at) : Date.now()) + 3 * 3_600_000).toISOString().slice(0, 10);
 const WHY: Record<string, string> = { GUEST: "You gave this entry back.", STAY: "It was cancelled with your stay.", FULL: "The last entries had gone when your payment arrived.", CALLED_OFF: "The event will not happen.", CHARGEBACK: "The bank took the payment back." };
-/** Twelve letters are read out in threes. */
+/** Twelve letters are read out in fours. */
 const spoken = (code: string) => code.replace(/(.{4})(?=.)/g, "$1 ");
+
+/** The road to the start, the same on the phone, in the app and on paper. */
+function Top({ page: { event, stay, backers = [] }, gone: given }: { page: Answer; gone: boolean }) {
+  const today = todayIn(), off = given || Boolean(event.calledOff), stop = roadStop(today, todayIn(stay.checkIn), event.startsOn, event.endsOn);
+  const stops: Array<[LucideIcon, string, string, boolean]> = [
+    [BedDouble, "Hotel", stay.cancelled ? "Cancelled" : day(stay.checkIn), stay.cancelled], [IdCard, "Race desk", "Get your number", false], [Flag, "Start", event.startsOn ? day(event.startsOn) : event.dates, false],
+  ];
+  return (
+    <>
+      <div className={css.scene}>
+        <TicketScene land={landOf(stay.area, kindOf(event.title)).land} stop={stop} off={off} />
+        <div className={css.top}><div><b>{event.title}</b><span className={css.now}>{event.calledOff ? "Called off" : given ? event.dates : stop === 3 ? "It is over" : toGo(today, event.startsOn, event.endsOn) ?? event.dates}</span><span className={css.dates}>{event.dates}</span></div>{backers.length === 1 ? <TicketBackers backers={backers} /> : null}</div>
+        <ol>{stops.map(([Icon, title, note, gone], n) => { const done = n < stop && !gone; return <li key={title} data-state={off || gone ? "off" : done ? "done" : n === stop ? "on" : undefined}><i aria-hidden>{done && !off ? <Check /> : <Icon />}</i><b>{title}</b><span>{note}</span></li>; })}</ol>
+      </div>
+      {backers.length > 1 ? <div className={css.makers}><TicketBackers backers={backers.slice(0, 4)} /></div> : null}
+    </>
+  );
+}
 
 export default function Tickets({ link }: { link: string }) {
   const [page, setPage] = useState<Answer | null>(null), [failed, setFailed] = useState<unknown>(null);
@@ -51,26 +74,21 @@ export default function Tickets({ link }: { link: string }) {
 
   return (
     <main className={`header-offset ${css.page}`}><div className="public-container">
-      <section className={css.card}>
+      <section className={css.sheet}>
         <header className={css.head}>
-          <div><p>{event.calledOff ? "This event will not happen" : valid ? "You are in" : "No entries now"}</p><h1>{event.title}</h1></div>
+          <div><h1>Your tickets</h1><p>{stay.cancelled ? "Your stay was cancelled." : `You sleep at ${stay.title} from ${day(stay.checkIn)}.`}</p></div>
           {valid ? <button type="button" onClick={() => window.print()}><Printer aria-hidden />Print</button> : null}
         </header>
-        <ol className={css.way}>
-          <li data-on={!stay.cancelled || undefined}><i aria-hidden><BedDouble /></i><b>{stay.cancelled ? "Stay cancelled" : day(stay.checkIn)}</b><span>{stay.title}</span></li>
-          <li data-on={!event.calledOff || undefined}><i aria-hidden><CalendarDays /></i><b>{event.dates}</b><span>{event.calledOff ?? (event.organiser ? `Organised by ${event.organiser}` : "Event days")}</span></li>
-          <li data-on={(valid > 0 && !event.calledOff) || undefined}><i aria-hidden><Flag /></i><b>{valid} {valid === 1 ? "runner" : "runners"}</b><span>Show the ticket when you collect the number</span></li>
-        </ol>
-        <TicketBackers backers={page.backers ?? []} />
-        <ul className={css.tickets}>
-          {tickets.map((t, n) => {
+        <ul className={`print-tickets ${css.tickets}`}>
+          {tickets.map((t) => {
             const at = doing?.code === t.code ? doing.what : null;
             return (
               <li key={t.code} className={css.ticket} data-state={t.state}>
-                <div className={css.code}>{t.qr ? <Image src={t.qr} alt={`Ticket code ${t.code}`} width={148} height={148} unoptimized /> : <X aria-hidden />}<b>{spoken(t.code)}</b></div>
+                <Top page={page} gone={t.state !== "VALID"} />
                 <div className={css.who}>
-                  <small>Runner {n + 1}</small><h2>{t.name}</h2>
-                  <p>{t.state === "VALID" ? <><Shirt aria-hidden />Shirt {t.shirt}</> : <><b>{t.state === "OWED" ? `${money(page.fee)} is coming back.` : t.why === "CHARGEBACK" ? "Not paid." : `${money(page.fee)} was sent back.`}</b> {WHY[t.why ?? ""] ?? ""}{t.reference && t.why !== "CHARGEBACK" ? ` Reference ${t.reference}.` : ""}</>}</p>
+                  <h2>{t.name}{t.state === "VALID" ? <span title={`Shirt ${t.shirt}`}><Shirt aria-hidden />{t.shirt}</span> : null}</h2>
+                  {t.state === "VALID" ? null : <p><b>{t.state === "OWED" ? `${money(page.fee)} is coming back.` : t.why === "CHARGEBACK" ? "Not paid." : `${money(page.fee)} was sent back.`}</b> {WHY[t.why ?? ""] ?? ""}{t.reference && t.why !== "CHARGEBACK" ? ` Reference ${t.reference}.` : ""}</p>}
+                  {t.qr && !event.calledOff ? <div className={css.code}><Image src={t.qr} alt={`Ticket code ${t.code}`} width={196} height={196} unoptimized /><b>{spoken(t.code)}</b><small>Show this at the race desk</small></div> : null}
                   {mine && t.state === "VALID" && !at && (page.nameUntil || page.returnUntil) ? <div className={css.acts}>
                     {page.nameUntil ? <button type="button" onClick={() => start(t.code, "name", t)}><PencilLine aria-hidden />Another runner</button> : null}
                     {page.returnUntil ? <button type="button" onClick={() => start(t.code, "back", t)}><Undo2 aria-hidden />Give back</button> : null}

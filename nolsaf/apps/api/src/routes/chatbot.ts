@@ -3,6 +3,7 @@ import { prisma } from "@nolsaf/prisma";
 import { requireAuth, AuthedRequest } from "../middleware/auth";
 import { ask, isTwigaLanguage } from "../lib/twiga";
 import { ground } from "../lib/twiga/grounding";
+import { tellHomePartner } from "../lib/salesHomeRequests";
 import {
   CONVERSATION_STATUS,
   acknowledgementFor,
@@ -865,7 +866,7 @@ router.post("/cancel-handoff", limitChatbotLanguageChange, async (req: Request, 
     // @ts-ignore - Prisma Client needs regeneration after schema changes
     const conversation = await prisma.chatbotConversation.findUnique({
       where: { sessionId },
-      select: { id: true, sessionId: true, userId: true, status: true },
+      select: { id: true, sessionId: true, userId: true, status: true, handoffReason: true },
     });
 
     if (!conversation || !canAccessConversation(req, conversation)) {
@@ -885,8 +886,11 @@ router.post("/cancel-handoff", limitChatbotLanguageChange, async (req: Request, 
         handoffAt: null,
         handoffReason: null,
         updatedAt: new Date(),
+        // A search that is stopped is over for the sales partner who has it too.
+        ...(isWaitingForHome(conversation) ? { resolvedAt: new Date() } : {}),
       },
     });
+    if (isWaitingForHome(conversation)) void tellHomePartner(prisma, conversation.id, "ended");
 
     return res.json({ success: true, status: CONVERSATION_STATUS.BOT });
   } catch (error: any) {

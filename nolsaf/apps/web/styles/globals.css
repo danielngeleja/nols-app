@@ -2477,6 +2477,9 @@ select[title="Room type"] {
   /* Print only the invoice container and footer: hide everything else on the page to avoid printing global chrome */
   body * { visibility: hidden; }
   .print-invoice, .print-invoice * , .invoice-footer, .invoice-footer * { visibility: visible; }
+  .print-tickets, .print-tickets * { visibility: visible; }
+  body:has(.print-tickets) :is(header, footer, nav) { display: none !important; }
+  body:has(.print-tickets) .min-h-screen { min-height: 0 !important; }
   /* position the printable invoice at the top of the page */
   .print-invoice { position: absolute; left: 0.5in; right: 0.5in; top: 0.5in; }
   /* make footer fixed at bottom */

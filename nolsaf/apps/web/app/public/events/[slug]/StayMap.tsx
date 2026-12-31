@@ -23,14 +23,6 @@ type Props = {
   onPlace?: (at: Spot) => void;
 };
 
-/** The quiet map in the colours of the window it stands in. */
-function ours(on: any) {
-  const paint: Record<string, string> = { land: "#e4f5f0", water: "#a8dacd", waterway: "#a8dacd", "national-park": "#c8e9dd", landuse: "#d3eee5", building: "#d3e9e2", "land-structure-polygon": "#e4f5f0", "aeroway-polygon": "#cfe6de" };
-  for (const { id, type } of on.getStyle().layers) {
-    if (paint[id]) on.setPaintProperty(id, type === "background" ? "background-color" : type === "line" ? "line-color" : "fill-color", paint[id]);
-    else if (/^settlement|^road-label|^poi|^airport/.test(id)) on.setPaintProperty(id, "text-color", id.startsWith("settlement-m") ? "#063f3a" : "#4b6b63");
-  }
-}
 const shape = (geometry: object | null) => ({ type: "FeatureCollection", features: geometry ? [{ type: "Feature", properties: {}, geometry }] : [] });
 const road = (line: Spot[]) => shape(line.length > 1 ? { type: "LineString", coordinates: line } : null);
 const TRAIL_MS = 66;
@@ -136,7 +128,7 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
         gl.current = loaded.default ?? loaded;
         if (gl.current.supported && !gl.current.supported()) return fail("cannot");
         gl.current.accessToken = token;
-        const made = new gl.current.Map({ container: hold.current, style: `mapbox://styles/mapbox/${listed ? "light-v11" : "streets-v12"}`, center: start.current, zoom: 11, attributionControl: false, maxPitch: 0, renderWorldCopies: false, performanceMetricsCollection: false });
+        const made = new gl.current.Map({ container: hold.current, style: "mapbox://styles/mapbox/streets-v12", center: start.current, zoom: 11, attributionControl: false, maxPitch: 0, renderWorldCopies: false, performanceMetricsCollection: false });
         map.current = made;
         made.addControl(new gl.current.AttributionControl({ compact: true }));
         made.addControl(new gl.current.NavigationControl({ showCompass: false }), "top-right");
@@ -150,7 +142,6 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
         made.once("style.load", () => {
           if (gone) return;
           drawn = true;
-          if (listed) ours(made);
           for (const id of ["area", "ties", "way"]) made.addSource(id, { type: "geojson", data: shape(null) });
           made.addLayer({ id: "area", type: "fill", source: "area", paint: { "fill-color": "#02665e", "fill-opacity": 0.16 } });
           made.addLayer({ id: "ties", type: "line", source: "ties", layout: { "line-cap": "round" }, paint: { "line-color": "#02665e", "line-width": 2, "line-dasharray": [0.1, 2.4], "line-opacity": 0.55 } });
@@ -165,7 +156,7 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
     const watch = new ResizeObserver(() => map.current?.resize());
     if (hold.current) watch.observe(hold.current);
     return () => { gone = true; clearTimeout(soon); watch.disconnect(); map.current?.remove(); map.current = null; };
-  }, [tries, again, listed]);
+  }, [tries, again]);
 
   // The venue, and a price on every stay.
   useEffect(() => {

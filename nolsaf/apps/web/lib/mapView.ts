@@ -60,8 +60,10 @@ export function bunch<T extends { at: Point }>(all: T[], view: MapView, size: Si
   }
   return groups;
 }
-export const pictureOf = ({ at, zoom }: MapView, { width, height }: Size, token: string, sharp: boolean) =>
-  `https://api.mapbox.com/styles/v1/mapbox/light-v11/static/${at[0]},${at[1]},${zoom}/${Math.min(1280, width)}x${Math.min(1280, height)}${sharp ? "@2x" : ""}?access_token=${encodeURIComponent(token)}`;
+/** Where our own town names stand on the map, the picture can leave its cities out. */
+const NO_CITIES = `&setfilter=${encodeURIComponent('["==","name","-"]')}&layer_id=settlement-minor-label`;
+export const pictureOf = ({ at, zoom }: MapView, { width, height }: Size, token: string, sharp: boolean, bare = false) =>
+  `https://api.mapbox.com/styles/v1/mapbox/streets-v12/static/${at[0]},${at[1]},${zoom}/${Math.min(1280, width)}x${Math.min(1280, height)}${sharp ? "@2x" : ""}?access_token=${encodeURIComponent(token)}${bare ? NO_CITIES : ""}`;
 
 /** Its corners, with room for the names of the towns on the coast. */
 export const COUNTRY: Point[] = [[29.3, -0.9], [42.2, -11.8]];

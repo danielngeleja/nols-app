@@ -1,9 +1,8 @@
-/* The picture is grey; the colour over it makes it ours. */
+/* The picture keeps its own colours: nothing lies over it but the shade on the neighbours. */
 .map { position: relative; overflow: hidden; height: 100%; isolation: isolate; background: #d5ebe4; cursor: grab; touch-action: none; user-select: none; } .map:active { cursor: grabbing; } .map[data-going] { cursor: default; } .map, .map * { box-sizing: border-box; }
-.layer { position: absolute; inset: 0; opacity: 0; background: #e2f1ec; will-change: transform; pointer-events: none; } .layer img { display: block; width: 100%; height: 100%; max-width: none; mix-blend-mode: multiply; }
+.layer { position: absolute; inset: 0; opacity: 0; background: #e2f1ec; will-change: transform; pointer-events: none; } .layer img { display: block; width: 100%; height: 100%; max-width: none; }
 .shade { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; overflow: visible; will-change: transform; pointer-events: none; } .shade path { fill: #f6fbf9; opacity: .82; filter: blur(4px); }
-.map::after { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(#6fa396, #6fa396); mix-blend-mode: color; opacity: .9; pointer-events: none; }
-.maker { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; max-width: none; mix-blend-mode: multiply; pointer-events: none; clip-path: polygon(0 100%, 0 calc(100% - 24px), 88px calc(100% - 24px), 88px 100%, calc(100% - 142px) 100%, calc(100% - 142px) calc(100% - 14px), 100% calc(100% - 14px), 100% 100%); }
+.maker { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; max-width: none; pointer-events: none; clip-path: polygon(0 100%, 0 calc(100% - 24px), 88px calc(100% - 24px), 88px 100%, calc(100% - 142px) 100%, calc(100% - 142px) calc(100% - 14px), 100% calc(100% - 14px), 100% 100%); }
 .marks { position: absolute; inset: 0; z-index: 3; pointer-events: none; } .marks > * { pointer-events: auto; }
 
 /* A mark has no size of its own: its place is the point. */
