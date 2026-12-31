@@ -37,7 +37,7 @@ vi.mock("../middleware/salesWorkspace.js", () => ({ requireWorkspaceAccess: () =
 import { prisma } from "@nolsaf/prisma";
 import admin from "../routes/admin.chatbot";
 import partnerRoutes from "../routes/sales.homeRequests";
-import { chaseHomes, readAsk, withoutContacts } from "../lib/salesHomeRequests.js";
+import { chaseHomes, readAsk, withoutContacts, knownNear, replyBy } from "../lib/salesHomeRequests.js";
 
 const app = express();
 app.use(express.json(), (req: any, _res, next) => { req.user = { id: 99, role: "ADMIN" }; next(); });
@@ -66,6 +66,8 @@ describe("a home request given to a sales partner", () => {
     expect(h.mail.mock.calls[0].join(" ")).not.toMatch(/0712|asha/i);
     const [home] = await mine();
     expect(home).toMatchObject({ stage: "GIVEN", ended: false, note: "Ask near the ferry too" });
+    expect(Date.parse(home.replyBy) - Date.parse(home.givenAt)).toBe(24 * 3_600_000);
+    expect(home.close).toEqual({ name: "Institute of Finance Management", area: "Dar es Salaam", km: 0 });
     expect(home.text).toContain("Budget: Up to TSh 800,000 a month");
     expect(home.text).toContain("Point: -6.81380, 39.29360");
     expect(JSON.stringify(home)).not.toMatch(/0712|asha|userId|chatId|"id"/i);
@@ -115,6 +117,15 @@ describe("a home request given to a sales partner", () => {
     expect(await chaseHomes(prisma, quiet, noon)).toBe(1); expect(await chaseHomes(prisma, quiet, noon)).toBe(0);
     expect(h.told.at(-1)).toEqual([10, "sales_home_booked", expect.objectContaining({ title: "Home 51" })]);
     expect(h.mail.mock.calls.at(-1)![1]).toBe("Home 51 was booked");
+  });
+  it("waits a day for the first answer, three for the next, and never past the arrival", () => {
+    const at = new Date("2027-01-01T06:00:00Z"), by = (stage: any, stay: string) => replyBy({ stage, at }, { text: `Find a home for me\nStay: ${stay}` })?.toISOString() ?? null;
+    expect(by("GIVEN", "3 nights from 29 January 2027")).toBe("2027-01-02T06:00:00.000Z");
+    expect(by("LOOKING", "6 months, date not decided")).toBe("2027-01-04T06:00:00.000Z");
+    expect(by("LOOKING", "3 nights from 3 January 2027")).toBe("2027-01-02T21:00:00.000Z");
+    expect(by("GIVEN", "3 nights from 1 January 2027")).toBe("2027-01-02T06:00:00.000Z");
+    expect(by("FOUND", "3 nights")).toBeNull();
+    expect(knownNear({ latitude: -6.76, longitude: 39.255 })).toMatchObject({ name: "Mikocheni", km: 0.4 });
   });
   it("chases a quiet search once, by day, and says when a new place can be offered", async () => {
     const [neema] = await people(); await give(neema.ref);

@@ -10,7 +10,7 @@ import Popup from "@/components/ui/Popup";
 import apiClient from "@/lib/apiClient";
 import { readHomeRequest } from "@/lib/homeRequest";
 import { fitWords, priceWords } from "@/lib/homeSearch";
-import { MAX_OFFERED, factOf, type OpenHome } from "@/lib/partnerHomes";
+import { MAX_OFFERED, whereWords, type OpenHome } from "@/lib/partnerHomes";
 import css from "./home-requests.module.css";
 
 const failure = (cause: any) => cause?.response?.data?.error || "That did not work. Please try again.";
@@ -24,7 +24,7 @@ export default function HomeToFind({ homeRef, onClose, onAnswered }: { homeRef: 
     apiClient.get<OpenHome>(url).then(({ data }) => { if (gone) return; setHome(data); setChosen(data.near.filter(({ offered }) => offered).map(({ ref }) => ref)); setSaid(data.said ?? ""); }).catch((cause) => { if (!gone) setError(failure(cause)); });
     return () => { gone = true; };
   }, [url]);
-  const ask = home && readHomeRequest(home.text), name = ask ? factOf(ask, "Near") : "";
+  const ask = home && readHomeRequest(home.text), where = ask && whereWords(ask, home.close), name = where?.name ?? "";
   const answer = async (stage: "LOOKING" | "FOUND" | "NONE") => {
     if (!home || busy) return;
     setBusy(stage); setError("");
@@ -42,7 +42,7 @@ export default function HomeToFind({ homeRef, onClose, onAnswered }: { homeRef: 
   const stops = [["With you", Handshake, home.givenAt], ["Looking", Search, stage === "GIVEN" ? null : home.at], [stage === "NONE" ? "Nothing there" : "Sent", Send, answered ? home.at : null], ["Visitor has it", UserRound, sharedAt], ["Booked", CalendarCheck2, bookedAt]] as const;
   const spin = <Loader2 className={css.spin} aria-hidden />, sent = stage === "FOUND" && !changed;
   return (
-    <Popup open title={`A home near ${name.split(",")[0]}`} busy={Boolean(busy)} onClose={onClose}
+    <Popup open title={/^(Close to|[\d.]+ km from) /.test(name) ? `A home ${name[0].toLowerCase()}${name.slice(1)}` : `A home near ${name}`} busy={Boolean(busy)} onClose={onClose}
       aside={<div className={css.card}><div><PointMap at={ask.at} name={name} width={320} height={190} homes={near.flatMap(({ ref, at }) => (at ? [{ key: ref, at, chosen: chosen.includes(ref) }] : []))} /></div><HomeRequestCard ask={ask} onMap /></div>}
       foot={ended || sent ? undefined : picked.length ? (
         <>

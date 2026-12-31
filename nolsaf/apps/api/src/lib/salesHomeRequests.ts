@@ -14,6 +14,7 @@ import { homeRequestRef, partnerRef, propertyRef, resolveAmong } from "./salesRe
 import { hasLine, parseSalesLines } from "./salesLines.js";
 import { isContractEarning } from "./salesPartner.js";
 import { matchRegionId } from "./salesRegions.js";
+import { KNOWN_PLACES } from "./knownPlaces.js";
 import { MESSAGE_ROLE } from "./twiga/handoff.js";
 import { mailHomePartner } from "./salesHomeEmail.js";
 import { HOME_REQUEST_TITLE, homeKeysIn } from "./twiga/homeRequest.js";
@@ -291,6 +292,20 @@ export async function partnerHomes(db: any, partnerId: number, now = new Date())
   }).sort((a, b) => Number(a.ended) - Number(b.ended));
 }
 export type PartnerHome = Awaited<ReturnType<typeof partnerHomes>>[number];
-export const homeView = ({ trip, ask, ended, sharedAt, bookedAt }: PartnerHome) => ({ ref: homeRequestRef(trip.messageId), text: ask.text, monthly: ask.monthly, givenAt: trip.givenAt, note: trip.ask, stage: trip.stage, at: trip.at, said: trip.said, ended, sharedAt, bookedAt });
+/** When the partner should be heard from: the first answer within a day, then a word every three days, and never after the visitor arrives. */
+export function replyBy(trip: Pick<HomeTrip, "stage" | "at">, ask: Pick<HomeAsk, "text">): Date | null {
+  if (trip.stage !== "GIVEN" && trip.stage !== "LOOKING") return null;
+  const due = trip.at.getTime() + (trip.stage === "GIVEN" ? REMIND_AFTER : QUIET_AFTER), from = Date.parse(`${/^Stay: .* from (\d.*)$/m.exec(ask.text)?.[1] ?? ""} UTC`);
+  // The day starts three hours earlier in Tanzania. One that has begun already sets no earlier hour.
+  const arrival = from - 3 * 3_600_000;
+  return new Date(arrival > trip.at.getTime() ? Math.min(due, arrival) : due);
+}
+/** The place people know that is nearest to a point touched on the map. */
+export function knownNear(point: HomeAsk["point"]): { name: string; area: string; km: number } | null {
+  if (!point) return null;
+  const [first] = KNOWN_PLACES.map(({ name, area, at }) => ({ name, area, km: Math.round(kmBetween(point, { latitude: at[1], longitude: at[0] }) * 10) / 10 })).sort((a, b) => a.km - b.km);
+  return first.km <= 60 ? first : null;
+}
+export const homeView = ({ trip, ask, ended, sharedAt, bookedAt }: PartnerHome) => ({ ref: homeRequestRef(trip.messageId), text: ask.text, monthly: ask.monthly, givenAt: trip.givenAt, note: trip.ask, stage: trip.stage, at: trip.at, said: trip.said, ended, sharedAt, bookedAt, replyBy: ended ? null : replyBy(trip, ask), close: knownNear(ask.point) });
 export const findHome = (homes: PartnerHome[], ref: unknown) => { const id = resolveAmong("home-request", ref, homes.map(({ trip }) => trip.messageId)); return homes.find(({ trip }) => trip.messageId === id) ?? null; };
 export const nearView = (near: HomePlace[], chosen: number[]) => near.map(({ id, ...place }) => ({ ref: propertyRef(id), ...place, offered: chosen.includes(id) }));
