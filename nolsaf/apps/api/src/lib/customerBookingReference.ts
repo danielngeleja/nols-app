@@ -7,7 +7,16 @@ export type CustomerRecordKind =
   | "user" | "owner" | "driver" | "agent" | "cancellation" | "tour-case" | "disbursement-batch" | "property"
   | "merchant-application" | "transport-payout" | "payment-case"
   // Sales portal page addresses: a partner's leads and the partners in a team.
-  | "sales-lead" | "sales-partner" | "sales-earning";
+  | "sales-lead" | "sales-partner" | "sales-earning"
+  // A home a visitor asked us to find, on the partner's side.
+  | "home-request"
+  // An owner's own payout account, when they choose one for an event.
+  | "payout-account"
+  // Event entries bought in one payment, on the refunds list.
+  | "event-order"
+  | "event-desk"
+  // What a sponsor pays an event, its payment steps, and money given to the community.
+  | "event-deal" | "event-step" | "event-gift";
 
 const PREFIX_BY_KIND: Record<CustomerRecordKind, string> = {
   booking: "bk",
@@ -32,8 +41,15 @@ const PREFIX_BY_KIND: Record<CustomerRecordKind, string> = {
   "sales-lead": "sl",
   "sales-partner": "sp",
   "sales-earning": "se",
+  "home-request": "hr",
+  "payout-account": "pa",
+  "event-order": "eo",
+  "event-desk": "ed",
+  "event-deal": "ec",
+  "event-step": "et",
+  "event-gift": "eg",
 };
-const REFERENCE_PATTERN = /^(bk|rd|tr|gs|iv|rs|ar|us|ow|dv|op|cx|tc|db|pp|ma|tp|pc|sl|sp|se)_[A-Za-z0-9_-]{22}$/;
+const REFERENCE_PATTERN = /^(bk|rd|tr|gs|iv|rs|ar|us|ow|dv|op|cx|tc|db|pp|ma|tp|pc|sl|sp|se|hr|pa|eo|ed|ec|et|eg)_[A-Za-z0-9_-]{22}$/;
 const LEGACY_REFERENCE_PATTERN = /^BKG-([A-F0-9]{4})-([A-F0-9]{4})-([A-F0-9]{4})$/i;
 
 function digest(kind: CustomerRecordKind, recordId: number, secret: string): Buffer {

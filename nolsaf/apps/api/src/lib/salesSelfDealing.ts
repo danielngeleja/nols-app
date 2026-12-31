@@ -37,6 +37,12 @@ export type PartnerIdentity = {
   payoutKeys: Set<string>;
 };
 
+/** One person as they are known to NoLSAF, for example the owner of the place a stay is at. */
+export function identityOfUser(user: { id: number; email?: string | null; phone?: string | null }): PartnerIdentity {
+  const email = emailKey(user.email), phone = phoneKey(user.phone);
+  return { userId: user.id, emails: new Set(email ? [email] : []), phones: new Set(phone ? [phone] : []), payoutKeys: new Set() };
+}
+
 /** Everything that identifies a sales partner: their user account and the phone on their partner profile. */
 export async function loadPartnerIdentity(tx: any, salesPartnerId: number): Promise<PartnerIdentity | null> {
   const partner = await tx.salesPartnerProfile.findUnique({

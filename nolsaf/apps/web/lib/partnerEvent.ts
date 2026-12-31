@@ -1,5 +1,5 @@
 /** One event in a Sales Partner's workspace: what the server sends, and the words around it. */
-import { eventDays, type EventBasics } from "./eventStays";
+import { eventDays, type EventBasics, type ProgrammeShort } from "./eventStays";
 
 export type PartnerCity = { slug: string; region: string; venue: string | null; wanted: number; ready: number; coming: number };
 export type PartnerPlace = { title: string; region: string; city: string; km: number; approximate: boolean; free: number | null; rooms: number | null };
@@ -7,7 +7,7 @@ export type NextStep = { kind: "SHARE" | "ROOMS" | "OWNERS" | "REMIND"; count: n
 export type Part = "guests" | "owners" | "places";
 export type PartnerEvent = {
   blocked: string | null; earning: boolean; today: string; event: EventBasics & { state: "LIVE" | "ENDED" }; url: string; ownersUrl: string;
-  roomsOpenOn: string | null; sharerRatePercent: number | null; cities: PartnerCity[]; mine: PartnerPlace[]; next: NextStep[];
+  /** Set for an event of a sponsored programme. */ programme?: ProgrammeShort | null; roomsOpenOn: string | null; sharerRatePercent: number | null; cities: PartnerCity[]; mine: PartnerPlace[]; next: NextStep[];
 };
 
 const some = (count: number, one: string, more: string) => `${count.toLocaleString("en-US")} ${count === 1 ? one : more}`;
@@ -23,7 +23,13 @@ export function stepInWords(step: NextStep): { title: string; note: string; act:
 
 export type Tongue = "en" | "sw";
 /** The message sent with a link, ready to read by the person it is for. */
-export function shareWords(who: "guests" | "owners", tongue: Tongue, event: EventBasics, region: string | null): string {
+export function shareWords(who: "guests" | "owners", tongue: Tongue, event: EventBasics, region: string | null, programme?: ProgrammeShort | null): string {
+  if (who === "guests" && programme && (programme.stage === "COMING" || programme.stage === "SELLING")) {
+    const on = event.startsOn && tongue === "en" ? `, ${eventDays(event)}` : "";
+    return programme.stage === "SELLING"
+      ? tongue === "sw" ? `Unakimbia ${event.name}? Pata namba yako na sehemu ya kulala kwa malipo mamoja NoLSAF` : `Running ${event.name}${on}? Get your race number and a place to sleep in one payment on NoLSAF`
+      : tongue === "sw" ? `${event.name} inakuja! Namba za mbio na malazi vitauzwa pamoja NoLSAF hivi karibuni. Tazama sehemu za kulala` : `${event.name} is coming${on}! Entries open soon on NoLSAF, sold together with your stay. See the places to sleep`;
+  }
   const days = event.startsOn && tongue === "en" ? `, ${eventDays(event)}` : "";
   if (who === "guests") return tongue === "sw" ? `Unaenda ${event.name}? Chagua sehemu ya kulala karibu${region ? `, ${region},` : ""} na uweke nafasi NoLSAF` : `Going to ${event.name}${days}? Choose a place to sleep close by${region ? ` in ${region}` : ""} and book it on NoLSAF`;
   return tongue === "sw" ? `Wageni wa ${event.name} watahitaji sehemu za kulala ${region ?? "karibu"}. Tazama sehemu yako iko umbali gani na uiorodheshe NoLSAF` : `${region ?? "The host city"} needs places to sleep for ${event.name}${days}. See how near yours is and list it on NoLSAF`;

@@ -6,11 +6,14 @@ import { Check, ChevronsUpDown, PartyPopper, SlidersHorizontal, X } from "lucide
 import PublicApprovedPropertyCard from "@/components/PublicApprovedPropertyCard";
 import { EVENT_TYPES, SPACE_TYPES } from "@/components/events/eventHireTypes";
 import { parseEventGuestCount, type EventVenueFilters, type EventVenueSort } from "@/lib/publicEventVenue";
+import bar from "./stay-finder.module.css";
 
 type Venue = {
   slug: string;
   title: string;
   location: string;
+  ward?: string | null;
+  district?: string | null;
   regionName: string | null;
   image: string | null;
   spaceType: string | null;
@@ -114,9 +117,9 @@ export function EventVenueSearchControls({ data, filters, sort, onFilters, onSor
     <>
       <Menu>
         <MenuButton type="button" aria-label={`Sort event venues, ${sortOptions[sort]}`} title="Sort event venues"
-          className={`flex h-10 flex-none items-center justify-center gap-1.5 rounded-md border-0 px-2.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/30 sm:px-3 ${sort === "match" ? "bg-transparent text-slate-600 hover:bg-slate-100" : "bg-[#02665e]/[0.08] text-[#02665e]"}`}>
+          className={bar.sort} data-on={sort === "match" ? undefined : ""}>
           <ChevronsUpDown className="h-4 w-4" aria-hidden />
-          <span className="hidden sm:inline">Sort</span>
+          <span>Sort</span>
         </MenuButton>
         <MenuItems anchor={{ to: "bottom end", gap: 8 }} className="z-[2147483000] min-w-44 rounded-xl border border-solid border-slate-200 bg-white p-1.5 shadow-lg focus:outline-none">
           {(Object.keys(sortOptions) as EventVenueSort[]).map(option => (
@@ -129,13 +132,12 @@ export function EventVenueSearchControls({ data, filters, sort, onFilters, onSor
         </MenuItems>
       </Menu>
 
-      <span className="h-6 w-px flex-none bg-slate-200" aria-hidden />
       <button type="button" aria-label={count ? `Event filters, ${count} applied` : "Event filters"} title="Event filters"
         aria-haspopup="dialog" aria-expanded={open} onClick={() => { setDraft(filters); setOpen(true); }}
-        className="flex h-10 flex-none items-center justify-center gap-1.5 rounded-md border-0 bg-[#02665e] px-3 text-[13px] font-semibold text-white transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/40 sm:px-4">
+        className={bar.filter}>
         <SlidersHorizontal className="h-4 w-4" aria-hidden />
-        <span className="hidden sm:inline">Filters</span>
-        {count > 0 && <span aria-hidden className="grid h-[18px] min-w-[18px] place-items-center rounded bg-emerald-300 px-1 text-[11px] font-bold text-[#012e29]">{count}</span>}
+        <span>Filters</span>
+        {count > 0 && <b aria-hidden>{count}</b>}
       </button>
 
       <Dialog open={open} onClose={setOpen} className="relative z-[2147483000]">
@@ -238,7 +240,7 @@ export default function EventVenuesBrowse({ query, resultsHref, data, filters, s
             {shown.map((venue, index) => (
               <li key={venue.slug} className="min-w-0">
                 <PublicApprovedPropertyCard
-                  p={{ slug: venue.slug, title: venue.title, location: venue.location, primaryImage: venue.image, basePrice: null, currency: "TZS" }}
+                  p={{ slug: venue.slug, title: venue.title, location: venue.location, ward: venue.ward, district: venue.district, regionName: venue.regionName, primaryImage: venue.image, basePrice: null, currency: "TZS" }}
                   priorityImage={index === 0}
                   resultsHref={resultsHref}
                   eventVenue={{

@@ -17,6 +17,10 @@ test("generic or unverified destinations never become shortcuts", () => {
   assert.equal(notificationDestination({ actionUrl: "https://example.com" }), null);
 });
 
+test("an invitation to host opens the page where the owner answers", () => {
+  assert.deepEqual(notificationDestination({ kind: "event_programme_invited" }), { href: "/owner/programmes", label: "Answer now" });
+});
+
 test("known record destinations use their identifiers", () => {
   const reference = "bk_0123456789abcdefghijkl";
   assert.equal(notificationDestination({ kind: "invoice_paid", bookingId: 25, bookingReference: reference })?.href, `/owner/bookings/checked-in/${reference}`);

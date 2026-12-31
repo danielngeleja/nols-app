@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import Link from "next/link";
@@ -14,9 +14,23 @@ type Drive = { km: number; minutes: number; line: Spot[] };
 type Props = {
   stays: EventStay[]; venue: { name: string; at: Spot }; nights: string; covered: boolean;
   driveUrl: (stay: EventStay) => string; price: (stay: EventStay) => string; bookHref: (stay: EventStay) => string;
-  onPick: (stay: EventStay) => void; onDetails: (stay: EventStay) => void; onClose: () => void;
+  onPick: (stay: EventStay) => void; onDetails?: (stay: EventStay) => void; onClose: () => void;
+  /** Where the way back leads, and what is said beside the price and the drive. The words of an event when left out. */
+  back?: string; each?: string; driveNote?: string; book?: string;
+  /** Stands under the map until a stay is picked, and makes the map the quiet one with every stay tied to the place. */
+  foot?: ReactNode;
+  /** The visitor touched the map and wants to look around that point instead. */
+  onPlace?: (at: Spot) => void;
 };
 
+/** The quiet map in the colours of the window it stands in. */
+function ours(on: any) {
+  const paint: Record<string, string> = { land: "#e4f5f0", water: "#a8dacd", waterway: "#a8dacd", "national-park": "#c8e9dd", landuse: "#d3eee5", building: "#d3e9e2", "land-structure-polygon": "#e4f5f0", "aeroway-polygon": "#cfe6de" };
+  for (const { id, type } of on.getStyle().layers) {
+    if (paint[id]) on.setPaintProperty(id, type === "background" ? "background-color" : type === "line" ? "line-color" : "fill-color", paint[id]);
+    else if (/^settlement|^road-label|^poi|^airport/.test(id)) on.setPaintProperty(id, "text-color", id.startsWith("settlement-m") ? "#063f3a" : "#4b6b63");
+  }
+}
 const shape = (geometry: object | null) => ({ type: "FeatureCollection", features: geometry ? [{ type: "Feature", properties: {}, geometry }] : [] });
 const road = (line: Spot[]) => shape(line.length > 1 ? { type: "LineString", coordinates: line } : null);
 const TRAIL_MS = 66;
@@ -56,8 +70,8 @@ function flagOf(name: string): Flag {
   return { set, wave, element };
 }
 
-/** The event and the stays around it. Touching a stay drives a car from it to the venue. */
-export default function StayMap({ stays, venue, nights, covered, driveUrl, price, bookHref, onPick, onDetails, onClose }: Props) {
+/** A place, usually an event's, and the stays around it. Touching a stay drives a car from it to that place. */
+export default function StayMap({ stays, venue, nights, covered, driveUrl, price, bookHref, onPick, onDetails, onClose, back = "Event", each, driveNote = "Leave earlier on event day", book = "Book this stay", foot, onPlace }: Props) {
   const box = useRef<HTMLDivElement>(null), hold = useRef<HTMLDivElement>(null), strip = useRef<HTMLDivElement>(null);
   const map = useRef<any>(null), gl = useRef<any>(null), pins = useRef(new Map<string, HTMLButtonElement>());
   const known = useRef(new Map<string, Drive>());
@@ -69,13 +83,17 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
   const [slug, setSlug] = useState("");
   const [drive, setDrive] = useState<{ slug: string; way: Drive | null } | null>(null);
   const [run, setRun] = useState(0);
+  const listed = Boolean(foot);
+  /** All of them again, after one. */
+  const wide = useRef<() => void>(() => undefined);
+  const leaveOne = () => { setSlug(""); requestAnimationFrame(() => wide.current()); };
   const at = stays.findIndex((stay) => stay.slug === slug), stay = stays[at];
   const way = drive?.slug === slug ? drive : null;
   const pick = (to: EventStay) => { setSlug(to.slug); onPick(to); };
   const resting = useRef(covered);
   useEffect(() => { resting.current = covered; }, [covered]);
-  const calls = useRef({ pick, driveUrl, price, onClose });
-  useEffect(() => { calls.current = { pick, driveUrl, price, onClose }; });
+  const calls = useRef({ pick, driveUrl, price, onClose, onPlace });
+  useEffect(() => { calls.current = { pick, driveUrl, price, onClose, onPlace }; });
   const again = useCallback(() => { setTrouble(null); setTries((n) => n + 1); }, []);
 
   useEffect(() => {
@@ -96,6 +114,9 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
 
   // The map itself, made once, and made again when it did not come.
   const [lng, lat] = venue.at;
+  // The map is made around the first place only; another one moves it.
+  const start = useRef(venue.at);
+  useEffect(() => { start.current = [lng, lat]; }, [lng, lat]);
   useEffect(() => {
     let gone = false, drawn = false, soon: ReturnType<typeof setTimeout> | undefined;
     const fail = (why: Trouble) => {
@@ -115,7 +136,7 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
         gl.current = loaded.default ?? loaded;
         if (gl.current.supported && !gl.current.supported()) return fail("cannot");
         gl.current.accessToken = token;
-        const made = new gl.current.Map({ container: hold.current, style: "mapbox://styles/mapbox/streets-v12", center: [lng, lat], zoom: 11, attributionControl: false, maxPitch: 0, renderWorldCopies: false, performanceMetricsCollection: false });
+        const made = new gl.current.Map({ container: hold.current, style: `mapbox://styles/mapbox/${listed ? "light-v11" : "streets-v12"}`, center: start.current, zoom: 11, attributionControl: false, maxPitch: 0, renderWorldCopies: false, performanceMetricsCollection: false });
         map.current = made;
         made.addControl(new gl.current.AttributionControl({ compact: true }));
         made.addControl(new gl.current.NavigationControl({ showCompass: false }), "top-right");
@@ -129,8 +150,10 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
         made.once("style.load", () => {
           if (gone) return;
           drawn = true;
-          for (const id of ["area", "way"]) made.addSource(id, { type: "geojson", data: shape(null) });
+          if (listed) ours(made);
+          for (const id of ["area", "ties", "way"]) made.addSource(id, { type: "geojson", data: shape(null) });
           made.addLayer({ id: "area", type: "fill", source: "area", paint: { "fill-color": "#02665e", "fill-opacity": 0.16 } });
+          made.addLayer({ id: "ties", type: "line", source: "ties", layout: { "line-cap": "round" }, paint: { "line-color": "#02665e", "line-width": 2, "line-dasharray": [0.1, 2.4], "line-opacity": 0.55 } });
           const round = { "line-cap": "round", "line-join": "round" };
           made.addLayer({ id: "way-edge", type: "line", source: "way", layout: round, paint: { "line-color": "#fff", "line-width": 10 } });
           made.addLayer({ id: "way", type: "line", source: "way", layout: round, paint: { "line-color": "#7cc5b6", "line-width": 6 } });
@@ -142,7 +165,7 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
     const watch = new ResizeObserver(() => map.current?.resize());
     if (hold.current) watch.observe(hold.current);
     return () => { gone = true; clearTimeout(soon); watch.disconnect(); map.current?.remove(); map.current = null; };
-  }, [lng, lat, tries, again]);
+  }, [tries, again, listed]);
 
   // The venue, and a price on every stay.
   useEffect(() => {
@@ -159,7 +182,13 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
       all.set(each.slug, pin);
       made.push(new gl.current.Marker({ element: pin, anchor: "bottom" }).setLngLat(each.at).addTo(map.current));
     }
-    map.current.fitBounds(boundsOf([[lng, lat], ...stays.flatMap((s) => (s.at ? [s.at] : []))]), { padding: { top: 108, bottom: 44, left: 54, right: 54 }, maxZoom: 14.5, duration: 0 });
+    const whole = (duration: number) => {
+      const small = listed && window.innerWidth <= 760;
+      map.current?.resize();
+      map.current?.fitBounds(boundsOf([[lng, lat], ...stays.flatMap((s) => (s.at ? [s.at] : []))]), { padding: small ? { top: 92, bottom: 44, left: 46, right: 46 } : { top: 108, bottom: 44, left: 54, right: 54 }, maxZoom: stays.length ? 14.5 : 12.8, duration });
+    };
+    whole(0);
+    wide.current = () => whole(still() ? 0 : 700);
     // The flag flies to the side where no price hides it, or above them on a taller pole.
     const on = map.current, sign = flag.current.element;
     const lean = () => {
@@ -173,13 +202,42 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
       }
       sign.toggleAttribute("data-tall", Math.min(...hidden) > 10);
       sign.toggleAttribute("data-left", hidden[1] < hidden[0]);
+      // A long name stays whole at the edge of the map.
+      const half = (sign.querySelector("b")?.offsetWidth ?? 0) / 2 + 8, wide = on.getContainer().clientWidth;
+      const push = foot.x < 0 || foot.x > wide || half * 2 > wide ? 0 : Math.max(0, half - foot.x) - Math.max(0, foot.x + half - wide);
+      sign.style.setProperty("--push", `${Math.round(push)}px`);
     };
     lean();
     on.on("moveend", lean);
     return () => { on.off("moveend", lean); made.forEach((marker) => marker.remove()); all.clear(); };
-  }, [ready, stays, venue.name, lng, lat]);
+  }, [ready, stays, venue.name, lng, lat, listed]);
+
+  // Touching the map offers that point as the place to look around.
+  const movable = Boolean(onPlace);
+  useEffect(() => {
+    const on = map.current;
+    if (!ready || !on || !movable) return;
+    let offer: any = null;
+    const touch = (e: any) => {
+      offer?.remove();
+      const at: Spot = [Number(e.lngLat.lng.toFixed(5)), Number(e.lngLat.lat.toFixed(5))];
+      const here = Object.assign(document.createElement("button"), { type: "button", className: css.here, textContent: "Look around here" });
+      here.addEventListener("click", (click) => { click.stopPropagation(); offer?.remove(); offer = null; setSlug(""); calls.current.onPlace?.(at); });
+      offer = new gl.current.Marker({ element: here, anchor: "bottom" }).setLngLat(at).addTo(on);
+    };
+    on.on("click", touch);
+    return () => { on.off("click", touch); offer?.remove(); };
+  }, [ready, movable]);
 
   useEffect(() => { pins.current.forEach((pin, key) => { pin.toggleAttribute("data-on", key === slug); pin.setAttribute("aria-pressed", String(key === slug)); }); }, [slug, ready, stays]);
+
+  // Before a stay is picked, each is tied to the place.
+  useEffect(() => {
+    if (!ready || !listed) return;
+    map.current?.getSource("ties")?.setData({ type: "FeatureCollection", features: slug ? [] : stays.flatMap(({ at }) => (at ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [[lng, lat], at] } }] : [])) });
+  }, [ready, listed, slug, stays, lng, lat]);
+  // Nothing picked, no road left behind.
+  useEffect(() => { if (ready && listed && !slug) for (const id of ["area", "way"]) map.current?.getSource(id)?.setData(shape(null)); }, [ready, listed, slug]);
 
   // A map that takes too long is said so. It still opens if it comes.
   useEffect(() => {
@@ -214,12 +272,12 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
   const url = stay ? driveUrl(stay) : "";
   useEffect(() => {
     if (!slug || !url) return;
-    const had = known.current.get(slug);
+    const had = known.current.get(url);
     if (had) return setDrive({ slug, way: had });
     const stop = new AbortController(), late = setTimeout(() => stop.abort("late"), 12_000);
     fetch(url, { signal: stop.signal })
       .then((r) => { if (!r.ok) throw new Error(); return r.json(); })
-      .then((found: Drive) => { known.current.set(slug, found); setDrive({ slug, way: found }); })
+      .then((found: Drive) => { known.current.set(url, found); setDrive({ slug, way: found }); })
       .catch(() => { if (!stop.signal.aborted || stop.signal.reason === "late") setDrive({ slug, way: null }); })
       .finally(() => clearTimeout(late));
     return () => { clearTimeout(late); stop.abort(); };
@@ -289,9 +347,9 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
   const turn = (by: number) => pick(stays[(at + by + stays.length) % stays.length]);
   return createPortal(
     <div className={css.back} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={box} className={css.pop} role="dialog" aria-modal="true" aria-label={`Map of stays near ${venue.name}`} tabIndex={-1}>
-        <div className={css.map} data-shown={stage !== "opening" || undefined}>
-          <button type="button" className={css.leave} onClick={onClose}><ArrowLeft aria-hidden />Event</button>
+      <div ref={box} className={css.pop} data-foot={listed || undefined} data-one={stay ? "" : undefined} role="dialog" aria-modal="true" aria-label={`Map of stays near ${venue.name}`} tabIndex={-1}>
+        <div className={css.map} data-map="" data-shown={stage !== "opening" || undefined}>
+          <button type="button" className={css.leave} aria-label={listed ? (stay ? "All of them" : back) : undefined} title={listed ? (stay ? "All of them" : back) : undefined} onClick={listed && stay ? leaveOne : onClose}><ArrowLeft aria-hidden />{listed ? null : back}</button>
           <div ref={hold} />
           {trouble && !ready ? (
             <div className={css.sorry} role="status">
@@ -311,7 +369,7 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
           <div className={css.card} key={stay.slug}>
             <div className={css.who}>
               <span className={css.photo}>{stay.image ? <Image src={stay.image} alt="" fill sizes="80px" unoptimized={!stay.image.includes("res.cloudinary.com")} /> : <BedDouble aria-hidden />}</span>
-              <p><b>{stay.title}</b><span><strong>{price(stay)}</strong> for {nights.split(",")[0]}</span></p>
+              <p><b>{stay.title}</b><span><strong>{price(stay)}</strong> {each ?? `for ${nights.split(",")[0]}`}</span></p>
             </div>
             <div className={css.drive}>
               <p className="sr-only" aria-live="polite">{!way ? "Finding the road" : way.way ? `${stay.approximate ? "About " : ""}${way.way.km} km, about ${way.way.minutes} minutes by car to ${venue.name}` : `${distance(stay)} in a straight line`}</p>
@@ -321,13 +379,15 @@ export default function StayMap({ stays, venue, nights, covered, driveUrl, price
                 {way?.way ? <b>{way.way.minutes}<small>min</small></b> : null}
               </div>
               <div className={css.note}>
-                <span data-quiet={!way || Boolean(way.way) || undefined}>{!way ? "Finding the road" : way.way ? "Leave earlier on event day" : "In a straight line, the road was not found"}</span>
+                <span data-quiet={!way || Boolean(way.way) || undefined}>{!way ? "Finding the road" : way.way ? driveNote : "In a straight line, the road was not found"}</span>
                 {way?.way && ready ? <button type="button" aria-label="Drive again" onClick={() => setRun(run + 1)}><RotateCw aria-hidden /><span>Drive again</span></button> : null}
               </div>
             </div>
-            <div className={`${css.ways} ${wired}`}><button type="button" aria-haspopup="dialog" onClick={() => onDetails(stay)}><Eye aria-hidden />See details</button><Wire /><Link href={bookHref(stay)} className={lit}>Book this stay</Link></div>
+            {onDetails
+              ? <div className={`${css.ways} ${wired}`}><button type="button" aria-haspopup="dialog" onClick={() => onDetails(stay)}><Eye aria-hidden />See details</button><Wire /><Link href={bookHref(stay)} className={lit}>{book}</Link></div>
+              : <div className={css.ways} data-one><Link href={bookHref(stay)}>{book}</Link></div>}
           </div>
-        ) : trouble && !ready ? null : <p className={css.hint}><span className="sr-only">Touch a price to see the drive to {venue.name}</span><span aria-hidden><i><Tag /><Pointer /></i><s><Car /></s><i><FlagIcon /></i></span></p>}
+        ) : foot ? foot : trouble && !ready ? null : <p className={css.hint}><span className="sr-only">Touch a price to see the drive to {venue.name}</span><span aria-hidden><i><Tag /><Pointer /></i><s><Car /></s><i><FlagIcon /></i></span></p>}
       </div>
     </div>,
     document.body,

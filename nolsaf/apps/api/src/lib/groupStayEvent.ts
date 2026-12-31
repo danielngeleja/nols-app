@@ -8,7 +8,7 @@
 import { approximateCoordinates, hasPublicExactLocation } from "./propertyLocationPrivacy.js";
 import { eventTablesMissing } from "./salesEventCredit.js";
 import { countryOpen, placesOf } from "./salesEventPlaces.js";
-import { EVENT_RADIUS, EVENT_SLUG, eventEnded, kmBetween, roomsOpenOn } from "./salesEvents.js";
+import { EVENT_RADIUS, EVENT_SLUG, eventEnded, isProgramme, kmBetween, roomsOpenOn } from "./salesEvents.js";
 
 export type GroupEvent = { name: string; region: string; venue: string | null; radiusKm: number; at: { latitude: number; longitude: number } };
 
@@ -16,7 +16,8 @@ export type GroupEvent = { name: string; region: string; venue: string | null; r
 export async function eventForGroup(db: any, slug: string, city: string) {
   if (slug.length > 90 || !EVENT_SLUG.test(slug)) return null;
   const event = await db.salesEvent.findFirst({ where: { slug, status: "LIVE" } });
-  if (!event || event.startsOn == null || eventEnded(event) || roomsOpenOn(event)) return null;
+  // Offers come from every owner near the venue, so a programme takes no group requests.
+  if (!event || isProgramme(event) || event.startsOn == null || eventEnded(event) || roomsOpenOn(event)) return null;
   const place = (await placesOf(db, [event.id])).get(event.id)!.find((p) => p.slug === city);
   if (!place || !countryOpen(place.country) || place.latitude == null || place.longitude == null) return null;
   return { eventId: event.id as number, placeId: place.id, region: place.region, title: [event.name, place.venue].filter(Boolean).join(", ") };

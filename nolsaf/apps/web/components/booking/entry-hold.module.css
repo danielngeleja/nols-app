@@ -1,0 +1,10 @@
+.hold { position: relative; display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 11px; box-sizing: border-box; overflow: hidden; padding: 11px 14px 13px; border: 1px solid #a9cfc3; border-radius: 10px; background: #fff; color: #063f3a; }
+.hold i { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; background: #dff2ec; color: #02665e; }
+.hold i svg { width: 18px; height: 18px; }
+.hold p { min-width: 0; margin: 0; line-height: 1.4; }
+.hold b { display: block; font-size: 14px; font-weight: 700; } .hold span { display: block; overflow: hidden; font-size: 12.5px; color: #566b65; text-overflow: ellipsis; }
+.hold strong { font-size: 22px; font-weight: 750; color: #02665e; font-variant-numeric: tabular-nums; }
+.hold s { position: absolute; right: 0; bottom: 0; left: 0; height: 3px; background: #dfebe7; }
+.hold u { display: block; height: 100%; background: #02665e; transform-origin: left; transition: transform 1s linear; }
+.hold[data-late] strong { color: #8a4526; } .hold[data-late] u { background: #c0762f; }
+.hold[data-over] { border-color: #e3c6a8; } .hold[data-over] i { background: #fbeee0; color: #8a4526; }

@@ -21,7 +21,8 @@ import { createPortal } from "react-dom";
 
 import Link from "next/link";
 import StayNotFound from "@/components/StayNotFound";
-import StayClosedDoor from "@/components/StayClosedDoor";
+import PageProblem from "@/components/ui/PageProblem";
+import { startRouteProgress } from "@/components/RouteProgress";
 
 import { useEffect, useMemo, useState, useRef, useCallback, useSyncExternalStore } from "react";
 
@@ -34,6 +35,7 @@ import type { ComponentType } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { fetchAccountSession } from "@/lib/accountSession";
 import { captureShareToken, createShareLink } from "@/lib/propertyShareToken";
+import EventMark from "./EventMark";
 import { eventReturn, goBackFromProperty, propertyShareFallbackUrl } from "@/lib/propertyNavigation";
 import { readTrip } from "@/lib/stayTrip";
 import { rememberStay, toRecentStay } from "@/lib/recentStays";
@@ -106,6 +108,7 @@ import {
   PawPrint,
   Cigarette,
   Zap,
+  LoaderCircle,
 } from "lucide-react";
 import { electricityEstimate, electricityHeadline, guestPaysElectricity } from "@/lib/electricityRule";
 import { normalizeHouseRules, parseHouseRulesValue } from "@/lib/houseRules";
@@ -136,7 +139,7 @@ import { PropertyPhotoGrid } from "@/components/PropertyPhotoGrid";
 import PhotoTour from "@/components/PhotoTour";
 import EventHireOffer from "./EventHireOffer";
 import { availableNightlyChoice, comparisonRate, exactMonthlyCode } from "./stayComparison";
-import NightOrMonth, { type PublicMonthlyAddon, withMonthlyOption } from "./NightOrMonth";
+import NightOrMonth, { StayChoice, type PublicMonthlyAddon, withMonthlyOption } from "./NightOrMonth";
 import type { PublicEventHire } from "@/lib/publicEventVenue";
 
 /** The page's buttons: one slim shape. Solid is kept for booking and paying; the rest are light. */
@@ -1907,7 +1910,21 @@ function RoomQuickViewModal({
 export default function PublicPropertyDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const goBack = () => goBackFromProperty((href) => router.replace(href));
+  // The list can take a moment to open, so the button and the bar on top answer at once.
+  const [leaving, setLeaving] = useState(false);
+  const goBack = () => {
+    if (leaving) return;
+    setLeaving(true);
+    startRouteProgress();
+    goBackFromProperty((href) => router.replace(href));
+  };
+  useEffect(() => {
+    if (!leaving) return;
+    // Still here: it never opened, or the browser brought this page back as it was left.
+    const stay = () => setLeaving(false), timer = window.setTimeout(stay, 12000);
+    window.addEventListener("pageshow", stay);
+    return () => { window.clearTimeout(timer); window.removeEventListener("pageshow", stay); };
+  }, [leaving]);
   // Opened from an event's page, so back leads there and says so.
   const fromEvent = useSyncExternalStore(noChanges, () => eventReturn(window.location.search) !== null, () => false);
   const slug = String((params as any)?.slug ?? "");
@@ -2699,8 +2716,8 @@ export default function PublicPropertyDetailPage() {
   }
   if (!property) {
     return (
-      <main className="min-h-screen bg-white text-slate-900">
-        <StayClosedDoor onRetry={openStay} />
+      <main className="grid min-h-screen content-center bg-white text-slate-900">
+        <PageProblem what="stay" kind="offline" note="Check your connection, or try again in a few minutes." back={{ href: "/public/properties", label: "Other stays" }} onRetry={openStay} />
       </main>
     );
   }
@@ -2711,8 +2728,10 @@ export default function PublicPropertyDetailPage() {
         {/* Top of the stay: the name, then the photos. On phones back, save and share sit on the photos, so the
             name has the full width; on larger screens they stand beside it. */}
         <div className="relative grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:gap-x-4">
-          <button type="button" onClick={goBack} aria-label={fromEvent ? "Back to the event" : "Back to properties"} title={fromEvent ? "Back to the event" : "Back to properties"} className={`${HEAD_BUTTON} ${fromEvent ? "!w-auto gap-1 pl-2 pr-3 text-[14px] font-semibold" : ""} group z-10 col-start-1 row-start-2 ml-1 mt-3 self-start bg-white text-slate-800 hover:text-[#02665e] sm:col-start-auto sm:row-start-auto sm:m-0 sm:self-center`}>
-            <ChevronLeft className="h-5 w-5 transition-transform duration-200 group-hover:-translate-x-0.5 motion-reduce:transition-none" aria-hidden />
+          <button type="button" onClick={goBack} aria-busy={leaving} aria-label={fromEvent ? "Back to the event" : "Back to properties"} title={fromEvent ? "Back to the event" : "Back to properties"} className={`${HEAD_BUTTON} ${fromEvent ? "!w-auto gap-1 pl-2 pr-3 text-[14px] font-semibold" : ""} group z-10 col-start-1 row-start-2 ml-1 mt-3 self-start bg-white text-slate-800 hover:text-[#02665e] sm:col-start-auto sm:row-start-auto sm:m-0 sm:self-center`}>
+            {leaving
+              ? <LoaderCircle className="h-5 w-5 animate-spin text-[#02665e]" aria-hidden />
+              : <ChevronLeft className="h-5 w-5 transition-transform duration-200 group-hover:-translate-x-0.5 motion-reduce:transition-none" aria-hidden />}
             {fromEvent ? "Back to the event" : null}
           </button>
           <header id="stay-top" className="col-start-1 row-start-1 min-w-0 px-2 pb-3 pt-2.5 sm:col-start-auto sm:row-start-auto sm:p-0">
@@ -2749,6 +2768,7 @@ export default function PublicPropertyDetailPage() {
                 </div>
               );
             })()}
+            {isLongStay ? null : <EventMark propertyId={property.id} />}
           </header>
           <div className="z-10 col-start-1 row-start-2 mr-1 mt-3 flex flex-none items-center gap-2 self-start justify-self-end sm:col-start-auto sm:row-start-auto sm:m-0 sm:self-center">
             <button
@@ -3055,6 +3075,7 @@ export default function PublicPropertyDetailPage() {
           {/* Main */}
           <div className="space-y-0 sm:space-y-6 lg:col-span-2">
             {/* In one column the choice comes first: everything below it is about the home picked. */}
+            <StayChoice className="lg:hidden" by={monthlyAddon ? "month" : "night"} onChange={chooseStay} monthly={monthlyOffer} options={property.monthly?.options} onPick={pickMonthlyUnit} comparisonNightly={matchedNightly} nightlyFrom={roomNightlyPrice(selectedRoomCode) ?? finalBasePrice} />
             {property.rentalMode === "LONG_STAY" && monthlyHome?.room ? <UnitPicker className="lg:hidden" options={monthlyHome.options ?? []} picked={monthlyHome.room.code} currency={monthlyHome.currency} onPick={setMonthlyPick} /> : null}
             {isLongStay && !activeTerms?.room && roomRows.length > 0 ? (
               <LongStayHomeLayout

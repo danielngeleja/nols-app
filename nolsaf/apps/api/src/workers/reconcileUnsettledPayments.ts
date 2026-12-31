@@ -29,6 +29,7 @@ import {
   markTourBookingPaid,
   markGroupBookingDepositPaid,
 } from "../routes/webhooks.payments.js";
+import { withEntryMoney } from "../lib/eventEntries.js";
 import { expectedInvoicePaymentAmount, isPaymentAmountWithinTolerance } from "../lib/paymentAmount.js";
 
 const DEFAULT_INTERVAL_MS = 5 * 60_000;
@@ -140,7 +141,7 @@ export async function reconcileUnsettledPayments(now = new Date()): Promise<Unse
       if (!verifiedAzamAmount) {
         console.error(`[payment-reconciliation] Provider amount needs independent verification for event ${event.id}.`);
       } else if (event.invoice && event.invoice.status !== "PAID") {
-        const expected = expectedInvoicePaymentAmount(event.invoice);
+        const expected = expectedInvoicePaymentAmount(await withEntryMoney(event.invoice));
         if (!isPaymentAmountWithinTolerance(amount, expected)) {
           console.error(
             `[payment-reconciliation] Refusing amount mismatch for invoice ${event.invoice.id}: ` +

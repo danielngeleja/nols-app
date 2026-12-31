@@ -16,6 +16,8 @@ export type PublicPropertyCard = {
   regionName: string | null;
   district: string | null;
   ward: string | null;
+  /** Only where the exact address is public (hotels, lodges); null for private homes. */
+  street: string | null;
   city: string | null;
   country: string | null;
   parkPlacement: "INSIDE" | "NEARBY" | null;
@@ -398,6 +400,7 @@ export function toPublicCard(p: any): PublicPropertyCard {
     regionName: p.regionName ?? null,
     district: p.district ?? null,
     ward: p.ward ?? null,
+    street: hasPublicExactLocation(p.type) ? p.street ?? null : null,
     city: p.city ?? null,
     country: p.country ?? null,
     parkPlacement: p.parkPlacement === "INSIDE" || p.parkPlacement === "NEARBY" ? p.parkPlacement : null,

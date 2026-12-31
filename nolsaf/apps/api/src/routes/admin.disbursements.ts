@@ -47,7 +47,9 @@ import { resolveWithdrawalHandoff, WithdrawalError } from "../services/payouts/w
 import { resolveAmountWithdrawalHandoff } from "../services/payouts/partialWithdrawal.js";
 import { adminBookingReference, resolveAdminBookingReference } from "../lib/adminBookingReference.js";
 import { retentionFields } from "../lib/auditRetention.js";
+import { coversEntries, voidEntries } from "../lib/eventEntries.js";
 import { reverseAccommodationChargeback, REVENUE_TX_OPTIONS } from "../lib/revenueRecognition.js";
+import { routeOfSource } from "../services/payouts/route.js";
 import { provisionPayoutAccountFromProfile, NoPayoutProfileError } from "../services/payouts/provisioning.js";
 import { READY_TO_BATCH_WHERE, readyToBatchSummary, syncReadyToBatchAlert } from "../services/payouts/readyToBatch.js";
 import { AzamPayDisburseError } from "../services/azampay/disbursement/errors.js";
@@ -495,10 +497,15 @@ router.post(
         note: body.data.note ?? `Chargeback ${body.data.providerReference}`,
       });
       // Idempotent on the recovery id, so a retried request cannot reverse twice.
-      await prisma.$transaction((tx: any) => reverseAccommodationChargeback(tx, recovery), REVENUE_TX_OPTIONS);
+      await prisma.$transaction(async (tx: any) => {
+        await reverseAccommodationChargeback(tx, recovery);
+        if (await coversEntries(bookingId, body.data.amount, tx)) await voidEntries(tx, bookingId);
+      }, REVENUE_TX_OPTIONS);
       res.status(201).json({ ok: true, recovery });
     } catch (err) {
       if (err instanceof RecoveryError) {
+        // The owner has nothing to give back yet, but tickets the bank took back must not get anyone in.
+        if (err.code === "NOT_PAID" && (await coversEntries(bookingId, body.data.amount))) await prisma.$transaction((tx: any) => voidEntries(tx, bookingId), REVENUE_TX_OPTIONS);
         res.status(409).json({ ok: false, code: err.code, error: err.message });
         return;
       }
@@ -771,6 +778,10 @@ router.post(
   limitDisbursementAdminWrite,
   asyncHandler(async (req: AuthedRequest, res: Response) => {
     const body = createSchema.parse(req.body);
+    const route = await routeOfSource(body.sourceType, body.sourceId);
+    if (route && route.account.id !== body.payoutAccountId) {
+      return void res.status(409).json({ error: `This place is paid into the owner's ${route.sponsor} account until ${route.until} (${route.event}). Use that account.` });
+    }
     try {
       const disbursement = await requestDisbursement({ ...body, requestedById: req.user!.id });
       res.status(201).json({ ok: true, disbursement: forScreen(disbursement) });

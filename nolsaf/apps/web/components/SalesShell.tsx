@@ -23,6 +23,7 @@ import { usePathname } from "next/navigation";
 import {
   BarChart3,
   CalendarHeart,
+  HousePlus,
   ClipboardCheck,
   Bell,
   BookOpen,
@@ -81,6 +82,7 @@ const NAV: NavItem[] = [
   { href: "/sales/properties", label: "Properties", Icon: Building2, group: "Workspace" },
   { href: "/sales/distribution", label: "Distribution", Icon: BarChart3, group: "Workspace" },
   { href: "/sales/events", label: "Manage Events", Icon: CalendarHeart, group: "Workspace" },
+  { href: "/sales/home-requests", label: "Homes to find", Icon: HousePlus, group: "Workspace" },
   { href: "/sales/inspections", label: "Inspections", Icon: ClipboardCheck, group: "Workspace" },
   { href: "/sales/leaderboard", label: "Leaderboard", Icon: Trophy, group: "Workspace" },
   { href: "/sales/team", label: "My team", Icon: Users, group: "Workspace", teamLeadOnly: true },

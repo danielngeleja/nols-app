@@ -117,7 +117,7 @@ function validationEndsAt(earnedAt: Date, type: "NRMS_USAGE" | "MARKETPLACE_BOOK
   return new Date(earnedAt.getTime() + VALIDATION_WINDOW_DAYS[type] * DAY_MS);
 }
 
-function attributionOpen(attribution: any, earnedAt: Date): boolean {
+export function attributionOpen(attribution: any, earnedAt: Date): boolean {
   if (!attribution || attribution.status !== "ACTIVE") return false;
   if (!attribution.commissionStartsAt || attribution.commissionStartsAt > earnedAt) return false;
   if (attribution.commissionEndsAt && attribution.commissionEndsAt <= earnedAt) return false;

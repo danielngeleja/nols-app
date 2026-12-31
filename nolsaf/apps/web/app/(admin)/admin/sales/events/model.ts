@@ -7,7 +7,7 @@ export type AdminPlace = EventPlace & { radiusKm: number; latitude: number | nul
 export type EventState = "PROPOSED" | "DRAFT" | "LIVE" | "ENDED" | "OFF" | "DECLINED";
 export type AdminEvent = Omit<EventBasics, "places"> & {
   key: string; places: AdminPlace[]; state: EventState; sharerRatePercent: number | null;
-  proposalNote: string | null; decisionReason: string | null; url: string; missing: string[]; figures?: Figures; /** Guests who came without a partner's link. */ own?: Figures; partners?: number; suggestedBy?: string | null;
+  proposalNote: string | null; decisionReason: string | null; url: string; missing: string[]; programme?: import("@/lib/eventStays").ProgrammeShort | null; figures?: Figures; /** Guests who came without a partner's link. */ own?: Figures; partners?: number; suggestedBy?: string | null;
 };
 /** Rooms still free in one city on the nights its page offers. */
 export type CityRooms = { stays: number; free: number; rooms: number; checkIn: string; checkOut: string; more: boolean };

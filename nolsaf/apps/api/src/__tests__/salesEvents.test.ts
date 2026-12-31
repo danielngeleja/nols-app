@@ -37,6 +37,7 @@ import { publicSalesDistributionRouter } from "../routes/sales.distribution.js";
 import { recordPortfolioBooking } from "../lib/salesDistribution.js";
 import { eventSharerRate, recordOwnEventBooking } from "../lib/salesEventCredit.js";
 import { addDays, defaultStayDates, eventFigures, eventStayDates, kmBetween, roomsOpenOn, staysNearPlace, todayEat } from "../lib/salesEvents.js";
+import { STARTING_SETTINGS } from "../lib/eventProgramme.js";
 import { countryNameOf, placeSlug, pointInCountry } from "../lib/salesEventPlaces.js";
 import { readReportSealTicket } from "../lib/reportSealTicket.js";
 import { approximateCoordinates } from "../lib/propertyLocationPrivacy.js";
@@ -89,7 +90,7 @@ beforeEach(() => {
     },
     salesEventBooking: { create: vi.fn(async () => ({})), findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
     property: {
-      findMany: vi.fn(async ({ where }: any) => h.near.filter((p) => !where.id || p.id === where.id)),
+      findMany: vi.fn(async ({ where }: any) => h.near.filter((p) => !where.id || p.id === where.id || Boolean(where.id.in?.includes(p.id)))),
       findFirst: vi.fn(async ({ where }: any) => (where.OR || where.salesAttributions ? null : { id: 1 })),
     },
     propertyReview: { groupBy: vi.fn(async () => []) },
@@ -239,7 +240,7 @@ describe("the guest page", () => {
     const { body, headers } = await request(app).get("/api/public/event-stays?menu=1");
     expect(body.total).toBe(7);
     expect(body.items.map((e: any) => e.slug)).toEqual(["run-0", "run-1", "run-2", "run-3", "run-4"]);
-    expect(body.items[0]).toEqual({ slug: "run-0", name: "Kili run", startsOn: raceDay, endsOn: raceDay, expected: null, places: [{ region: "Kilimanjaro", countryName: "Tanzania" }] });
+    expect(body.items[0]).toEqual({ slug: "run-0", name: "Kili run", startsOn: raceDay, endsOn: raceDay, expected: null, programme: false, places: [{ region: "Kilimanjaro", countryName: "Tanzania" }] });
     expect(headers["cache-control"]).toMatch(/max-age=300/);
   });
 
@@ -345,7 +346,6 @@ describe("the guest page", () => {
     expect((await request(app).get("/api/public/event-stays/kili-run-2027/stays")).body.stays.find((s: any) => s.title === "Stay 1").total).toBe(192_000);
     // A stay outside the event's circle is not served through its page.
     expect((await request(app).get(`/api/public/event-stays/kili-run-2027/stays/stay-3-${h.near[2].nrmsBookingKey}`)).status).toBe(404);
-    h.freeStays.mockImplementation(async (rows: any[]) => new Map(rows.map((r) => [r.id, { byRoomType: {} }])));
   });
 
   it("names the partner who shared it, and works without one", async () => {
@@ -710,5 +710,51 @@ describe("events across the region", () => {
     expect(countryNameOf("RW")).toBe("Rwanda");
     expect(pointInCountry("KE", -1.2288, 36.8925)).toBe(true);
     expect(pointInCountry("KE", 36.8925, -1.2288)).toBe(false);
+  });
+});
+
+describe("an event whose programme has not opened its tickets", () => {
+  const db = (name: string, rows: any[], more = {}) => { h.db[name] = { findMany: vi.fn(async () => rows), findFirst: vi.fn(async () => rows[0] ?? null), findUnique: vi.fn(async () => rows[0] ?? null), ...more }; };
+  const programme = (status: string) => {
+    process.env.PROGRAMMES_OPEN = "1"; h.event.kind = "PROGRAMME";
+    db("eventProgramme", [{ id: 9, publicKey: KEY, eventId: 7, title: "TEMBEA", status, sellingAt: null, calledOffAt: null, entriesTaken: 0, settings: { ...STARTING_SETTINGS, entryFee: 35_000, entries: 50, organiser: { kind: "PARTNER", name: "Sample Runners", contact: null } } }]);
+    db("eventProgrammeSponsor", [{ id: 1, programmeId: 9, name: "Sample Bank", role: "BANK", provider: "CRDB", signedOn: new Date() }]);
+    // The farther of the two stays has joined.
+    db("eventProgrammeProperty", [{ id: 3, programmeId: 9, propertyId: 1, percent: 5 }]);
+    h.freeStays.mockImplementation(async (rows: any[]) => new Map(rows.map((r) => [r.id, { byRoomType: {} }])));
+  };
+  const get = async (path = "") => (await request(app).get(`/api/public/event-stays${path}`)).body;
+  it("says so on its page, and in the list, and lists only the places that joined", async () => {
+    programme("JOINING");
+    expect((await get("/kili-run-2027")).programme).toMatchObject({ stage: "COMING", fee: 0, places: 1, organiser: "Sample Runners", sponsors: ["Sample Bank"] });
+    expect((await get()).items[0].programme).toEqual({ key: KEY, stage: "COMING", fee: null, organiser: "Sample Runners", sponsors: ["Sample Bank"], places: 1, backers: [{ name: "Sample Bank", provider: "CRDB" }] });
+    const { stays } = await get("/kili-run-2027/stays");
+    expect(stays.map((s: any) => [s.title, s.joined])).toEqual([["Stay 1", true]]);
+    expect((await get("/kili-run-2027")).staysNear).toBeNull(); expect((await get()).items[0].stays).toBeNull();
+    // The hotel that did not join cannot be opened from this page either.
+    h.db.property.findFirst = vi.fn(async ({ where }: any) => h.near.find((p) => p.nrmsBookingKey === where.nrmsBookingKey) ?? null);
+    const open = (n: number) => request(app).get(`/api/public/event-stays/kili-run-2027/stays/stay-${h.near[n].nrmsBookingKey}/drive`);
+    drives.mockClear(); expect((await open(1)).status).toBe(404); expect(drives).not.toHaveBeenCalled(); expect((await open(0)).status).not.toBe(404);
+    // Full or none joined yet: nobody else fills the page.
+    db("eventProgrammeProperty", []); expect((await get("/kili-run-2027/stays")).stays).toEqual([]);
+  });
+  it("stays an ordinary event while sponsors are only being talked to", async () => {
+    programme("INVITING"); h.event.kind = "ORDINARY";
+    expect((await get("/kili-run-2027")).programme).toBeNull();
+    expect((await get("/kili-run-2027/stays")).stays.every((s: any) => !("joined" in s))).toBe(true);
+  });
+  it("stays a programme once it was one: called off, it leaves the list and shows no place at all", async () => {
+    programme("CLOSED"); h.db.eventProgramme.findUnique.mockResolvedValue({ ...(await h.db.eventProgramme.findFirst()), calledOffAt: new Date() });
+    h.db.eventProgramme.findMany.mockResolvedValue([await h.db.eventProgramme.findUnique()]); db("eventProgrammeProperty", []);
+    const page = await get("/kili-run-2027");
+    expect(page.programme).toMatchObject({ stage: "OFF", calledOff: true, sponsors: [] }); expect(page.dates).toBeNull(); expect(page.staysNear).toBeNull();
+    expect((await get()).items).toEqual([]);
+  });
+  it("cannot be a second page of an event that is a programme already", async () => {
+    h.event = { ...h.event, status: "DRAFT", story: "A run with a story long enough." }; const twin = { ...h.event, id: 8, status: "LIVE", kind: "PROGRAMME" };
+    h.db.salesEvent.findMany.mockResolvedValueOnce([twin]);
+    h.user = { id: 1, role: "ADMIN" };
+    const put = () => request(app).post(`/api/admin/sales/events/${KEY}/status`).send({ to: "LIVE" });
+    const answer = await put(); expect(answer.status).toBe(409); expect(answer.body.error).toMatch(/already a programme/);
   });
 });

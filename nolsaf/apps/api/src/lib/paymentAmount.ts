@@ -3,8 +3,9 @@
  * settlement entry point. Keeping this pure makes it safe to reuse in webhook,
  * reconciliation, and adversarial tests.
  */
-export function expectedInvoicePaymentAmount(invoice: { total?: unknown; netPayable?: unknown }): number {
-  return Math.round(Number(invoice.total || invoice.netPayable || 0));
+/** `entryMoney`: event entries bought with the stay, kept off the invoice (lib/eventEntries.ts withEntryMoney). */
+export function expectedInvoicePaymentAmount(invoice: { total?: unknown; netPayable?: unknown; entryMoney?: number }): number {
+  return Math.round(Number(invoice.total || invoice.netPayable || 0) + (invoice.entryMoney ?? 0));
 }
 
 /** Allow up to 1% drift or TZS 10, whichever is larger, capped at TZS 500. */

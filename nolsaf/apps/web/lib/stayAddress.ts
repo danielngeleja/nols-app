@@ -11,12 +11,20 @@ function tidy(raw: unknown): string {
   return said.toLowerCase().replace(/-/g, " ").replace(/\b(\w)(\w*)/g, (word, first: string, rest: string) => (["es", "wa", "la", "ya", "na"].includes(word) ? word : first.toUpperCase() + rest));
 }
 
-export function stayAddress(p: AddressParts): string {
+function join(parts: unknown[]): string {
   const seen = new Set<string>(), key = (part: string) => part.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const parts = [p.street, p.ward, p.district || p.city, p.regionName || p.city].map(tidy).filter((part) => {
+  return parts.map(tidy).filter((part) => {
     if (!key(part) || seen.has(key(part))) return false;
     seen.add(key(part));
     return true;
-  });
-  return parts.join(", ") || tidy(p.country);
+  }).join(", ");
+}
+
+export function stayAddress(p: AddressParts): string {
+  return join([p.street, p.ward, p.district || p.city, p.regionName || p.city]) || tidy(p.country);
+}
+
+/** The short one for a card: street, ward, district. The region shows only when there is no district. */
+export function stayArea(p: AddressParts & { location?: string | null }): string {
+  return join([p.street, p.ward, p.district || p.city || p.regionName]) || join(String(p.location ?? "").split(",")) || "Tanzania";
 }

@@ -1,3 +1,5 @@
+import { paidOrders } from "./eventEntries.js";
+import { sponsorReceipts } from "./eventDeals.js";
 import { prisma } from "@nolsaf/prisma";
 import { getFxRates, BASE_CURRENCY } from "./fx.js";
 import { accommodationTake, buildMargin } from "./platformMargin.js";
@@ -15,7 +17,7 @@ const n = (v: unknown): number => {
 };
 
 export type StreamSummary = {
-  key: "accommodation" | "tours" | "transport" | "groupStay" | "subscriptions" | "longStay" | "eventHire";
+  key: "accommodation" | "tours" | "transport" | "groupStay" | "subscriptions" | "longStay" | "eventHire" | "eventEntries" | "eventContributions" | "eventSponsors";
   label: string;
   gmv: number; // realized gross, in TZS
   nolsafRevenue: number; // realized platform take, in TZS
@@ -298,7 +300,19 @@ export async function computeFinanceOverview(from?: string, to?: string, opts: {
       eventHire.gmv=n(settled._sum.total)-n(settled._sum.deposit);eventHire.nolsafRevenue=n(settled._sum.fee);eventHire.partnerNet=n(settled._sum.ownerDue);eventHire.realizedCount=settled._count._all;eventHire.pendingRevenue=n(pending._sum.fee);eventHire.pendingCount=pending._count._all;
     }catch(error:any){if(!["P2021","P2022"].includes(error?.code))throw error;}
   }
-  const streams = [accommodation, tours, transport, groupStay, subscriptions, longStay, eventHire];
+  // Sponsored events. Entries and contributions are never added into the stay they came with.
+  const eventEntries: StreamSummary = { key: "eventEntries", label: "Event entries", gmv: 0, nolsafRevenue: 0, partnerNet: 0, realizedCount: 0, pendingRevenue: 0, pendingCount: 0, note: "Entries sold with a stay. NoLSAF's own only when NoLSAF is the organiser; otherwise the money belongs to the organiser." };
+  const eventContributions: StreamSummary = { key: "eventContributions", label: "Event contributions", gmv: 0, nolsafRevenue: 0, partnerNet: 0, realizedCount: 0, pendingRevenue: 0, pendingCount: 0, note: "What owners give from event nights. NoLSAF's own only when the programme says so." };
+  for (const order of await paidOrders(dateClause())) {
+    const add = (to: StreamSummary, amount: number, ours: boolean) => { if (amount > 0) { to.gmv += amount; to[ours ? "nolsafRevenue" : "partnerNet"] += amount; to.realizedCount += 1; } };
+    add(eventEntries, n(order.entryAmount), order.organiserKind === "NOLSAF");
+    add(eventContributions, n(order.contribution), order.contributionTo === "NOLSAF");
+    // The contribution came out of the stay's price and is counted here instead.
+    accommodation.gmv -= n(order.contribution);
+  }
+  const eventSponsors: StreamSummary = { key: "eventSponsors", label: "Event sponsors", gmv: 0, nolsafRevenue: 0, partnerNet: 0, realizedCount: 0, pendingRevenue: 0, pendingCount: 0, note: "Sponsor money that reached the bank, without VAT. Goods are not counted." };
+  for (const { amount } of await sponsorReceipts(prisma, dateClause())) { eventSponsors.gmv += amount; eventSponsors.nolsafRevenue += amount; eventSponsors.realizedCount += 1; }
+  const streams = [accommodation, tours, transport, groupStay, subscriptions, longStay, eventHire, ...[eventEntries, eventContributions, eventSponsors].filter((s) => s.realizedCount > 0)];
 
   const totals = streams.reduce(
     (acc, s) => {

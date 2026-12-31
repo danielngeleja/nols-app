@@ -1,15 +1,28 @@
 /** Event stay pages: the days around an event, and what the page shows for the nights chosen. */
+import type { Backer, Giving } from "./backers";
 import type { Tour } from "@/app/public/sales-partner/[code]/TourCard";
 
 export type KeyDay = { on: string; label: string };
 export type EventPlace = { slug: string; country: string; countryName: string; region: string; venue: string | null; open: boolean; days: KeyDay[]; radiusKm?: number };
 export type EventBasics = { slug: string; name: string; story: string | null; officialUrl: string | null; startsOn: string | null; endsOn: string | null; expected: string | null; places: EventPlace[] };
 export type EventInfo = EventBasics & { ended: boolean };
-export type EventStay = { slug: string; title: string; type: string; area: string; image: string | null; at?: [number, number]; km: number; approximate: boolean; first: boolean; currency: string; total: number };
+export type EventStay = { slug: string; title: string; type: string; area: string; image: string | null; at?: [number, number]; km: number; approximate: boolean; first: boolean; currency: string; total: number; joined?: boolean; supports?: boolean };
+/** COMING: a sponsor signed, tickets are not open. SELLING: entries are sold with stays. DONE: entries are closed, or the event is over. OFF: nothing to offer now. */
+export type ProgrammeStage = "COMING" | "SELLING" | "DONE" | "OFF";
+/** A programme in the list of events and in a partner's message. The fee is said only while entries are sold. */
+export type ProgrammeShort = { key?: string; stage: ProgrammeStage; fee: number | null; organiser: string | null; sponsors: string[]; /** Places that joined. */ places?: number; backers?: Array<{ name: string; provider: string | null }> };
+/** "Organised by A, sponsored by B and C." */
+export const behind = ({ organiser, sponsors }: { organiser: string | null; sponsors: string[] }) => {
+  // One company can do both, and is then named once.
+  const both = organiser && sponsors.some((s) => s.toLowerCase() === organiser.toLowerCase()), others = sponsors.filter((s) => s.toLowerCase() !== organiser?.toLowerCase());
+  return `Organised ${both ? "and sponsored " : ""}by ${organiser ?? "its own organiser"}${others.length ? `, ${both ? "with" : "sponsored by"} ${list(others)}` : ""}.`;
+};
+/** A sponsored programme: who organises it, and what one entry costs while it sells. */
+export type EventProgramme = { key: string; title: string; stage: ProgrammeStage; /** The event will not happen. */ calledOff?: boolean; /** Places that joined. */ places: number; fee: number; soldOut: boolean; left: number | null; organiser: string | null; sponsors: string[]; /** Everyone who signed, highest first. */ backers?: Backer[]; gives: string; firstNight: string; lastNight: string; refundWords: string; nameWords: string };
 export type EventTour = Tour & { fromCollection: boolean };
 /** `city`: the place on show. `dates` is null while the event has none; `roomsOpenOn` is set while rooms are not open yet. */
 /** `next`: the same event the next time, once a finished one has it. `staysNear`: every stay in range of the city on show, when counted. */
-export type EventPage = { event: EventInfo; next?: Pick<EventBasics, "slug" | "name" | "startsOn" | "endsOn" | "expected"> | null; staysNear?: number | null; city: string | null; today: string; roomsOpenOn: string | null; dates: Nights | null; partner: { name: string } | null; tours: EventTour[] };
+export type EventPage = { event: EventInfo; next?: Pick<EventBasics, "slug" | "name" | "startsOn" | "endsOn" | "expected"> | null; staysNear?: number | null; city: string | null; today: string; roomsOpenOn: string | null; dates: Nights | null; partner: { name: string } | null; tours: EventTour[]; programme?: EventProgramme | null; /** What goes to the community, from the day tickets open. */ giving?: Giving | null };
 export type Nights = { checkIn: string; checkOut: string };
 
 export const addDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
@@ -90,7 +103,7 @@ export function arrangeStays(stays: EventStay[], { near, cheap }: { near: boolea
   return [...shown].sort((a, b) => Number(a.currency !== "TZS") - Number(b.currency !== "TZS") || a.currency.localeCompare(b.currency) || a.total - b.total);
 }
 
-const list = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`);
+export const list = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`);
 /** "Arusha, Tanzania", or the cities of a larger event. */
 export function placesLine(places: Pick<EventPlace, "region" | "countryName">[], most = 3): string {
   const cities = [...new Set(places.map((p) => p.region))];

@@ -305,9 +305,49 @@ export async function notifyAdmins(template: string, data: any) {
           title: "Partner suggests an event page",
           body: `${data.partnerName || "A sales partner"}${data.agentCode ? ` (${data.agentCode})` : ""} suggests ${data.eventName || "an event"} in ${data.region || "Tanzania"}. Check the dates and start point in Sales, Events, then publish or decline it.`
         },
+        sales_home_word: {
+          title: "A partner wrote about a home",
+          body: `About the home near ${data.place || "a place in Tanzania"}: ${data.said || ""}`
+        },
+        sales_home_waiting: {
+          title: Number(data.count) === 1 ? "A visitor waits for a home" : `${data.count || "Some"} visitors wait for a home`,
+          body: `The first asked for a home near ${data.place || "a place in Tanzania"} and has waited ${data.waited || "some time"}. Open Homes to find.`
+        },
+        sales_home_quiet: {
+          title: "No word on a home for three days",
+          body: `${data.name || "The partner"} has not found the home near ${data.place || "a place in Tanzania"} yet. Give it to another partner, or let the visitor know.`
+        },
+        sales_home_answered: {
+          title: Number(data.found) > 0 ? "A partner found a home" : "A partner found nothing",
+          body: `The home a visitor asked for near ${data.place || "a place in Tanzania"}: ${Number(data.found) > 0 ? `${data.found} to offer. Tell the visitor in their chat.` : "nothing yet. Choose another partner, or tell the visitor."}`
+        },
         sales_event_needs: {
           title: Number(data.count) === 1 ? "An event needs you" : `${data.count || "Some"} things to do for events`,
           body: `${(Array.isArray(data.lines) ? data.lines : []).join(" ")}${Number(data.more) > 0 ? ` And ${data.more} more.` : ""} Open Event Management.`
+        },
+        event_entry_refund: {
+          title: `Entry money to send back`,
+          body: `${data.count || "Entries"} for ${data.eventName || "an event"}: ${data.why || "the money goes back"}. Open Programmes, Money.`
+        },
+        event_route_down: {
+          title: `Payouts to ${data.sponsor || "a sponsor"} stopped working`,
+          body: `${data.propertyTitle || "A place"} in ${data.eventName || "an event"} had no payout arrive for 24 hours. ${data.hasOther ? "The owner is paid to their usual account until it works again." : "The owner has no other account, so their money waits."} Open Programmes, Route.`
+        },
+        event_route_ended: {
+          title: `${data.propertyTitle || "A place"} left its payout route`,
+          body: `${data.eventName || "An event"}, ${data.sponsor || "the sponsor"}. ${data.reason || ""} The owner is paid to their usual account again.`
+        },
+        event_rooms_short: {
+          title: `${data.propertyTitle || "A place"} keeps fewer rooms than promised`,
+          body: `${data.missing} of the ${data.promised} rooms promised for ${data.eventName || "the event"} are not open on NoLSAF. It is no longer shown first. Call the owner.`
+        },
+        event_programme_joined: {
+          title: `${data.propertyTitle || "A property"} joined ${data.eventName || "a programme"}`,
+          body: `The owner of ${data.propertyTitle || "a property"} in ${data.region || "Tanzania"} accepted the terms. Open Programmes to see everyone who joined.`
+        },
+        event_programme_host: {
+          title: `${data.propertyTitle || "A property"} wants to host`,
+          body: `${data.propertyTitle || "A property"} in ${data.region || "Tanzania"} could keep ${data.rooms || "some"} ${Number(data.rooms) === 1 ? "room" : "rooms"} for ${data.eventName || "the event"}. Open Programmes to see everyone who said yes.`
         },
         sales_event_result: {
           title: `The result of ${data.eventName || "an event"} is ready`,
@@ -638,6 +678,44 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       : typeof data?.bookingReference === "string" ? data.bookingReference : null;
     // Create notification in database if Notification model exists
     const notificationTemplates: Record<string, { title: string; body: string }> = {
+      event_programme_terms: {
+        title: `The terms for ${data.eventName || "the event"} are ready`,
+        body: `You can now join as a host. Read the terms for each place, choose what you give and where you are paid, then accept. Joining closes on ${data.joinBy || "the day shown on the page"}.`
+      },
+      event_programme_joined: {
+        title: `${data.propertyTitle || "Your place"} is in ${data.eventName || "the event"}`,
+        body: `You accepted the terms. ${data.propertyTitle || "This place"} is paid through ${data.sponsor || "the sponsor"} until ${data.until || "the day in the terms"}. You can read the terms again at any time.`
+      },
+      event_route_ending: {
+        title: `${data.propertyTitle || "Your place"}: event payouts end on ${data.until || "the agreed day"}`,
+        body: `Until then this place is paid through ${data.sponsor || "the sponsor"}. After that day payouts go to your usual account by themselves. Check that your usual account is right.`
+      },
+      event_route_ended: {
+        title: `${data.propertyTitle || "Your place"} is paid to your usual account again`,
+        body: `Payouts through ${data.sponsor || "the sponsor"} for ${data.eventName || "the event"} have ended. ${data.reason || ""} You do not need to do anything.`
+      },
+      event_route_fallback: {
+        title: `Payouts through ${data.sponsor || "the sponsor"} are not working`,
+        body: data.hasOther
+          ? `${data.propertyTitle || "Your place"} is paid to your usual account until they work again. Nothing is lost, and you can withdraw now.`
+          : `The money of ${data.propertyTitle || "your place"} is safe and waits in your balance. Add another payout account to be paid now.`
+      },
+      event_rooms_short: {
+        title: `Open the rooms you promised for ${data.eventName || "the event"}`,
+        body: `${data.propertyTitle || "Your place"} promised ${data.promised} ${Number(data.promised) === 1 ? "room" : "rooms"}, and ${data.missing} ${Number(data.missing) === 1 ? "is" : "are"} not open on NoLSAF. Open them so guests can book you.`
+      },
+      event_programme_selling: {
+        title: `Tickets for ${data.eventName || "the event"} are open`,
+        body: `Guests can now book your place together with their entry, ${data.dates || "for the event days"}. Keep the promised rooms open on NoLSAF.`
+      },
+      event_programme_ended: {
+        title: `${data.propertyTitle || "Your place"} is no longer in ${data.eventName || "the event"}`,
+        body: `${data.reason ? `Reason: ${data.reason}. ` : ""}Payouts go to your usual account again. Stays already booked are not changed.`
+      },
+      event_programme_invited: {
+        title: `Would you like to host ${data.eventName || "a big event"}?`,
+        body: `${data.eventName || "An event"} is planned in ${data.region || "your area"}, ${data.dates || "a date to be confirmed"}. ${data.stays || "Your place"} is near it. Say yes or no in a minute. Your answer does not bind you.`
+      },
       event_guests_coming: {
         title: `Guests are coming for ${data.eventName || "an event"}`,
         body: `${data.eventName || "An event"} is in ${data.region || "your area"} on ${data.dates || "dates near you"}. ${data.stays || "Your place"} is near it. Open your rooms and check your prices for those nights, so NoLSAF can bring you guests.`
@@ -1317,6 +1395,34 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         title: "Your collection link is paused",
         body: `NoLSAF paused your public collection${data.reason ? `: ${data.reason}` : ""}. Guests opening the link see that it is unavailable. Your earnings are not affected.`
       },
+      sales_home_request: {
+        title: `Find a home near ${data.place || "a place in your area"}`,
+        body: `A visitor is coming and has not found a home there. NoLSAF chose you to look. Open the request to see what they need.`
+      },
+      sales_home_reminder: {
+        title: `Still waiting: a home near ${data.place || "a place in your area"}`,
+        body: "NoLSAF gave you this request yesterday. Open it to offer a place, or say that there is nothing there."
+      },
+      sales_home_place_live: {
+        title: "Your new place can be offered now",
+        body: `${data.title || "It"} is live, and a visitor still needs a home near ${data.place || "it"}. Open the request to send it.`
+      },
+      sales_home_shared: {
+        title: "Your place reached the visitor",
+        body: `NoLSAF sent what you found near ${data.place || "their place"} to the visitor. Keep it ready.`
+      },
+      sales_home_booked: {
+        title: `${data.title || "Your place"} was booked`,
+        body: `The visitor who needed a home near ${data.place || "your area"} booked the place you offered. Thank you for finding it.`
+      },
+      sales_home_request_ended: {
+        title: "You can stop looking",
+        body: `The search for a home near ${data.place || "a place in your area"} has ended. Thank you for looking.`
+      },
+      sales_home_request_moved: {
+        title: "You can stop looking",
+        body: `The home near ${data.place || "a place in your area"} is with another partner now. Thank you for looking.`
+      },
       sales_event_region_need: {
         title: `${data.region || "Your region"} needs stays for ${data.eventName || "an event"}`,
         body: `${data.eventName || "An event"} is in ${data.region || "your region"} on ${data.dates || "dates to be confirmed"} and NoLSAF needs more places to sleep near ${data.venue || "the venue"}. Please bring owners close to it.${data.link ? ` A page you can send them: ${data.link}` : ""}`
@@ -1332,6 +1438,34 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       sales_event_result: {
         title: `See what you brought to ${data.eventName || "the event"}`,
         body: `${data.eventName || "The event"} is over. Open it to see the guests and owners who came from your link.`
+      },
+      event_tickets_ready: {
+        title: `Your tickets for ${data.eventName || "the event"}`,
+        body: `${data.count || "Your entry"} ${/^1 /.test(String(data.count || "")) ? "is" : "are"} paid. Every runner has their own ticket. Open it when you collect the race number.`
+      },
+      event_entries_full: {
+        title: "Your entry money is coming back",
+        body: `Your stay is confirmed, but the last entries for ${data.eventName || "the event"} had gone when your payment arrived. We send the money for ${data.count || "your entries"} back to you.`
+      },
+      event_called_off: {
+        title: `${data.eventName || "The event"} will not happen`,
+        body: `${data.reason ? `${data.reason}. ` : ""}Your entry money comes back in full. Your stay is still booked: keep it, or cancel it with a full refund.`
+      },
+      event_entry_refunded: {
+        title: "We sent your entry money back",
+        body: `${data.amount || "Your entry money"} for ${data.eventName || "the event"}${data.reference ? `, reference ${data.reference}` : ""}.`
+      },
+      sales_programme_open: {
+        title: `Owners can ask to host ${data.eventName || "a big event"}`,
+        body: `NoLSAF is looking for places in ${data.region || "Tanzania"} for ${data.eventName || "an event"}. Open Events for what to tell owners, and to see which of your places said yes.`
+      },
+      sales_programme_terms: {
+        title: `Your owners can join ${data.eventName || "the event"} now`,
+        body: `${Number(data.count) === 1 ? "1 of your places" : `${data.count || "Some"} of your places`} can accept the terms${data.joinBy ? ` until ${data.joinBy}` : ""}. Call the owner. They accept on their own phone, from their own account.`
+      },
+      sales_programme_joined: {
+        title: `${data.propertyTitle || "Your owner's place"} joined ${data.eventName || "the event"}`,
+        body: `The owner accepted the terms.${data.bonus ? ` Your bonus of ${data.bonus} comes after its first paid stay for the event is over.` : ""} Open Events to follow it.`
       },
       sales_event_open: {
         title: `${data.eventName || "A new event"} is open to share`,

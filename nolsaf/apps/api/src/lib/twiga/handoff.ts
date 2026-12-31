@@ -30,6 +30,19 @@ export const MESSAGE_ROLE = {
 
 export type MessageRole = (typeof MESSAGE_ROLE)[keyof typeof MESSAGE_ROLE];
 
+/**
+ * The team is looking for a home for this visitor. That can take days, so Twiga
+ * keeps answering everything else until a person writes in the chat.
+ */
+export function isWaitingForHome(chat: { status?: string | null; handoffReason?: string | null }): boolean {
+  return chat.status === CONVERSATION_STATUS.AWAITING_AGENT && chat.handoffReason === HANDOFF_REASON.HOME_REQUEST;
+}
+
+/** They asked for a home without an account: it is kept in their chat, and nobody has it, until they have one. */
+export function isHomeHeld(chat: { userId?: number | null; status?: string | null; handoffReason?: string | null }): boolean {
+  return chat.userId == null && (chat.status ?? CONVERSATION_STATUS.BOT) === CONVERSATION_STATUS.BOT && chat.handoffReason === HANDOFF_REASON.HOME_REQUEST;
+}
+
 /** Statuses where a human is involved and the bot should stop answering. */
 const HUMAN_HELD: ReadonlySet<string> = new Set([
   CONVERSATION_STATUS.AWAITING_AGENT,
@@ -63,6 +76,7 @@ export const HANDOFF_REASON = {
   REQUESTED: "Visitor asked for a person",
   LOW_CONFIDENCE: "Twiga could not answer confidently",
   EMERGENCY: "Safety or emergency keyword",
+  HOME_REQUEST: "Looking for a home we do not have yet",
 } as const;
 
 export type HandoffReason = (typeof HANDOFF_REASON)[keyof typeof HANDOFF_REASON];
@@ -170,6 +184,10 @@ export const HANDOFF_ACKNOWLEDGEMENT: Record<string, { en: string; sw: string }>
   [HANDOFF_REASON.LOW_CONFIDENCE]: {
     en: "I am not confident I answered that properly, so I have passed it to our support team. Someone will reply here in this chat.",
     sw: "Sina uhakika nimejibu hilo vizuri, hivyo nimelipeleka kwa timu yetu ya msaada. Mtu atakujibu hapa hapa kwenye mazungumzo haya.",
+  },
+  [HANDOFF_REASON.HOME_REQUEST]: {
+    en: "Our team has your request and will look for a home. They answer right here in this chat.",
+    sw: "Timu yetu imepokea ombi lako na itatafuta nyumba. Watakujibu hapa hapa kwenye mazungumzo haya.",
   },
 };
 

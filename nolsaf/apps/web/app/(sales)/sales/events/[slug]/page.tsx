@@ -91,7 +91,7 @@ export default function PartnerEventPage() {
 
       {part === "guests" ? (
         <>
-          {over ? null : <ShareCard who="guests" event={event} url={data.url} cities={bookable} city={city} onCity={setCity} off={off} />}
+          {over ? null : <ShareCard who="guests" event={event} programme={data.programme} url={data.url} cities={bookable} city={city} onCity={setCity} off={off} />}
           {period}
           {figures && s && !insight.failed ? (
             <div className={graphs.cards} data-waiting={insight.waiting || undefined}>
@@ -125,7 +125,7 @@ export default function PartnerEventPage() {
               </button></li>
             ))}</ul>
           </section>
-          {over || !ownerCity ? null : <ShareCard who="owners" event={event} url={data.ownersUrl} cities={bookable} city={ownerCity} onCity={setCity} off={off} />}
+          {over || !ownerCity ? null : <ShareCard who="owners" event={event} programme={data.programme} url={data.ownersUrl} cities={bookable} city={ownerCity} onCity={setCity} off={off} />}
           {period}
           {o && !insight.failed ? (
             <section className={graphs.card} aria-label="Owners from your link" style={{ opacity: insight.waiting ? 0.55 : 1 }}>

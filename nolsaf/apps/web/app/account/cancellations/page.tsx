@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Ban, Check, ChevronRight, FileText, Hourglass, Mail, MessageCircleQuestion, Undo2, Wallet, X } from "lucide-react";
+import { ArrowLeft, Ban, Check, ChevronRight, FileText, Hourglass, Mail, MessageCircleQuestion, Ticket, Undo2, Wallet, X } from "lucide-react";
 import api from "@/lib/apiClient";
 import AccountCard, { CardLead, Go } from "@/components/account/AccountCard";
 import { moment, RefundClock, RefundRule, RefundSum, tzs } from "@/components/account/RefundFlow";
@@ -46,7 +46,7 @@ export default function CancelStayPage() {
 
   const stay = stays.find((one) => one.reference === chosen) ?? (wanted ? null : stays[0]) ?? null, now = Date.now();
   const pick = (reference: string) => { setChosen(reference); setAsking(false); setAgreed(false); setWrong(""); };
-  const holds = stay ? (stay.percent === 100 ? stay.until.full : stay.until.half) : null;
+  const holds = stay && !stay.calledOff ? (stay.percent === 100 ? stay.until.full : stay.until.half) : null;
   const send = async () => {
     if (!stay || sending) return;
     setSending(true); setWrong("");
@@ -89,14 +89,16 @@ export default function CancelStayPage() {
       ) : (
         <>
           <CardLead label={dates} big={`You get back ${tzs(stay.back)}`} says={[
+            ...(stay.calledOff ? [{ text: "The event will not happen, so the whole stay comes back." }] : []),
             ...(holds ? [{ text: `If you ask before ${moment(holds)}.`, warm: Date.parse(holds) - now < 24 * 3_600_000 }] : []),
             ...(stay.back <= 0 ? [{ text: "The charges are as high as the refund, so nothing would reach you.", warm: true }] : []),
           ]}>
             <Go href={stayHref(stay.reference)} main>Keep my stay</Go>
             {asking ? null : <button type="button" className={pay.ghost} onClick={() => setAsking(true)}>Cancel it</button>}
           </CardLead>
-          <RefundClock until={stay.until} checkIn={stay.checkIn} now={now} />
+          {stay.calledOff ? null : <RefundClock until={stay.until} checkIn={stay.checkIn} now={now} />}
           <RefundSum money={stay} />
+          {stay.entries ? <p className={css.entries} data-back={stay.entries.back || undefined}><Ticket aria-hidden /><span><b>{stay.entries.back ? `Your ${stay.entries.count === 1 ? "entry" : `${stay.entries.count} entries`} go${stay.entries.count === 1 ? "es" : ""} back too` : `Your ${stay.entries.count === 1 ? "entry stays" : `${stay.entries.count} entries stay`} good`}</b>{stay.entries.back ? ` Another ${tzs(stay.entries.amount)}, in full.` : " The last day to give an entry back has passed. You can still run, or change the name."}</span></p> : null}
           {asking ? (
             <Part title="Why are you cancelling?" side="Optional">
               <div className={css.ask}>

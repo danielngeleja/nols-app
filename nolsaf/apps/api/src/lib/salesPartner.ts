@@ -234,6 +234,8 @@ export const COMMISSION_TYPES = [
   "LONG_STAY_TENANCY",
   /** A Regional lead's override on their region's partners' commissions (docs/SALES_REGIONS.md). */
   "REGIONAL_OVERRIDE",
+  /** One place a partner signed hosted its first paid stay for a sponsored event (lib/eventPartnerBonus.ts). */
+  "EVENT_HOST_BONUS",
   "PERFORMANCE_BONUS",
   "MANUAL_ADJUSTMENT",
 ] as const;

@@ -7,14 +7,15 @@ import SalesShell from "@/components/SalesShell";
 import type { Figures } from "@/components/sales/EventFigures";
 import SalesPageHeader from "@/components/sales/SalesPageHeader";
 import apiClient from "@/lib/apiClient";
-import { eventDays, placesLine, type EventBasics } from "@/lib/eventStays";
+import { eventDays, placesLine, type EventBasics, type ProgrammeShort } from "@/lib/eventStays";
 import { daysLeft } from "@/lib/partnerEvent";
 import { EMPTY, type Application } from "@/lib/eventApplication";
+import ProgrammePitch from "./ProgrammePitch";
 import SentEvents, { type SentEvent } from "./SentEvents";
 import SuggestEvent from "./SuggestEvent";
 import css from "./partner-events.module.css";
 
-type Row = EventBasics & { state: "LIVE" | "ENDED"; url: string; figures: Figures };
+type Row = EventBasics & { programme?: ProgrammeShort | null; state: "LIVE" | "ENDED"; url: string; figures: Figures };
 type Data = { blocked: string | null; earning: boolean; today: string; events: Row[]; suggested: SentEvent[] };
 
 const action = "box-border inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-solid px-3 text-xs font-semibold no-underline [font-family:inherit] disabled:cursor-default disabled:opacity-50";
@@ -46,6 +47,8 @@ export default function SalesEventsPage() {
   useEffect(() => { void load(); }, [load]);
   const close = useCallback(() => setApplying(null), []);
 
+  const programmes = data?.events.filter((e) => e.programme) ?? [], others = data?.events.filter((e) => !e.programme) ?? [];
+  const rows = (events: Row[]) => <ul className={css.list}>{events.map((row) => <EventRow key={row.slug} row={row} today={data!.today} />)}</ul>;
   return (
     <SalesShell><div className="w-full min-w-0 space-y-4">
       <SalesPageHeader title="Manage Events" description="Bring guests to a big event, and owners who can host them." icon={CalendarHeart}
@@ -54,10 +57,11 @@ export default function SalesEventsPage() {
       {data?.blocked ? <p className="m-0 rounded-lg border border-solid border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{data.blocked}</p> : null}
       {!data && !error ? <div className="grid min-h-48 place-items-center text-[#02665e]"><Loader2 className="h-6 w-6 animate-spin" aria-label="Loading events" /></div> : null}
 
+      {data && !data.blocked ? <ProgrammePitch /> : null}
       {data ? (
         <section className={css.page} aria-label="Events you can share">
           {data.events.length
-            ? <ul className={css.list}>{data.events.map((row) => <EventRow key={row.slug} row={row} today={data.today} />)}</ul>
+            ? <>{programmes.length ? <><h2 className={css.kind}>Programmes<small>Stay and entry together, only at places that joined</small></h2>{rows(programmes)}</> : null}{programmes.length && others.length ? <h2 className={css.kind}>Other events<small>Any stay near the venue</small></h2> : null}{others.length ? rows(others) : null}</>
             : <div className="rounded-lg border border-solid border-slate-200 bg-white px-5 py-8 text-center"><p className="m-0 text-[15px] font-semibold text-slate-900">No events to share yet</p><p className="m-0 mt-1 text-[13px] text-slate-600">Know a marathon, festival or conference guests travel for? Apply for its page.</p></div>}
         </section>
       ) : null}

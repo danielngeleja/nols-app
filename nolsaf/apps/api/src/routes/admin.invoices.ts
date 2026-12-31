@@ -3,6 +3,7 @@ import { prisma } from "@nolsaf/prisma";
 import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
 import { Prisma } from "@prisma/client";
 import { blockImpersonated, requireAuth, requireRole } from "../middleware/auth.js";
+import { settleOrder } from "../lib/eventEntries.js";
 import { confirmedCustomerPaymentForBooking } from "../services/payouts/eligibility.js";
 import { claimsWithTransfer } from "../lib/paymentDesk.js";
 import { invalidateOwnerReports } from "../lib/cache.js";
@@ -570,6 +571,7 @@ router.post("/:id/pay", async (req, res) => {
         paymentRef: paymentRef ?? inv.paymentRef ?? undefined,
       },
     });
+    await settleOrder(tx, id);
     await accrueMarketplaceSalesCommission(tx, paid.id).catch((error: any) => {
       console.warn("[sales commission] Admin invoice accrual deferred:", error?.message || String(error));
     });
@@ -830,7 +832,10 @@ router.post("/:id/mark-paid", blockImpersonated as RequestHandler, requireAdminF
           receiptQrPng: png,
         },
       });
-      if (result.count === 1) await recognizeInvoiceRevenue(tx, id, { priorStatus: inv.status });
+      if (result.count === 1) {
+        await settleOrder(tx, id);
+        await recognizeInvoiceRevenue(tx, id, { priorStatus: inv.status });
+      }
       return result;
     }, REVENUE_TX_OPTIONS);
     if (claimed.count === 0) {

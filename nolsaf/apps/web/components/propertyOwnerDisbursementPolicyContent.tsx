@@ -3,7 +3,7 @@
 import Link from "@/components/PolicyLink";
 import { TermsSection } from "./Terms";
 
-export const PROPERTY_OWNER_DISBURSEMENT_POLICY_LAST_UPDATED = "30 December 2026";
+export const PROPERTY_OWNER_DISBURSEMENT_POLICY_LAST_UPDATED = "31 December 2026";
 
 export const PROPERTY_OWNER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
   {
@@ -202,6 +202,31 @@ export const PROPERTY_OWNER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
         <p>
           <strong>4.7 Failed Disbursements</strong><br />
           If a disbursement fails due to incorrect payment information, closed accounts, or other payment method issues, NoLSAF will attempt to notify the Property Owner. The Property Owner must update their payment information promptly and complete verification. Failed disbursements may incur additional processing fees as outlined in section 6 (Fees and Deductions).
+        </p>
+        <p>
+          <strong>4.8 Payouts During a Sponsored Event Programme</strong><br />
+          NoLSAF may sell stays for an event together with a bank or mobile money sponsor. A Property Owner may choose to join such a programme with one or more properties. Joining is never required, and a property that has not joined is not affected by this section.
+        </p>
+        <p>
+          <strong>4.8.1 Acceptance:</strong> A property joins only when the Property Owner reads the terms written for that property and accepts them with a one-time code or a passkey. NoLSAF staff and sales partners cannot accept for a Property Owner. The accepted terms are kept and can be read again at any time.
+        </p>
+        <p>
+          <strong>4.8.2 Where Payouts Go:</strong> From the day of joining until the date written in the terms, every payout of that property goes to the Property Owner's own verified account with the event's sponsor. Payouts of the Property Owner's other properties, and the usual payout account, do not change. A property already paid through one event's sponsor stays with that sponsor until its date, even when it hosts another event.
+        </p>
+        <p>
+          <strong>4.8.3 Same Speed and Same Checks:</strong> Joining does not keep back any earnings and does not slow a payout. The schedules in section 5 and the account checks in sections 4.5.5 to 4.5.7 apply as usual, including the 72-hour wait for a new account or one that was no longer in use.
+        </p>
+        <p>
+          <strong>4.8.4 If the Route Stops Working:</strong> If payouts to the sponsor's accounts stop working for 24 hours, NoLSAF pays the Property Owner to another verified account.
+        </p>
+        <p>
+          <strong>4.8.5 Contribution:</strong> The Property Owner gives the percentage chosen in the terms, only from the owner's price of stays booked for the event on the event nights. It is shown separately from NoLSAF's commission.
+        </p>
+        <p>
+          <strong>4.8.6 Leaving and Ending:</strong> A Property Owner may leave at any time until tickets for the event open. After that, stays already sold are honoured first. Once the event is over, the payout route stays until the date in the terms and then ends by itself. It ends earlier if the event is cancelled, the property is sold or closed, NoLSAF's contract with the sponsor ends, or the sponsor's account keeps failing.
+        </p>
+        <p>
+          <strong>4.8.7 What the Sponsor Sees:</strong> The sponsor receives totals only. NoLSAF does not give the sponsor a Property Owner's name together with their earnings, their account number, or any guest's details.
         </p>
       </div>
     ),

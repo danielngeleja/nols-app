@@ -24,6 +24,12 @@ export function notificationDestination(meta: Record<string, unknown>): Destinat
       ? { href: `/owner/properties/events?tab=bookings&eventBooking=${ref}`, label: "View event booking" }
       : { href: "/owner/properties/events?tab=bookings", label: "View event bookings" };
   }
+  if (kind === "event_programme_invited") return { href: "/owner/programmes", label: "Answer now" };
+  if (kind === "event_programme_terms") return { href: "/owner/programmes", label: "Read the terms" };
+  if (kind === "event_programme_joined") return { href: "/owner/programmes", label: "See the event" };
+  if (kind === "event_rooms_short") return { href: "/owner/properties/availability", label: "Open my rooms" };
+  if (["event_route_ending", "event_route_fallback"].includes(kind)) return { href: "/owner/payouts/account", label: "Check my account" };
+  if (kind === "event_route_ended") return { href: "/owner/payouts", label: "Open My payouts" };
   if (kind === "event_guests_coming") return { href: "/owner/properties/availability", label: "Open my rooms" };
   if (kind.startsWith("long_stay_")) {
     const ref = typeof meta.tenancyRef === "string" ? meta.tenancyRef : "";

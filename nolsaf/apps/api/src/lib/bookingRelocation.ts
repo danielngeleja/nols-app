@@ -16,6 +16,7 @@ import { accommodationTotals, nightlyNetFor } from "./stayPrice.js";
 import { extractOwnerPayoutFromAccommodationGross, normalizeCommissionPercent, roundMoney } from "./accommodationPayout.js";
 import { alike, kmBetween, moveMoney, MOST_PLACES, stepsFrom, type MoveMoney } from "./movePolicy.js";
 import { recognizeInvoiceRevenue } from "./revenueRecognition.js";
+import { endContribution, entryMoney } from "./eventEntries.js";
 import { restateRevenue } from "./revenueLedger.js";
 import { monthlyPriorityRefusal } from "./longStay/leaseBlock.js";
 import { addedRideRef } from "./rideAddon.js";
@@ -141,10 +142,11 @@ type Stay = Prisma.BookingGetPayload<{ include: typeof stayInclude }>;
 export async function loadStay(db: Db, bookingId: number) {
   const b = await db.booking.findUnique({ where: { id: bookingId }, include: stayInclude });
   if (!b) throw new Conflict("Booking not found.");
-  const invoice = verifiedInvoice(b);
+  const invoice = verifiedInvoice(b, await entryMoney(bookingId, db));
   return { b, invoice, paid: new Prisma.Decimal(b.relocations?.[0]?.settlement?.agreedTotal ?? b.totalAmount) };
 }
-export function verifiedInvoice(b: Stay) {
+/** `entries`: event entries paid with the stay. They came in the same payment, and are not part of what is moved. */
+export function verifiedInvoice(b: Stay, entries = 0) {
   const r = b.nrmsReservation;
   if (
     !["CONFIRMED", "PENDING_CHECKIN", "NEW"].includes(b.status) ||
@@ -181,7 +183,7 @@ export function verifiedInvoice(b: Stay) {
     !b.totalAmount.gt(0) ||
     !inv.total.eq(b.totalAmount) ||
     events.some((e) => e.currency !== "TZS" || !e.amount.gt(0)) ||
-    !events.reduce((sum, e) => sum.plus(e.amount), new Prisma.Decimal(0)).eq(b.totalAmount)
+    !events.reduce((sum, e) => sum.plus(e.amount), new Prisma.Decimal(0)).eq(b.totalAmount.plus(entries))
   )
     throw new Conflict("A matching, provider-confirmed payment in TZS is required. Check payment reconciliation.");
   return inv;
@@ -886,6 +888,8 @@ export async function changeCase(
           recordedBy: actor,
         },
       });
+      // The new owner promised the event nothing. The runners' entries stay good.
+      await endContribution(db, bookingId, `Guest moved to another place (case ${c.id})`);
       await restateRevenue(db, {
         original: { stream: "ACCOMMODATION", sourceType: "INVOICE", sourceId: c.invoiceId },
         sourceType: "STAY_MOVE",

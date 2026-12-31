@@ -84,7 +84,7 @@ export function whatWentWrong(cause: any, fallback: string): string {
 }
 
 const FLAGS: Record<string, string> = {
-  RECENT_ACCOUNT_CHANGE: "The payout account just changed", RECENT_SIGN_IN_RESET: "Staff just reset this person's two-step sign-in", PAYEE_HAS_PRIOR_PAYOUT_ELSEWHERE: "Was paid on a different account before",
+  RECENT_ACCOUNT_CHANGE: "The payout account just changed", RECENT_SIGN_IN_RESET: "Staff just reset this person's two-step sign-in", PAYEE_HAS_PRIOR_PAYOUT_ELSEWHERE: "Was paid on a different account before", AGREED_EVENT_ACCOUNT: "The owner agreed to this account for an event",
   FIRST_PAYOUT_TO_BENEFICIARY: "First payout to this account", AMOUNT_ABOVE_NORMAL_RANGE: "Far above this payee's usual amount", ACCOUNT_SHARED_ACROSS_PARTNERS: "Another partner uses the same account",
   AFTER_HOURS_APPROVAL: "Approved after hours", REPEATED_RECENT_FAILURES: "Recent payouts to this account failed", AMOUNT_AT_REVIEW_THRESHOLD: "At or above the review amount", PAYEE_DAILY_CAP_EXCEEDED: "Over the payee's daily limit",
 };

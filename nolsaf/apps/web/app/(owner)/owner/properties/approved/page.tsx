@@ -6,7 +6,7 @@ import Link from "next/link";
 import apiClient from "@/lib/apiClient";
 import { ownerPropertyRefOrId, useOwnerPropertyHref } from "@/lib/ownerPropertyRefs";
 import OwnerPropertyView from "@/components/owner-property/OwnerPropertyView";
-import { ArrowUpRight, BedDouble, Building2, CalendarCheck, CalendarRange, Eye, ImageIcon, Moon, MoreHorizontal, PartyPopper, Pencil, Plus, QrCode, Search, Star, Trees } from "lucide-react";
+import { ArrowUpRight, BedDouble, Building2, CalendarCheck, CalendarRange, Eye, ImageIcon, Moon, MoreHorizontal, HandHeart, PartyPopper, Pencil, Plus, QrCode, Search, Star, Trees } from "lucide-react";
 import PageProblem from "@/components/ui/PageProblem";
 import { plural } from "@/components/owner/lineDays";
 import shared from "@/components/owner/owner-stay.module.css";
@@ -116,6 +116,8 @@ export default function ApprovedProps() {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"all" | "nightly" | "monthly">("all");
   const [problem, setProblem] = useState<unknown>(null);
+  /** Which places are in a sponsored event, and what each gives there. */
+  const [events, setEvents] = useState<Map<number, { title: string; percent: number }>>(new Map());
 
   function normalizeItems(payload: any): any[] {
     if (Array.isArray(payload)) return payload;
@@ -155,6 +157,9 @@ export default function ApprovedProps() {
     api.get<{ properties?: Rating[] }>("/api/owner/reviews")
       .then((r) => { if (mounted) setRatings(new Map((r.data?.properties ?? []).map((p) => [p.id, p]))); })
       .catch(() => { if (mounted) setRatings(null); });
+    api.get<{ joined?: Array<{ propertyId: number; title: string; percent: number }> }>("/api/owner/programmes/joined")
+      .then((r) => { if (mounted) setEvents(new Map((r.data?.joined ?? []).map((j) => [j.propertyId, j]))); })
+      .catch(() => { /* The mark is only a reminder. */ });
     }, 100);
 
     return () => {
@@ -296,6 +301,7 @@ export default function ApprovedProps() {
                     ? <li><CalendarCheck aria-hidden />{least ? `${least}-month minimum` : "Whole home"}</li>
                     : <><li><CalendarCheck aria-hidden />{plural(booked, "booking", "bookings")}</li>{roomsSpec.length > 0 && <li className={css.rooms}><BedDouble aria-hidden />{plural(roomsSpec.length, "room type", "room types")}</li>}</>}
                   {property.tourismSite?.name && <li className={css.wild} title={`${property.parkPlacement === "INSIDE" ? "Inside" : "Near"} ${property.tourismSite.name}`}><Trees aria-hidden /><span>{property.tourismSite.name}</span></li>}
+                  {events.has(property.id) && <li className={css.hosting}><Link href="/owner/programmes" title={`In ${events.get(property.id)!.title}`}><HandHeart aria-hidden /><span>In {events.get(property.id)!.title}, {events.get(property.id)!.percent}%</span></Link></li>}
                 </ul>
                 <div className={css.acts}>
                   <button type="button" onClick={() => setSelectedPropertyId(property.id)}><Eye aria-hidden />Preview</button>

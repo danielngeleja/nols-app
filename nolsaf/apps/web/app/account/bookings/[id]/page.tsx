@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, BedDouble, CalendarCheck, Check, Copy, FileText, Home, KeyRound, Mail, MapPin, Navigation, Phone, RotateCcw } from "lucide-react";
+import { ArrowLeft, ArrowRight, BedDouble, CalendarCheck, Check, Copy, FileText, Home, KeyRound, Mail, MapPin, Navigation, Phone, RotateCcw, Ticket } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import PreferencesPrompt from "@/app/account/karibu/PreferencesPrompt";
 import RateStayCard, { type StayReviewInfo } from "@/components/account/RateStayCard";
@@ -36,6 +36,7 @@ type BookingDetail = {
   propertySlug?: string | null;
   /** Set when NoLSAF moved this stay here from another place. */
   movedFrom?: { title: string; at: string | null; back?: number; backSent?: boolean } | null;
+  event?: { title: string; entries: number; amount: number; tickets: string | null } | null;
   createdAt: string;
   property: {
     id: number;
@@ -136,6 +137,12 @@ export default function BookingDetailPage() {
               <p><s>{booking.movedFrom.title}</s><ArrowRight aria-label="moved to" /><b>{property.title}</b></p>
               <p>NoLSAF moved your stay{booking.movedFrom.at ? ` on ${said(booking.movedFrom.at, { day: "numeric", month: "long" })}` : ""}. Same dates, and nothing more to pay.{codeWorks ? " Your old code no longer works." : ""}</p>
               {booking.movedFrom.back ? <p><b>TZS {Math.round(booking.movedFrom.back).toLocaleString("en-US")} {booking.movedFrom.backSent ? "was sent back to you" : "is coming back to you"}</b>, because your new place costs less.</p> : null}
+            </section>
+          ) : null}
+
+          {booking.event?.tickets ? (
+            <section className={shared.card}>
+              <div className={css.line}><Ticket aria-hidden /><div><b>{booking.event.title}</b><span>{many(booking.event.entries, "ticket")}, one for each runner</span></div><Link className={shared.go} href={booking.event.tickets}>Open tickets</Link></div>
             </section>
           ) : null}
 

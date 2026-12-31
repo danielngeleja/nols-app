@@ -20,14 +20,16 @@ import { asyncHandler } from "../middleware/errorHandler.js";
 import { limitOwnerPayoutRead } from "../middleware/rateLimit.js";
 import { requestDisbursement, PayoutStateError } from "../services/payouts/ledger.js";
 import { PayoutIneligibleError } from "../services/payouts/eligibility.js";
-import { ownerPayoutStage, payoutReleaseEnabled } from "../services/payouts/release.js";
-import { confirmWithdrawal, WithdrawalError } from "../services/payouts/withdrawal.js";
+import { ownerPayoutStage, payoutReleaseEnabled, verifiedPayoutAccounts } from "../services/payouts/release.js";
+import { accountWaitsUntil, type PayoutTargets, payoutTargets } from "../services/payouts/route.js";
+import { confirmWithdrawal, maskDestination, WithdrawalError } from "../services/payouts/withdrawal.js";
 import { confirmAmountWithdrawal, startAmountWithdrawal } from "../services/payouts/partialWithdrawal.js";
 import { OwnerWithdrawalLimitError, ownerWithdrawalAllowance } from "../services/payouts/ownerWithdrawalLimit.js";
 import { openRecoveryTotal } from "../services/payouts/recovery.js";
 import { recentOwnerWithdrawals } from "../services/payouts/ownerWithdrawalView.js";
 import { destinationChangeAnchor, loadPayoutSafeguards } from "../services/payouts/riskScoring.js";
 import { customerBookingReference, ownerInvoiceReference } from "../lib/customerBookingReference.js";
+import { payoutAccountRef } from "../lib/salesReference.js";
 import { requireOwnerStrongSession } from "../lib/ownerMfaPolicy.js";
 
 /**
@@ -69,10 +71,14 @@ router.get(
     // now, including an owner's first account, which never waits.
     const active = accounts.find((a) => a.isActive && a.isVerified && a.isDefault) ?? accounts.find((a) => a.isActive && a.isVerified);
     const anchor = active ? await destinationChangeAnchor(active) : null;
+    // Accounts agreed for a sponsored event. They cannot be removed while their place is paid there.
+    const targets = await payoutTargets(req.user!.id, null), eventAccounts = [...new Set([...targets.routes.values()].map((r) => r.account.id))];
+    const homes = eventAccounts.length ? await prisma.property.findMany({ where: { id: { in: [...targets.routes.keys()] } }, select: { id: true, title: true } }) : [];
     const usableFrom = anchor ? new Date(anchor.getTime() + recentChangeHours * 60 * 60 * 1000) : null;
     res.json({
       ok: true,
       accounts,
+      events: eventAccounts.map((id) => ({ id, places: [...targets.routes.values()].filter((r) => r.account.id === id).map((r) => ({ title: homes.find((h) => h.id === r.propertyId)?.title || "Your place", event: r.event, until: r.until })) })),
       securityWaitingHours: recentChangeHours,
       activeUsableFrom: usableFrom && usableFrom.getTime() > Date.now() ? usableFrom.toISOString() : null,
     });
@@ -131,7 +137,7 @@ const confirmWithdrawalSchema = z
   })
   .strict()
   .refine((body) => Boolean(body.code) !== Boolean(body.passkey));
-const startWithdrawalSchema = z.object({ amount: z.number().int().positive() }).strict();
+const startWithdrawalSchema = z.object({ amount: z.number().int().positive(), balance: z.string().max(80).optional() }).strict();
 
 function sendWithdrawalError(res: Response, err: unknown): boolean {
   if (err instanceof OwnerWithdrawalLimitError) {
@@ -159,7 +165,7 @@ router.post(
       return;
     }
     try {
-      res.json({ ok: true, ...(await startAmountWithdrawal(req.user!.id, body.data.amount)) });
+      res.json({ ok: true, ...(await startAmountWithdrawal(req.user!.id, body.data.amount, new Date(), body.data.balance)) });
     } catch (err) {
       if (!sendWithdrawalError(res, err)) throw err;
     }
@@ -199,6 +205,21 @@ router.post(
   })
 );
 
+/** Every account money goes to now, the usual one first, with the places and the event behind the others. */
+async function balancesOf(targets: PayoutTargets, ready: Map<number, number>) {
+  const routes = [...targets.routes.values()], now = new Date();
+  const titles = new Map<number, string>((routes.length ? await prisma.property.findMany({ where: { id: { in: routes.map((r) => r.propertyId) } }, select: { id: true, title: true } }) : []).map((p) => [p.id, p.title || "Your place"]));
+  const accounts = [...new Map([...(targets.usual ? [targets.usual] : []), ...routes.map((r) => r.account)].map((a) => [a.id, a])).values()];
+  return Promise.all(accounts.map(async (account) => {
+    const mine = routes.filter((r) => r.account.id === account.id), usual = account.id === targets.usual?.id;
+    return {
+      key: payoutAccountRef(account.id), kind: usual ? "USUAL" as const : "EVENT" as const, ready: Math.round((ready.get(account.id) ?? 0) * 100) / 100,
+      destination: maskDestination(account.provider, account.accountNumber), holder: account.accountName, waitsUntil: (await accountWaitsUntil(account, now))?.toISOString() ?? null,
+      places: mine.map((r) => ({ title: titles.get(r.propertyId) ?? "Your place", event: r.event, sponsor: r.sponsor, until: r.until, resting: r.fallback && Boolean(targets.usual) })),
+    };
+  }));
+}
+
 /**
  * GET /owner/payouts/releases — the date lock on this owner's payouts:
  * what is unlocking (with the unlock time), available, on hold (with the
@@ -224,7 +245,7 @@ router.get(
       withdrawalsPaused = error.message;
     }
     const include = {
-      booking: { select: { checkIn: true, checkOut: true, guestName: true, property: { select: { title: true } } } },
+      booking: { select: { checkIn: true, checkOut: true, guestName: true, propertyId: true, property: { select: { title: true } } } },
       withdrawalJobs: { orderBy: { id: "desc" as const }, take: 1, select: { status: true } },
     };
     const [open, finished] = await Promise.all([
@@ -263,9 +284,17 @@ router.get(
       ...(allocationsByRelease.get(allocation.releaseId) ?? []), allocation,
     ]);
 
+    const targets = await payoutTargets(req.user!.id, (await verifiedPayoutAccounts(req.user!.id))[0]);
+    // What a place's payouts are ready for: a release still to be paid goes to the account the place has today.
+    const readyFor = new Map<number, number>();
+    const readyOf = (r: (typeof rows)[number]) => r.status !== "AVAILABLE" ? 0 : Math.max(0, Math.round((Number(claimById.get(r.sourceId)?.netPayable ?? 0) - (allocationsByRelease.get(r.id) ?? []).reduce((sum, part) => sum + Number(part.grossAmount), 0)) * 100) / 100);
+    for (const r of rows) { const to = targets.of(r.booking.propertyId); if (to) readyFor.set(to.id, (readyFor.get(to.id) ?? 0) + readyOf(r)); }
+
     res.json({
       ok: true,
       enabled: true,
+      // One balance an account. More than one only while a place hosts a sponsored event.
+      balances: await balancesOf(targets, readyFor),
       // Still owed from earlier refunds or chargebacks; taken from the next withdrawal.
       recoveryDue: await openRecoveryTotal(req.user!.id),
       dailyLimit: dailyAllowance.limit,
@@ -295,6 +324,7 @@ router.get(
           bookingReference: customerBookingReference(r.bookingId),
           invoiceReference: ownerInvoiceReference(r.sourceId),
           propertyTitle: r.booking.property?.title ?? null,
+          balance: OPEN_RELEASES.includes(r.status) ? (() => { const to = targets.of(r.booking.propertyId); return to ? payoutAccountRef(to.id) : null; })() : null,
           guestName: r.booking.guestName ?? null,
           checkIn: r.booking.checkIn,
           checkOut: r.booking.checkOut,

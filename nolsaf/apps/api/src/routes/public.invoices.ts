@@ -4,6 +4,7 @@ import { prisma } from "@nolsaf/prisma";
 import { z } from "zod";
 import { rateLimitWithRedis as rateLimit } from "../lib/redisRateLimitStore.js";
 import { verifyWithAnyPublicLinkSecret } from "../lib/publicLinkSecrets.js";
+import { orderOf } from "../lib/eventEntries.js";
 import { makeQR } from "../lib/qr.js";
 import { signPublicInvoiceAccessToken, verifyPublicInvoiceAccessToken } from "../lib/publicInvoiceAccess.js";
 import { computeDraftBookingAvailability, unavailableDraftPaymentResponse } from "../lib/draftBookingAvailability.js";
@@ -447,7 +448,11 @@ router.post("/from-booking", publicInvoiceLimiter, async (req: Request, res: Res
     // Split commission (NoLSAF revenue) out of the accommodation gross amount the guest pays.
     // Guest pays the published price (base + commission); owner receives the extracted base (transport excluded).
     const commissionPercent = await getEffectiveCommissionPercent({ propertyServices: (booking.property as any).services });
-    const { ownerNet, commissionAmount } = extractCommissionFromAccommodation(accommodationSubtotal, commissionPercent);
+    // A stay for a sponsored event had its money worked out when it was booked.
+    const order = await orderOf(booking.id);
+    const { ownerNet, commissionAmount } = order
+      ? { ownerNet: Number(order.ownerNet), commissionAmount: Math.max(0, Math.round((accommodationSubtotal - Number(order.stayNet)) * 100) / 100) }
+      : extractCommissionFromAccommodation(accommodationSubtotal, commissionPercent);
 
     // Customer pays exactly what the booking recorded (accommodation + transport).
     // Commission is extracted from the accommodation amount for reporting/payout.
@@ -594,7 +599,7 @@ router.post("/from-booking", publicInvoiceLimiter, async (req: Request, res: Res
       accessToken: signPublicInvoiceAccessToken(result.invoiceId, booking.id),
       paymentRef: invoice?.paymentRef,
       status: invoice?.status,
-      totalAmount: effectiveTotalAmount,
+      totalAmount: effectiveTotalAmount + Number(order?.entryAmount ?? 0),
       currency: booking.property.currency || "TZS",
       booking: {
         id: booking.id,
@@ -751,6 +756,9 @@ router.get("/:id", publicInvoiceReadLimiter, async (req: Request, res: Response)
     const taxAmount = taxPercent > 0 ? (accommodationSubtotal * taxPercent) / 100 : 0;
     const subtotal = accommodationSubtotal + taxAmount + transportFare;
     const discount = 0;
+    // Entries bought with the stay: paid together, never part of the stay's own total.
+    const order = await orderOf(invoice.booking.id), entries = Number(order?.entryAmount ?? 0);
+    const programme = order ? await (prisma as any).eventProgramme.findUnique({ where: { id: order.programmeId }, select: { title: true } }) : null;
 
     const qrPayload = buildReceiptQrPayload(invoice);
     let receiptQrDataUrl: string | null = null;
@@ -771,7 +779,12 @@ router.get("/:id", publicInvoiceReadLimiter, async (req: Request, res: Response)
       status: invoice.status,
       paidAt: invoice.paidAt || null,
       paymentMethod: (invoice as any).paymentMethod || null,
-      totalAmount: totalAmount,
+      totalAmount: totalAmount + entries,
+      event: order ? {
+        title: programme?.title ?? "the event", entries: order.entries, fee: Number(order.entryFee), amount: entries, state: order.state, heldUntil: order.heldUntil,
+        // The link opens the tickets, so it is given only once they are paid.
+        tickets: order.entries && ["PAID", "FULL"].includes(order.state) ? `/public/entries/${order.publicKey}` : null,
+      } : null,
       currency: invoice.booking.property.currency || "TZS",
       booking: {
         id: invoice.booking.id,
@@ -806,8 +819,9 @@ router.get("/:id", publicInvoiceReadLimiter, async (req: Request, res: Response)
         discount: discount,
         transportFare: transportFare,
         commission: commission,
-        subtotal: subtotal,
-        total: totalAmount,
+        eventEntries: entries,
+        subtotal: subtotal + entries,
+        total: totalAmount + entries,
       },
     });
   } catch (error: any) {

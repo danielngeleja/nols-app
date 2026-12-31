@@ -10,7 +10,7 @@ import { adminRecordReferenceOrNull } from "./adminRecordReference.js";
 import { eventTablesMissing } from "./salesEventCredit.js";
 import { countryOpen, placesOf, type EventPlace } from "./salesEventPlaces.js";
 import { PLACES_WANTED, comingNear, goalsOf, type PlacesWanted } from "./salesEventPlacesWanted.js";
-import { EVENT_RADIUS, defaultStayDates, eventEnded, isoDay, roomsOpenOn, sameEvent, staysNearPlace, todayEat } from "./salesEvents.js";
+import { EVENT_RADIUS, defaultStayDates, eventEnded, isProgramme, isoDay, roomsOpenOn, sameEvent, staysNearPlace, todayEat } from "./salesEvents.js";
 
 export const ASK_ACTION = "SALES_EVENT_ASK";
 /** Rooms are read for this many of the nearest stays of a city. */
@@ -197,7 +197,7 @@ export async function readEventNeeds(db: any, now = new Date()) {
     }));
   }
   return {
-    coverage, rooms, asked, wanted, needs: eventNeeds(events, places, coverage, rooms, asks, now, groups),
+    coverage, rooms, asked, wanted, needs: eventNeeds(events.filter((e: any) => !isProgramme(e)), places, coverage, rooms, asks, now, groups),
     groups: Object.fromEntries(events.filter((e: any) => groups.has(e.id)).map((e: any) => [e.publicKey, groups.get(e.id)!])) as Record<string, GroupAsk[]>,
   };
 }
@@ -207,7 +207,7 @@ export type OwnerNear = { propertyId: number; ownerId: number; title: string; ar
 /** Approved nightly stays around a city, also past the event's distance, for asking their owners. */
 export async function ownersNear(db: any, event: any, place: EventPlace, now = new Date()): Promise<OwnerNear[]> {
   const reach = Number(place.radiusKm) || EVENT_RADIUS.default;
-  const near = (await staysNearPlace(db, { ...place, radiusKm: EVENT_RADIUS.max })).sort((a, b) => a.km - b.km);
+  const near = (await staysNearPlace(db, { ...place, radiusKm: EVENT_RADIUS.max }, { everyone: true })).sort((a, b) => a.km - b.km);
   if (!near.length) return [];
   const nights = defaultStayDates(event, place, now);
   const [owners, asks, left] = await Promise.all([

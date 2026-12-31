@@ -36,6 +36,7 @@ export const EXPENSE_CATEGORIES = [
   { key: "HOSTING", label: "Hosting and software", kind: "OPERATING" },
   { key: "STAFF", label: "Staff", kind: "OPERATING" },
   { key: "MARKETING", label: "Marketing", kind: "OPERATING" },
+  { key: "COMMUNITY", label: "Given to the community", kind: "OPERATING" },
   { key: "OTHER", label: "Other running costs", kind: "OPERATING" },
 ] as const;
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number]["key"];

@@ -9,6 +9,7 @@ import { signPublicInvoiceAccessToken } from "../lib/publicInvoiceAccess.js";
 import { computeDraftBookingAvailability } from "../lib/draftBookingAvailability.js";
 import { buildPropertySlug } from "../lib/publicPropertyDto.js";
 import { mapPropertyLifecycle } from "../lib/serviceLifecycle.js";
+import { eventsOf } from "../lib/eventEntries.js";
 import { paymentReportEligibility } from "../lib/bookingPaymentCaseEligibility.js";
 import { bookingPaymentOutcome, PROVIDER_FAILED_STATUSES } from "../lib/bookingPaymentAttempt.js";
 import {
@@ -314,6 +315,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
     const moves = await movedFrom(bookings.map((b) => b.id));
     // Stays being moved right now, so the list can point at the one that needs an answer.
     const moving = new Set((await prisma.bookingRelocation.findMany({ where: { bookingId: { in: bookings.map((b) => b.id) }, active: true }, select: { bookingId: true } })).map((row) => row.bookingId));
+    const events = await eventsOf(bookings.map((b) => b.id));
     type BookingRow = (typeof bookings)[number];
     const bookingsWithValidity = await Promise.all(bookings.map(async (booking: BookingRow) => {
       const checkOut = new Date(booking.checkOut);
@@ -381,6 +383,7 @@ router.get("/", (async (req: AuthedRequest, res) => {
         property,
         movedFrom: moves.get(booking.id) ?? null,
         moving: moving.has(booking.id),
+        event: events.get(booking.id) ?? null,
         checkIn: booking.checkIn,
         checkOut: booking.checkOut,
         status: booking.status,
@@ -551,6 +554,7 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
       ...booking,
       bookingReference: customerBookingReference(booking.id),
       movedFrom: (await movedFrom([booking.id])).get(booking.id) ?? null,
+      event: (await eventsOf([booking.id])).get(booking.id) ?? null,
       photo: pickImages({ images: (booking.property as any)?.images, photos: (booking.property as any)?.photos, limit: 1 })[0] ?? null,
       propertySlug: buildPropertySlug(String(booking.property?.title || ""), (booking.property as any)?.nrmsBookingKey),
       // Same shape as the list: the stored count plus how the stay is sold.

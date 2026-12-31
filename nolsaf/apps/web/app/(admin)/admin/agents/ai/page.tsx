@@ -2,23 +2,12 @@
 
 import { OperatorSupportContext, type OperatorSupportDetails } from "@/components/admin/OperatorSupportContext";
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
-import {
-  MessageSquare,
-  User,
-  Mail,
-  Phone,
-  Clock,
-  CheckCircle,
-  ChevronRight,
-  Search,
-  X,
-  AlertCircle,
-  Globe,
-  Loader2,
-  RefreshCw,
-} from "lucide-react";
+import { MessageSquare, User, Mail, Phone, Clock, CheckCircle, ChevronRight, Search, X, AlertCircle, Globe, House, RefreshCw } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import { renderWithMentions, stripMentions } from "@/lib/twigaMentions";
+import { stripMentions } from "@/lib/twigaMentions";
+import ChatWindow from "@/components/twiga-desk/ChatWindow";
+import { homeRequestLine, readHomeRequest } from "@/lib/homeRequest";
+import type { HomeBooked, HomeStage, HomeTrip } from "@/lib/homeSearch";
 import {
   AreaChart,
   Area,
@@ -52,19 +41,6 @@ function showToast(type: "success" | "error" | "info" | "warning", title: string
       })
     );
   }
-}
-
-/** Dates in East Africa Time, the zone every NoLSAF agent works in. */
-function fmtEAT(value: string | Date | null | undefined, opts: { dateOnly?: boolean; timeOnly?: boolean } = {}): string | null {
-  if (!value) return null;
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return null;
-  const zone = "Africa/Dar_es_Salaam";
-  const date = d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: zone });
-  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: zone });
-  if (opts.dateOnly) return date;
-  if (opts.timeOnly) return time;
-  return `${date}, ${time}`;
 }
 
 /**
@@ -118,6 +94,9 @@ type Conversation = {
   status?: "BOT" | "AWAITING_AGENT" | "AGENT_ACTIVE" | "RESOLVED";
   assignedToId?: number | null;
   handoffReason?: string | null;
+  /** The home this visitor asked us to find, when that is why the chat came to us. */
+  homeRequest?: string | null;
+  homeWith?: { name: string; stage: HomeStage } | null;
   handoffAt?: string | null;
   resolvedAt?: string | null;
   /** Read receipts: when the visitor last had the chat open. */
@@ -132,6 +111,7 @@ type Conversation = {
 
 type FullConversation = Conversation & {
   supportContext?: OperatorSupportDetails | null;
+  home?: { trip: HomeTrip | null; booked?: HomeBooked | null } | null;
   messages: Array<{
     id: number;
     role: "user" | "assistant" | "agent";
@@ -338,13 +318,13 @@ export default function AIAgentsPage() {
    * admin console. This is the whole point of the handoff: before it, a visitor
    * who asked for a person got a flag in a queue and no answer.
    */
-  const sendAgentReply = useCallback(async (id: number) => {
+  const sendAgentReply = useCallback(async (id: number, content: string) => {
     if (!isValidConversationId(id)) {
       showToast("error", "Invalid Conversation", "Invalid conversation ID provided");
       return;
     }
 
-    const body = agentReply.trim();
+    const body = content.trim();
     if (!body) {
       showToast("warning", "Reply Required", "Write a reply before sending");
       return;
@@ -373,7 +353,7 @@ export default function AIAgentsPage() {
     } finally {
       setSendingReply(false);
     }
-  }, [agentReply, loadConversationDetails, loadConversations]);
+  }, [loadConversationDetails, loadConversations]);
 
   const filteredConversations = conversations.filter((conv) => {
     if (!debouncedSearch) return true;
@@ -383,6 +363,7 @@ export default function AIAgentsPage() {
       conv.userEmail?.toLowerCase().includes(query) ||
       conv.userPhone?.toLowerCase().includes(query) ||
       conv.lastMessage?.toLowerCase().includes(query) ||
+      conv.homeRequest?.toLowerCase().includes(query) ||
       conv.sessionId.toLowerCase().includes(query)
     );
   });
@@ -483,8 +464,17 @@ export default function AIAgentsPage() {
         void loadConversationDetails(detail.conversationId);
       }
     };
+    // A partner answered about a home: the open chat shows it at once.
+    const onNews = (event: Event) => {
+      const { template, kind } = (event as CustomEvent<{ template?: string; kind?: string }>).detail ?? {};
+      if (!/^sales_home_(answered|word)$/.test(template ?? kind ?? "")) return;
+      void loadStats();
+      void loadConversations();
+      if (openIdRef.current) void loadConversationDetails(openIdRef.current);
+    };
     window.addEventListener("nols:twiga-activity", onActivity);
-    return () => window.removeEventListener("nols:twiga-activity", onActivity);
+    window.addEventListener("nols:admin-notification", onNews);
+    return () => { window.removeEventListener("nols:twiga-activity", onActivity); window.removeEventListener("nols:admin-notification", onNews); };
   }, [loadStats, loadConversations, loadConversationDetails]);
 
   /* ── conversation drawer ──────────────────────────────────────────────── */
@@ -504,7 +494,8 @@ export default function AIAgentsPage() {
   useEffect(() => {
     if (!viewingConversation) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeDetails();
+      // A pop-up over the chat closes first.
+      if (event.key === "Escape" && !document.querySelector("dialog[open]")) closeDetails();
     };
     window.addEventListener("keydown", onKey);
     const el = transcriptRef.current;
@@ -993,6 +984,7 @@ export default function AIAgentsPage() {
                     : conv.status === "RESOLVED"
                       ? { rule: "bg-emerald-500", chip: "bg-emerald-50 text-emerald-700 ring-emerald-200", label: "Resolved" }
                       : { rule: "bg-transparent", chip: "bg-neutral-100 text-neutral-600 ring-neutral-200", label: "Twiga only" };
+                const home = readHomeRequest(conv.homeRequest);
                 const initials = (conv.userName || "")
                   .split(" ")
                   .filter(Boolean)
@@ -1039,7 +1031,9 @@ export default function AIAgentsPage() {
 
                       <span className="min-w-0">
                         <span className="line-clamp-2 text-[12.5px] leading-snug text-neutral-700">
-                          {conv.lastMessage ? stripMentions(conv.lastMessage) : <span className="text-neutral-400">No messages</span>}
+                          {home ? (
+                            <><span className="mr-1.5 inline-flex items-center gap-1 whitespace-nowrap font-semibold text-[#02665e]"><House className="h-3.5 w-3.5" aria-hidden />Find a home</span>{homeRequestLine(home)}</>
+                          ) : conv.lastMessage ? stripMentions(conv.lastMessage) : <span className="text-neutral-400">No messages</span>}
                         </span>
                         <span className="mt-0.5 flex items-center gap-2 text-[11px] text-neutral-400">
                           <span className="inline-flex items-center gap-1">
@@ -1050,6 +1044,7 @@ export default function AIAgentsPage() {
                             <Globe className="h-3 w-3" />
                             {conv.language.toUpperCase()}
                           </span>
+                          {conv.homeWith ? <span className={`font-semibold ${conv.homeWith.stage === "FOUND" || conv.homeWith.stage === "NONE" ? "text-[#8a4526]" : "text-[#02665e]"}`}>{conv.homeWith.name.split(" ")[0]} {conv.homeWith.stage === "FOUND" ? "found a place" : conv.homeWith.stage === "NONE" ? "found nothing" : "is looking"}</span> : null}
                         </span>
                       </span>
 
@@ -1116,306 +1111,13 @@ export default function AIAgentsPage() {
           out of sight. */}
       {viewingConversation && (() => {
         const conv = viewingConversation;
-        const tone = conv.status === "AWAITING_AGENT"
-          ? { chip: "bg-amber-50 text-amber-800 ring-amber-200", label: "Waiting for agent" }
-          : conv.status === "AGENT_ACTIVE"
-            ? { chip: "bg-sky-50 text-sky-700 ring-sky-200", label: "Agent on it" }
-            : conv.status === "RESOLVED"
-              ? { chip: "bg-emerald-50 text-emerald-700 ring-emerald-200", label: "Resolved" }
-              : { chip: "bg-neutral-100 text-neutral-600 ring-neutral-200", label: "Twiga only" };
-        const isOpenThread = conv.status === "AWAITING_AGENT" || conv.status === "AGENT_ACTIVE";
-        const initials = (conv.userName || "")
-          .split(" ")
-          .filter(Boolean)
-          .map((n) => n[0])
-          .join("")
-          .toUpperCase()
-          .slice(0, 2);
-        const canReply = conv.status !== "RESOLVED";
-
-        const facts: Array<{ label: string; value: string | null }> = [
-          { label: "Started", value: fmtEAT(conv.createdAt) },
-          { label: "Last activity", value: fmtEAT(conv.lastMessageTime ?? conv.updatedAt) },
-          { label: "Messages", value: String(conv.messages.length) },
-          { label: "Language", value: LANGUAGE_NAMES[conv.language.toUpperCase()] ?? conv.language.toUpperCase() },
-          { label: "Handed over", value: conv.handoffAt ? fmtEAT(conv.handoffAt) : null },
-          { label: "Resolved", value: conv.resolvedAt ? fmtEAT(conv.resolvedAt) : null },
-          { label: "Account", value: conv.userId ? `User #${conv.userId}` : "Guest visitor" },
-        ];
-
-        let lastDay = "";
-
         return (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/50 p-3 backdrop-blur-[2px] sm:p-6"
-            onClick={closeDetails}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Conversation details"
-              onClick={(e) => e.stopPropagation()}
-              className="flex h-[min(760px,calc(100vh-24px))] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
-            >
-              {/* Header: who, how to reach them, where the case stands. */}
-              <div className="flex flex-shrink-0 items-center gap-3 border-0 border-b border-solid border-neutral-200 px-5 py-3.5">
-                <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-[#02665e]/10 text-[13px] font-bold text-[#02665e]">
-                  {initials || <User className="h-4 w-4" />}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="truncate text-[15px] font-bold text-neutral-900">{conv.userName || "Anonymous visitor"}</h2>
-                    <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset ${tone.chip}`}>
-                      {tone.label}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-neutral-500">
-                    {conv.userEmail && (
-                      <a href={`mailto:${conv.userEmail}`} className="inline-flex items-center gap-1 text-neutral-500 no-underline hover:text-[#02665e]">
-                        <Mail className="h-3 w-3" />
-                        {conv.userEmail}
-                      </a>
-                    )}
-                    {conv.userPhone && (
-                      <a href={`tel:${conv.userPhone}`} className="inline-flex items-center gap-1 text-neutral-500 no-underline hover:text-[#02665e]">
-                        <Phone className="h-3 w-3" />
-                        {conv.userPhone}
-                      </a>
-                    )}
-                    {!conv.userEmail && !conv.userPhone && <span className="text-neutral-400">No contact details left</span>}
-                  </div>
-                  <p className="m-0 mt-0.5 text-[11.5px] text-amber-800">{conv.userId ? "Signed in is not proof of who they are." : "This visitor is not signed in."} Check before changing an account.</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeDetails}
-                  aria-label="Close conversation"
-                  title="Close (Esc)"
-                  className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg border-0 bg-transparent text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-800"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              {loadingConversationDetails ? (
-                <div className="flex flex-1 items-center justify-center">
-                  <Loader2 className="h-5 w-5 animate-spin text-[#02665e]" />
-                </div>
-              ) : conversationDetailsError ? (
-                <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-                  <AlertCircle className="h-6 w-6 text-rose-600" />
-                  <p className="text-[13px] font-semibold text-neutral-800">This conversation could not be loaded</p>
-                  <p className="text-[12px] text-neutral-500">{conversationDetailsError}</p>
-                  <button
-                    type="button"
-                    onClick={() => loadConversationDetails(conv.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border-0 bg-[#02665e] px-3 py-1.5 text-[12px] font-semibold text-white"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Retry
-                  </button>
-                </div>
-              ) : (
-                <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-                  {/* ── Left: transcript + reply ── */}
-                  <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-neutral-50">
-                    <div ref={transcriptRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto px-5 py-4">
-                      {conv.messages.length === 0 && (
-                        <p className="py-10 text-center text-[12px] text-neutral-400">No messages in this conversation.</p>
-                      )}
-                      {conv.messages.map((msg) => {
-                        const day = fmtEAT(msg.timestamp, { dateOnly: true }) ?? "";
-                        const showDay = day !== lastDay;
-                        lastDay = day;
-                        const mine = msg.role === "user";
-                        const agent = msg.role === "agent";
-                        return (
-                          <div key={msg.id}>
-                            {showDay && (
-                              <div className="my-3 flex items-center gap-3">
-                                <span className="h-px flex-1 bg-neutral-200" />
-                                <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-neutral-400">{day}</span>
-                                <span className="h-px flex-1 bg-neutral-200" />
-                              </div>
-                            )}
-                            <div className={`flex ${mine ? "justify-start" : "justify-end"}`}>
-                              <div className={`max-w-[80%] ${mine ? "" : "text-right"}`}>
-                                <p className="mb-0.5 px-1 text-[10.5px] text-neutral-400">
-                                  <span className={`font-semibold ${agent ? "text-amber-700" : mine ? "text-neutral-600" : "text-[#02665e]"}`}>
-                                    {mine ? conv.userName || "Visitor" : agent ? "NoLSAF Support" : "Twiga"}
-                                  </span>
-                                  {" · "}
-                                  {fmtEAT(msg.timestamp, { timeOnly: true })}
-                                </p>
-                                <div
-                                  className={`whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-left text-[13px] leading-relaxed ${
-                                    mine
-                                      ? "rounded-tl-md border border-solid border-neutral-200 bg-white text-neutral-800"
-                                      : agent
-                                        ? "rounded-tr-md bg-amber-100 text-amber-950"
-                                        : "rounded-tr-md bg-[#02665e] text-white"
-                                  }`}
-                                >
-                                  {/* Tagged stays and regions open in a new tab so the reply draft survives. */}
-                                  {renderWithMentions(msg.content, mine || agent ? "light" : "onBrand", true)}
-                                </div>
-                                {/* Did the visitor see this reply? Read from the widget's receipt. */}
-                                {agent && (
-                                  <p className="mt-0.5 px-1 text-[10.5px] font-medium text-neutral-400">
-                                    {conv.visitorLastReadAt && new Date(conv.visitorLastReadAt).getTime() >= new Date(msg.timestamp).getTime() ? (
-                                      <span className="text-sky-600">Seen by visitor</span>
-                                    ) : (
-                                      "Delivered, not seen yet"
-                                    )}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Reply composer, docked under the transcript it answers. */}
-                    <div className="flex-shrink-0 border-0 border-t border-solid border-neutral-200 bg-white px-4 py-3">
-                      {canReply ? (
-                        <>
-                          <div className="rounded-xl border border-solid border-neutral-200 bg-white transition focus-within:border-[#02665e] focus-within:ring-2 focus-within:ring-[#02665e]/10">
-                            <textarea
-                              value={agentReply}
-                              onChange={(e) => {
-                                if (e.target.value.length <= 5000) setAgentReply(e.target.value);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && agentReply.trim() && !sendingReply) {
-                                  e.preventDefault();
-                                  sendAgentReply(conv.id);
-                                }
-                              }}
-                              placeholder={`Reply to ${conv.userName?.split(" ")[0] || "the visitor"}`}
-                              rows={2}
-                              className="box-border block w-full resize-none rounded-xl border-0 bg-transparent px-3.5 py-2.5 font-[inherit] text-[13px] leading-relaxed text-neutral-800 outline-none placeholder:text-neutral-400"
-                            />
-                            <div className="flex items-center justify-between gap-3 px-3 pb-2">
-                              <span className="text-[11px] text-neutral-400">
-                                {conv.supportContext ? "Sent to the operator’s app inbox · Ctrl + Enter to send" : "Shows in their chat as NoLSAF Support · Ctrl + Enter to send"}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => sendAgentReply(conv.id)}
-                                disabled={sendingReply || !agentReply.trim()}
-                                className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-lg border-0 bg-[#02665e] px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-[#014f49] disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-400"
-                              >
-                                {sendingReply ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                                {sendingReply ? "Sending" : "Send reply"}
-                              </button>
-                            </div>
-                          </div>
-                        </>
-                      ) : (
-                        <p className="py-1 text-center text-[12px] text-neutral-500">This conversation is resolved. The visitor starts a new one to talk again.</p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* ── Right: facts + internal close-out ── */}
-                  <aside className="flex min-h-0 w-full flex-shrink-0 flex-col overflow-y-auto border-0 border-t border-solid border-neutral-200 bg-white md:w-[300px] md:border-l md:border-t-0">
-                    {conv.supportContext ? <OperatorSupportContext key={conv.id} context={conv.supportContext} conversationId={conv.id} onChanged={()=>{void loadConversationDetails(conv.id);void loadConversations();}}/> : null}
-                    <div className="px-5 py-4">
-                      <p className="text-[10px] font-bold uppercase tracking-[0.1em] text-neutral-500">Details</p>
-                      <dl className="mt-2.5 space-y-2">
-                        {facts
-                          .filter((f) => f.value)
-                          .map((f) => (
-                            <div key={f.label} className="flex items-baseline justify-between gap-3 text-[12px]">
-                              <dt className="text-neutral-500">{f.label}</dt>
-                              <dd className="m-0 text-right font-medium text-neutral-900">{f.value}</dd>
-                            </div>
-                          ))}
-                      </dl>
-                      {conv.handoffReason && (
-                        <div className="mt-3 rounded-lg bg-amber-50 px-3 py-2">
-                          <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-amber-700">Why it was handed over</p>
-                          <p className="mt-0.5 text-[12px] leading-snug text-amber-950">{conv.handoffReason}</p>
-                        </div>
-                      )}
-                      <p className="mt-3 truncate font-mono text-[10.5px] text-neutral-400" title={conv.sessionId}>
-                        {conv.sessionId}
-                      </p>
-                    </div>
-
-                    <div className="mt-auto border-0 border-t border-solid border-neutral-200 px-5 py-4">
-                      {isOpenThread ? (
-                        <>
-                          <p className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#02665e]">Resolve</p>
-                          <p className="mt-1 text-[12px] leading-snug text-neutral-500">
-                            Notes are internal and optional. Quiet chats resolve on their own after 12 hours.
-                          </p>
-                          <textarea
-                            value={followUpNotes}
-                            onChange={(e) => {
-                              if (e.target.value.length <= 2000) setFollowUpNotes(e.target.value);
-                            }}
-                            placeholder="Called the guest, rebooked for 14 Oct"
-                            maxLength={2000}
-                            rows={4}
-                            className="mt-2.5 box-border block w-full resize-none rounded-lg border border-solid border-neutral-200 bg-neutral-50 px-3 py-2 font-[inherit] text-[12.5px] leading-relaxed text-neutral-800 outline-none transition placeholder:text-neutral-400 focus:border-[#02665e] focus:bg-white focus:ring-2 focus:ring-[#02665e]/10"
-                          />
-                          <div className="mt-2 flex items-center justify-between gap-2">
-                            <span className="text-[11px] tabular-nums text-neutral-400">{followUpNotes.length}/2000</span>
-                            <button
-                              type="button"
-                              onClick={() => markAsFollowedUp(conv.id)}
-                              disabled={markingFollowUp}
-                              className="inline-flex items-center gap-1.5 rounded-lg border-0 bg-emerald-600 px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-neutral-200 disabled:text-neutral-400"
-                            >
-                              {markingFollowUp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle className="h-3.5 w-3.5" />}
-                              Resolve chat
-                            </button>
-                          </div>
-                        </>
-                      ) : conv.status === "RESOLVED" || conv.followUpNotes ? (
-                        <>
-                          <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.1em] text-emerald-700">
-                            <CheckCircle className="h-3 w-3" />
-                            Resolved
-                          </p>
-                          {/* An agent's resolve stamps followedUpAt and resolvedAt together; the quiet-hours worker stamps only resolvedAt. */}
-                          {conv.followedUpBy && (!conv.resolvedAt || (conv.followedUpAt && Math.abs(new Date(conv.resolvedAt).getTime() - new Date(conv.followedUpAt).getTime()) < 5000)) ? (
-                            <div className="mt-2 flex items-center gap-2.5 rounded-lg border border-solid border-neutral-200 bg-white px-2.5 py-2">
-                              <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-emerald-50 text-[11px] font-bold text-emerald-700" aria-hidden>
-                                {(conv.followedUpByName || "A").trim().charAt(0).toUpperCase()}
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block truncate text-[12.5px] font-semibold text-neutral-900">
-                                  {conv.followedUpByName || "Admin"}
-                                </span>
-                                <span className="block text-[11px] text-neutral-500">Resolved by</span>
-                              </span>
-                              <span className="flex-shrink-0 rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-neutral-600">
-                                ID {conv.followedUpBy}
-                              </span>
-                            </div>
-                          ) : (
-                            <p className="mt-1 text-[12px] text-neutral-500">Closed after 12 quiet hours.</p>
-                          )}
-                          {conv.followUpNotes?.trim() && (
-                            <p className="mt-2 whitespace-pre-wrap rounded-lg bg-emerald-50 px-3 py-2 text-[12.5px] leading-relaxed text-emerald-950">
-                              {conv.followUpNotes}
-                            </p>
-                          )}
-                          {(conv.resolvedAt || conv.followedUpAt) && (
-                            <p className="mt-1.5 text-[11px] text-neutral-400">{fmtEAT((conv.resolvedAt || conv.followedUpAt) as string)}</p>
-                          )}
-                        </>
-                      ) : (
-                        <p className="text-[12px] text-neutral-400">Not flagged for follow-up. Twiga handled this one.</p>
-                      )}
-                    </div>
-                  </aside>
-                </div>
-              )}
-            </div>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgb(6_30_27/.55)] p-3" onClick={closeDetails}>
+            <ChatWindow chat={conv} language={LANGUAGE_NAMES[conv.language.toUpperCase()] ?? conv.language.toUpperCase()} loading={loadingConversationDetails} error={conversationDetailsError} transcript={transcriptRef}
+              support={conv.supportContext ? <OperatorSupportContext key={conv.id} context={conv.supportContext} conversationId={conv.id} onChanged={() => { void loadConversationDetails(conv.id); void loadConversations(); }} /> : null}
+              reply={agentReply} onReply={setAgentReply} sending={sendingReply} onSend={(content) => void sendAgentReply(conv.id, content)} swahili={conv.language.toLowerCase() === "sw"}
+              notes={followUpNotes} onNotes={setFollowUpNotes} resolving={markingFollowUp} onResolve={() => void markAsFollowedUp(conv.id)}
+              onRetry={() => void loadConversationDetails(conv.id)} onClose={closeDetails} />
           </div>
         );
       })()}

@@ -1,16 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
-  BarChart3, BedDouble, CalendarDays, ChevronsLeft, ChevronsRight, CircleDollarSign, Coffee, FileText, Handshake, LayoutDashboard,
-  LayoutGrid, Link2, LogOut, MessageSquareText, Package, ReceiptText, ShoppingBasket, SlidersHorizontal, Sparkles, Store, TrendingUp,
+  BarChart3, BedDouble, CalendarDays, CircleDollarSign, Coffee, FileText, Handshake, LayoutDashboard,
+  LayoutGrid, Link2, MessageSquareText, Package, ReceiptText, ShoppingBasket, SlidersHorizontal, Sparkles, Store, TrendingUp,
   Users, UsersRound, UserRoundCog, Wallet, WalletCards,
 } from "lucide-react";
-import BrandMark from "@/components/BrandMark";
-import SideMenu, { type SideEntry, type SideItem, type SideSection } from "@/components/SideMenu";
+import type { SideEntry, SideItem, SideSection } from "@/components/SideMenu";
+import WorkspaceMenu from "@/components/WorkspaceMenu";
 import { homeNavPresentation, ordersNavPresentation, roleCanSee, type NrmsAttentionSnapshot } from "./nrmsNav";
-import css from "./nrms-sidebar.module.css";
 
 /** A page inside a group. `roles` narrows it further than the group's own rule; `rule` is the page that rule is read from. */
 type Page = Omit<SideItem, "Icon"> & { waiting?: number; roles?: string[]; rule?: string };
@@ -37,9 +35,6 @@ export default function NrmsSidebar({ role, capabilities, subtitle, attention, o
   onExit: () => void;
 }) {
   const search = useSearchParams();
-  const [floating, setFloating] = useState(false);
-  const rest = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(rest.current), []);
 
   /** A page told apart by its address query, such as ?view=ledger. */
   const query = (base: string, key: string, value: string, label: string, more: Partial<Page> & { extra?: string } = {}): Page => {
@@ -176,29 +171,5 @@ export default function NrmsSidebar({ role, capabilities, subtitle, attention, o
     }),
   })).filter((section) => section.rows.length > 0);
 
-  const narrow = slim && !floating;
-  const menu = (
-    <aside
-      className={css.side}
-      data-slim={narrow || undefined}
-      data-floating={(slim && floating) || undefined}
-      aria-label="NRMS workspace navigation"
-      onPointerEnter={(event) => {
-        if (!slim || event.pointerType !== "mouse") return;
-        rest.current = window.setTimeout(() => setFloating(true), 160);
-      }}
-      onPointerLeave={() => { window.clearTimeout(rest.current); setFloating(false); }}
-    >
-      <div className={css.head}>
-        <span className={css.mark}><BrandMark size={18} /></span>
-        <div><h1>NRMS</h1><p title={subtitle}>{subtitle}</p></div>
-      </div>
-      <div className={css.menu}><SideMenu sections={sections} waitingAt={waitingAt} root={N} label="NRMS pages" slim={narrow} floating={slim && floating} /></div>
-      <div className={css.foot}>
-        <button type="button" onClick={onExit} title={narrow ? "Exit NRMS" : undefined}><LogOut aria-hidden /><span>Exit NRMS</span></button>
-        {onToggle && <button type="button" className={css.fold} onClick={() => { setFloating(false); onToggle(); }} aria-label={slim ? "Keep the menu open" : "Show icons only"} title={slim ? "Keep the menu open" : "Show icons only"}>{slim ? <ChevronsRight aria-hidden /> : <ChevronsLeft aria-hidden />}</button>}
-      </div>
-    </aside>
-  );
-  return onToggle ? <div className={css.place} data-slim={slim || undefined}>{menu}</div> : menu;
+  return <WorkspaceMenu name="NRMS" note={subtitle} sections={sections} waitingAt={waitingAt} root={N} slim={slim} onToggle={onToggle} exit={{ label: "Exit NRMS", onClick: onExit }} />;
 }

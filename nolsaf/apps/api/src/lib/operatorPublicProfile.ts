@@ -27,7 +27,7 @@ export function isOperatorDocumentUrl(url: string): boolean {
 }
 
 /** A document, or a photo uploaded to the Proof group. */
-function isReviewOnlyUrl(url: string): boolean {
+export function isReviewOnlyUrl(url: string): boolean {
   return isOperatorDocumentUrl(url) || pathOf(url).includes("/agent-operator/proof/");
 }
 

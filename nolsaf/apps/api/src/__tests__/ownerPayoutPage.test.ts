@@ -10,6 +10,7 @@ const m = vi.hoisted(() => ({
 vi.mock("@nolsaf/prisma", () => ({
   prisma: {
     payoutRelease: { findMany: m.releases },
+    payoutAccount: { findMany: vi.fn(async () => []) },
     invoice: { findMany: m.invoices, findFirst: m.invoice },
     disbursement: { findMany: m.disbursements },
     ownerPayoutRecoveryApplication: { groupBy: vi.fn(async () => []) },

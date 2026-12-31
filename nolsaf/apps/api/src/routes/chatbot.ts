@@ -10,6 +10,8 @@ import {
   handoffReasonFor,
   HANDOFF_REASON,
   isAwaitingNotice,
+  isHomeHeld,
+  isWaitingForHome,
   isWithHuman,
   normaliseHandoffReason,
   releasedToTwigaFor,
@@ -23,6 +25,7 @@ import {
 } from "../lib/twiga/handoff";
 import {
   limitChatbotMessages,
+  limitChatbotHomeRequests,
   limitChatbotConversations,
   limitChatbotLanguageChange,
   limitChatbotUpdates,
@@ -46,6 +49,7 @@ import { answerForBigEvents } from "../lib/twiga/bigEventAnswers";
 import { answerForVenues } from "../lib/twiga/venueAnswers";
 import { CHAT_COOKIE, chatCookie } from "../lib/twiga/chatSession";
 import { markVisitorRead, readReceipts } from "../lib/twiga/readReceipts";
+import { HOME_REQUEST_TITLE, homeRequestSchema, homeRequestSignInFor, homeRequestTakenFor, homeRequestText } from "../lib/twiga/homeRequest";
 import { z } from "zod";
 import crypto from "crypto";
 
@@ -187,7 +191,7 @@ async function agentConsoleOnline(req: Request): Promise<boolean> {
   }
 }
 
-type VisitorAlertKind = "handoff" | "message";
+type VisitorAlertKind = "handoff" | "message" | "home";
 
 /**
  * Tell the admin console a visitor needs a person.
@@ -211,12 +215,12 @@ async function alertAdminsOfVisitor(
     const io = (req as any).app?.get?.("io") || (global as any).io;
     const preview = detail.text.replace(/\s+/g, " ").trim().slice(0, 160);
     const tagged = detail.mentions.map((m) => m.label).join(", ");
-    const title = kind === "handoff" ? "Visitor asked for NoLSAF Support" : "New message in a support chat";
+    const title = kind === "home" ? "A visitor asks us to find a home" : kind === "handoff" ? "Visitor asked for NoLSAF Support" : "New message in a support chat";
     const body = [preview ? `"${preview}"` : null, tagged ? `Tagged: ${tagged}` : null].filter(Boolean).join(" · ");
     const link = `/admin/agents/ai?conversation=${conversation.id}`;
     const meta = {
       type: "chatbot_followup",
-      notificationKind: kind === "handoff" ? "twiga_handoff" : "twiga_message",
+      notificationKind: kind === "home" ? "twiga_home_request" : kind === "handoff" ? "twiga_handoff" : "twiga_message",
       conversationId: conversation.id,
       source: "chatbot",
       link,
@@ -271,7 +275,7 @@ async function alertAdminsOfVisitor(
         timestamp: new Date().toISOString(),
       });
       // Kept for any console still listening to the old event name.
-      if (kind === "handoff") {
+      if (kind !== "message") {
         io.to("admin").emit("chatbot:follow-up-needed", {
           conversationId: conversation.id,
           timestamp: new Date().toISOString(),
@@ -284,6 +288,90 @@ async function alertAdminsOfVisitor(
     console.warn("Failed to alert admins of visitor activity:", error?.message || error);
   }
 }
+
+/** Put a chat in the team's queue. */
+async function passToTeam(id: number, reason: string) {
+  const status = CONVERSATION_STATUS.AWAITING_AGENT;
+  // @ts-ignore - Prisma Client needs regeneration after schema changes
+  await prisma.chatbotConversation.update({
+    where: { id },
+    data: {
+      status,
+      handoffAt: new Date(),
+      handoffReason: normaliseHandoffReason(reason),
+      // Kept in step so the existing admin queue and its unread badge keep
+      // working while the console moves over to `status`.
+      needsFollowUp: true,
+      resolvedAt: null,
+      updatedAt: new Date(),
+    },
+  });
+  return status;
+}
+
+/** Sign in or register, and come back to the same page with the chat handed over. */
+function signInLinksFor(lang: string, page: string | null | undefined) {
+  const next = encodeURIComponent(returnPathForHandoff(page));
+  return [
+    { label: lang === "sw" ? "Ingia" : "Sign in", href: `/login?next=${next}` },
+    { label: lang === "sw" ? "Fungua akaunti bure" : "Create free account", href: `/account/register?next=${next}` },
+  ];
+}
+
+const firstNameOf = async (userId: number) => {
+  // @ts-ignore - Prisma Client needs regeneration after schema changes
+  const account = await prisma.user.findUnique({ where: { id: userId }, select: { fullName: true, name: true } });
+  return String(account?.fullName || account?.name || "").trim().split(/\s+/)[0] || null;
+};
+
+const SAME_REQUEST_MS = 10 * 60_000;
+
+/**
+ * POST /api/chatbot/find-home
+ *
+ * The visitor found nothing near the place they are coming for and asks the team
+ * to find it. The request becomes a message of their own chat. Signed out, it is
+ * kept there and handed over the moment they sign in (POST /resume-after-sign-in),
+ * so the team can always reach the person who asked.
+ */
+router.post("/find-home", limitChatbotMessagesPerAddress, limitChatbotHomeRequests, async (req: Request, res: Response) => {
+  try {
+    const parsed = homeRequestSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Check what you wrote and try again.", fields: [...new Set(parsed.error.issues.map((issue) => String(issue.path[0] ?? "")))] });
+    const { language: lang } = parsed.data;
+    const userId = (req as AuthedRequest).user?.id || null;
+    const conversation = await getOrCreateConversation(resolveSessionId(req), userId, lang);
+    const { content, plain, mentions } = await resolveMentions(homeRequestText(parsed.data));
+    const signInRequired = !userId;
+    const answer = { success: true, sessionId: conversation.sessionId, signInRequired };
+
+    // Pressed twice, or sent again after a lost connection: it is already with us.
+    // @ts-ignore - Prisma Client needs regeneration after schema changes
+    const last = await prisma.chatbotMessage.findFirst({ where: { conversationId: conversation.id, role: "user" }, orderBy: { id: "desc" }, select: { content: true, createdAt: true } });
+    const again = last?.content === content && Date.now() - new Date(last.createdAt).getTime() < SAME_REQUEST_MS;
+    setSessionCookie(req, res, conversation.sessionId);
+    if (again) return res.json({ ...answer, status: conversation.status ?? CONVERSATION_STATUS.BOT });
+
+    // @ts-ignore - Prisma Client needs regeneration after schema changes
+    await prisma.chatbotMessage.create({ data: { conversationId: conversation.id, role: "user", content, language: lang } });
+    // @ts-ignore - Prisma Client needs regeneration after schema changes
+    await prisma.chatbotMessage.create({ data: { conversationId: conversation.id, role: "assistant", content: userId ? homeRequestTakenFor(lang, await firstNameOf(userId)) : homeRequestSignInFor(parsed.data), language: lang } });
+
+    let status: string = conversation.status ?? CONVERSATION_STATUS.BOT;
+    if (userId) {
+      status = await passToTeam(conversation.id, HANDOFF_REASON.HOME_REQUEST);
+      await alertAdminsOfVisitor("home", conversation, req, { text: plain, mentions });
+    } else {
+      // Remembered so signing in hands over a home request, not a plain call for help.
+      // @ts-ignore - Prisma Client needs regeneration after schema changes
+      await prisma.chatbotConversation.update({ where: { id: conversation.id }, data: { handoffReason: normaliseHandoffReason(HANDOFF_REASON.HOME_REQUEST) } });
+    }
+    return res.json({ ...answer, status });
+  } catch (error: any) {
+    console.error("Find home error:", error?.message || error);
+    return res.status(500).json({ error: "Your request could not be sent. Please try again." });
+  }
+});
 
 // POST /api/chatbot/message - Send a message to the chatbot
 router.post("/message", limitChatbotMessagesPerAddress, limitChatbotMessages, async (req: Request, res: Response) => {
@@ -357,7 +445,9 @@ router.post("/message", limitChatbotMessagesPerAddress, limitChatbotMessages, as
     // answer every visitor message with the same "added to the thread" line;
     // the widget now shows delivery ticks instead, which say the same thing
     // without repeating it.
-    if (isWithHuman(conversation.status)) {
+    // While the team looks for a home, Twiga still answers everything else.
+    const waitingForHome = isWaitingForHome(conversation);
+    if (isWithHuman(conversation.status) && !waitingForHome) {
       // The agent is not watching this tab; tell them the visitor wrote again.
       await alertAdminsOfVisitor("message", conversation, req, { text: plainMessage, mentions });
 
@@ -467,11 +557,7 @@ router.post("/message", limitChatbotMessagesPerAddress, limitChatbotMessages, as
     // comes back to the same page with the conversation handed over (see
     // POST /resume-after-sign-in). Emergencies are never gated.
     const signInRequired = requiresSignInForHandoff(handoffReason, userId);
-    const returnTo = returnPathForHandoff(page);
-    const signInLinks = [
-      { label: lang === "sw" ? "Ingia" : "Sign in", href: `/login?next=${encodeURIComponent(returnTo)}` },
-      { label: lang === "sw" ? "Fungua akaunti bure" : "Create free account", href: `/account/register?next=${encodeURIComponent(returnTo)}` },
-    ];
+    const signInLinks = signInLinksFor(lang, page);
 
     const parts = signInRequired && handoffReason
       ? [signInForSupportFor(handoffReason, lang)]
@@ -499,22 +585,9 @@ router.post("/message", limitChatbotMessagesPerAddress, limitChatbotMessages, as
 
     let status: string = conversation.status ?? CONVERSATION_STATUS.BOT;
 
-    if (handoffReason && !signInRequired && !isWithHuman(status)) {
-      status = CONVERSATION_STATUS.AWAITING_AGENT;
-      // @ts-ignore - Prisma Client needs regeneration after schema changes
-      await prisma.chatbotConversation.update({
-        where: { id: conversation.id },
-        data: {
-          status,
-          handoffAt: new Date(),
-          handoffReason: normaliseHandoffReason(handoffReason),
-          // Kept in step so the existing admin queue and its unread badge keep
-          // working while the console moves over to `status`.
-          needsFollowUp: true,
-          resolvedAt: null,
-          updatedAt: new Date(),
-        },
-      });
+    if (handoffReason && !signInRequired && (!isWithHuman(status) || waitingForHome)) {
+      // Already waiting for a home: the chat stays marked as that, and the team is told again.
+      if (!waitingForHome || handoffReason === HANDOFF_REASON.EMERGENCY) status = await passToTeam(conversation.id, handoffReason);
 
       // Toast, chime, bell drawer and the Twiga sidebar badge on every admin console.
       await alertAdminsOfVisitor("handoff", conversation, req, { text: plainMessage, mentions });
@@ -558,6 +631,7 @@ router.post("/message", limitChatbotMessagesPerAddress, limitChatbotMessages, as
       /** Drives the widget: agent presence, and holding the transcript open. */
       status,
       persistTranscript: shouldPersistTranscript(status),
+      waitingForHome: waitingForHome && handoffReason !== HANDOFF_REASON.EMERGENCY,
       /** The visitor must sign in before a person joins; the reply carries the links. */
       signInRequired,
     });
@@ -649,6 +723,8 @@ router.get("/conversations/:sessionId", limitChatbotConversations, async (req: R
         status,
         /** Hold the transcript open while a person is on the thread. */
         persistTranscript: shouldPersistTranscript(status),
+        waitingForHome: isWaitingForHome(conversation),
+        homeHeld: isHomeHeld(conversation),
       },
       agentOnline: isWithHuman(status) ? await agentConsoleOnline(req) : false,
       messages: [...conversation.messages].reverse().filter((msg: any) => !isAwaitingNotice(msg.content)).map((msg: any) => ({
@@ -668,13 +744,14 @@ router.get("/conversations/:sessionId", limitChatbotConversations, async (req: R
  * POST /api/chatbot/resume-after-sign-in
  *
  * The visitor asked for a person while signed out, was sent to sign in or
- * register, and has come back to the page they started on. Two things happen:
+ * register, and has come back to the page they started on. Then:
  *
  * 1. The anonymous transcript follows them into their account. Ownership is
  *    proven by the httpOnly session cookie this browser already holds, the same
  *    check every other anonymous read uses, so nobody can claim someone else's
  *    chat by guessing an id.
- * 2. If `handoff` is set, the conversation is handed to the support team and
+ * 2. A home request kept for them goes to the team, whatever way they signed in.
+ * 3. If `handoff` is set, the conversation is handed to the support team and
  *    admins are alerted, exactly as if they had asked while signed in.
  */
 router.post("/resume-after-sign-in", limitChatbotLanguageChange, async (req: Request, res: Response) => {
@@ -683,7 +760,8 @@ router.post("/resume-after-sign-in", limitChatbotLanguageChange, async (req: Req
     const userId = authedReq.user?.id ?? null;
     if (!userId) return res.status(401).json({ error: "Sign in first" });
 
-    const wantsHandoff = req.body?.handoff === true;
+    /** Not sent back by our link, but signed in all the same: only a home request being kept is handed over. */
+    const onlyHome = req.body?.home === true;
     const accountSessionId = `user_${userId}`;
     const cookieSessionId = chatCookie(req);
 
@@ -733,39 +811,28 @@ router.post("/resume-after-sign-in", limitChatbotLanguageChange, async (req: Req
     let status: string = conversation.status ?? CONVERSATION_STATUS.BOT;
     let handedOff = false;
 
-    if (wantsHandoff && !isWithHuman(status)) {
-      const lang = SUPPORTED_LANGUAGES.includes(conversation.language as SupportedLanguage) ? conversation.language : "en";
-      // @ts-ignore - Prisma Client needs regeneration after schema changes
-      const account = await prisma.user.findUnique({ where: { id: userId }, select: { fullName: true, name: true } });
-      const firstName = String(account?.fullName || account?.name || "").trim().split(/\s+/)[0] || null;
+    // A home they asked us to find goes to the team even when a person already has the chat.
+    const wantsHome = anonymous?.userId === null && anonymous.handoffReason === HANDOFF_REASON.HOME_REQUEST;
 
-      status = CONVERSATION_STATUS.AWAITING_AGENT;
-      // @ts-ignore - Prisma Client needs regeneration after schema changes
-      await prisma.chatbotConversation.update({
-        where: { id: conversation.id },
-        data: {
-          status,
-          handoffAt: new Date(),
-          handoffReason: normaliseHandoffReason(HANDOFF_REASON.REQUESTED),
-          needsFollowUp: true,
-          resolvedAt: null,
-          updatedAt: new Date(),
-        },
-      });
+    if (wantsHome || (req.body?.handoff === true && !onlyHome && !isWithHuman(status))) {
+      const lang = SUPPORTED_LANGUAGES.includes(conversation.language as SupportedLanguage) ? conversation.language : "en";
+      const firstName = await firstNameOf(userId);
+      status = await passToTeam(conversation.id, wantsHome ? HANDOFF_REASON.HOME_REQUEST : HANDOFF_REASON.REQUESTED);
       // @ts-ignore - Prisma Client needs regeneration after schema changes
       await prisma.chatbotMessage.create({
-        data: { conversationId: conversation.id, role: "assistant", content: signedInHandoffFor(lang, firstName), language: lang },
+        data: { conversationId: conversation.id, role: "assistant", content: wantsHome ? homeRequestTakenFor(lang, firstName) : signedInHandoffFor(lang, firstName), language: lang },
       });
 
       // Quote what they actually asked, not the sign-in exchange.
       // @ts-ignore - Prisma Client needs regeneration after schema changes
       const lastQuestion = await prisma.chatbotMessage.findFirst({
-        where: { conversationId: conversation.id, role: "user" },
+        // They may have gone on chatting while the request was kept.
+        where: { conversationId: conversation.id, role: "user", ...(wantsHome ? { content: { startsWith: HOME_REQUEST_TITLE } } : {}) },
         orderBy: { createdAt: "desc" },
         select: { content: true },
       });
       const { plain, mentions } = await resolveMentions(String(lastQuestion?.content ?? ""));
-      await alertAdminsOfVisitor("handoff", { id: conversation.id, userId }, req, { text: plain, mentions });
+      await alertAdminsOfVisitor(wantsHome ? "home" : "handoff", { id: conversation.id, userId }, req, { text: plain, mentions });
       handedOff = true;
     }
 
@@ -844,7 +911,7 @@ router.get("/updates", limitChatbotUpdates, async (req: Request, res: Response) 
     // @ts-ignore - Prisma Client needs regeneration after schema changes
     const conversation = await prisma.chatbotConversation.findUnique({
       where: { sessionId },
-      select: { id: true, sessionId: true, userId: true, status: true },
+      select: { id: true, sessionId: true, userId: true, status: true, handoffReason: true },
     });
 
     if (!conversation || !canAccessConversation(req, conversation)) {
@@ -885,6 +952,7 @@ router.get("/updates", limitChatbotUpdates, async (req: Request, res: Response) 
     return res.json({
       success: true,
       status,
+      waitingForHome: isWaitingForHome(conversation),
       /** Visitor messages created at or before this have been read by an agent. */
       agentLastReadAt,
       persistTranscript: shouldPersistTranscript(status),

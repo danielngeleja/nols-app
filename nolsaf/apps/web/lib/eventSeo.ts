@@ -1,5 +1,5 @@
 /** What Google and shared links are told about an event page, and the short answers people search for. */
-import { eventDays, inWords, placesLine, shortDay, type EventBasics, type EventPage } from "./eventStays";
+import { behind, eventDays, eventMoney, inWords, placesLine, shortDay, type EventBasics, type EventPage } from "./eventStays";
 import { SITE_URL } from "./seo";
 import { shareText } from "./shareText";
 
@@ -12,27 +12,30 @@ const mark = (text: string) => { let n = 5381; for (const c of text) n = ((n * 3
 
 /** `named`: the link names a city, so the title does too. The address stays one for the whole event. */
 export function eventHead(page: EventPage, named = false) {
-  const { event } = page, full = namedYear(event);
+  const { event, programme } = page, full = namedYear(event), sells = programme?.stage === "SELLING";
   const place = event.places.find((p) => p.slug === page.city), one = Boolean(place) && (named || event.places.length === 1);
   const open = event.places.filter((p) => p.open);
   const where = one ? [place!.venue, place!.region].filter((part, i, all) => part && all.indexOf(part) === i).join(", ") : placesLine(open.length ? open : event.places);
   const picks = named && event.places.length > 1 ? `?${new URLSearchParams({ city: page.city! })}&` : "?";
+  const off = programme?.stage === "OFF";
   return {
-    title: event.ended ? `${full}, ${one ? place!.region : placesLine(event.places)}` : `Stays and hotels for ${full}${named && event.places.length > 1 && place ? ` in ${place.region}` : ""}`,
-    description: shareText(event.ended
+    title: off ? full : event.ended ? `${full}, ${one ? place!.region : placesLine(event.places)}` : `${sells ? "Entry and stay for" : programme ? "Stays and entries for" : "Stays and hotels for"} ${full}${named && event.places.length > 1 && place ? ` in ${place.region}` : ""}`,
+    description: shareText(off ? `${full}, ${where}. ${programme.calledOff ? "This event was called off." : "Places to stay are being prepared."}`
+      : event.ended
       ? `${full} was held ${event.startsOn === event.endsOn ? "on" : "from"} ${eventDays(event)}. ${inWords(event.story) ?? ""}`
+      : programme ? `${sells ? "Get your race number and a place to sleep in one payment" : programme.stage === "COMING" ? "Entries open soon, sold together with your stay" : "Entries are closed, and stays are open for supporters"}. ${event.name}, ${eventDays(event)}, ${where}. ${behind(programme)}`
       : `Hotels, lodges and guest houses near ${where} for ${event.name}, ${eventDays(event)}. See how far each one is and book your nights.`),
     canonical: pageOf(event.slug),
-    picture: { url: `${pageOf(event.slug)}/picture${picks}v=${mark(JSON.stringify([event.name, eventDays(event), where]))}`, width: 1200, height: 630, alt: `Places to stay for ${full}` },
+    picture: { url: `${pageOf(event.slug)}/picture${picks}v=${mark(JSON.stringify([event.name, eventDays(event), where, ...(programme && !event.ended ? [programme.title, programme.stage, programme.soldOut, programme.fee, programme.sponsors] : [])]))}`, width: 1200, height: 630, alt: `${sells ? "Entry and stay" : "Places to stay"} for ${full}` },
     // A finished event stays in search only when its page still says something.
-    keep: !event.ended || Boolean(inWords(event.story)),
+    keep: !off && (!event.ended || Boolean(inWords(event.story))),
   };
 }
 
 const trail = (...steps: [string, string][]) => ({ "@type": "BreadcrumbList", itemListElement: steps.map(([name, item], i) => ({ "@type": "ListItem", position: i + 1, name, item })) });
 
-/** The event in Google's own form. It names no organiser and no tickets: NoLSAF is not one and sells none. */
-export function eventFacts({ event }: EventPage) {
+/** The event in Google's own form. An ordinary event names no organiser and no tickets: NoLSAF is not one and sells none. */
+export function eventFacts({ event, programme }: EventPage) {
   const url = pageOf(event.slug), story = inWords(event.story);
   return {
     "@context": "https://schema.org",
@@ -40,9 +43,10 @@ export function eventFacts({ event }: EventPage) {
       trail(["NoLSAF", `${SITE_URL}/public`], ["Events", `${SITE_URL}/public/events`], [event.name, url]),
       ...(event.startsOn && event.endsOn && event.places.length ? [{
         "@type": "Event", "@id": `${url}#event`, name: event.name, startDate: event.startsOn, endDate: event.endsOn,
-        eventStatus: "https://schema.org/EventScheduled", eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
+        eventStatus: `https://schema.org/${programme?.calledOff ? "EventCancelled" : "EventScheduled"}`, eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
         location: event.places.map((p) => ({ "@type": "Place", name: p.venue || p.region, address: { "@type": "PostalAddress", addressRegion: p.region, addressCountry: p.country } })),
         image: [`${url}/picture`], ...(story ? { description: story } : {}), ...(event.officialUrl ? { sameAs: event.officialUrl } : {}),
+        ...(programme ? { ...(programme.organiser ? { organizer: { "@type": "Organization", name: programme.organiser } } : {}), ...(programme.stage === "SELLING" ? { offers: { "@type": "Offer", url, price: programme.fee, priceCurrency: "TZS", availability: `https://schema.org/${programme.soldOut ? "SoldOut" : "InStock"}` } } : {}) } : {}),
       }] : []),
     ],
   };
@@ -60,10 +64,17 @@ export function eventAnswers(page: EventPage): { ask: string; say: string }[] {
   return [
     ...(place && start ? [{
       ask: `Where can I sleep near ${event.name}?`,
-      say: `${staysNear ? `NoLSAF has ${staysNear} ${staysNear === 1 ? "stay" : "stays"}${km ? ` within ${km} km` : " close to"}${km ? " of" : ""} ${start}. ` : ""}This page shows the free ones, nearest to ${start} first.`,
+      say: page.programme ? `${page.programme.places ? `${page.programme.places} ${page.programme.places === 1 ? "place is" : "places are"} in the event so far` : "The first places are joining the event"}. Only places that agreed with the event are on this page, with how far each one is from ${start}.` : `${staysNear ? `NoLSAF has ${staysNear} ${staysNear === 1 ? "stay" : "stays"}${km ? ` within ${km} km` : " close to"}${km ? " of" : ""} ${start}. ` : ""}This page shows the free ones, nearest to ${start} first.`,
     }] : []),
     ...(event.places.length ? [{ ask: `Where is ${event.name} held?`, say: event.places.length === 1 ? `${[place?.venue, event.places[0].region, event.places[0].countryName].filter((part, i, all) => part && all.indexOf(part) === i).join(", ")}.` : `In ${placesLine(event.places, 12)}.` }] : []),
     { ask: "Which nights should I book?", say: roomsOpenOn ? `Rooms open on ${day(roomsOpenOn)}, one year before the event.` : dates ? `Arrive ${day(dates.checkIn)} and leave ${day(dates.checkOut)} to be there in time. You can choose other nights.` : "The dates are not announced yet. This page will have them first." },
-    { ask: "Where do I get my entry?", say: "From the organiser. NoLSAF books the stays only." },
+    ...(page.programme && page.programme.stage !== "SELLING" ? [
+      { ask: "Where do I get my entry?", say: page.programme.stage === "COMING" ? "On this page, soon. It will be sold together with your stay, in one payment. A stay booked before that day comes without an entry." : "Entries are closed. You can still book a stay and come to support." },
+      { ask: "Who organises it?", say: behind(page.programme) },
+    ] : page.programme ? [
+      { ask: "Where do I get my entry?", say: page.programme.soldOut ? "All entries are sold. You can still book a stay and come to support." : `Here, together with your stay and in one payment. One entry is ${eventMoney(page.programme.fee, "TZS")}, and each runner gets their own ticket.` },
+      { ask: "What if a runner cannot come?", say: `Give the entry back until ${page.programme.refundWords} for your money, or put another runner's name on it until ${page.programme.nameWords}.` },
+      { ask: "Who organises it?", say: behind(page.programme) },
+    ] : [{ ask: "Where do I get my entry?", say: "From the organiser. NoLSAF books the stays only." }]),
   ];
 }

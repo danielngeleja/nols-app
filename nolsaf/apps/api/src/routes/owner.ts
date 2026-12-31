@@ -16,6 +16,8 @@ import { router as ownerReports } from "./owner.reports";
 import { router as ownerRevenue } from "./owner.revenue";
 import ownerAvailabilityRouter from "./owner.availability";
 import ownerLongStayRouter from "./owner.longStay.js";
+import { ownerEventProgrammesRouter } from "./eventProgrammes.js";
+import { ownerProgrammeJoinRouter } from "./eventProgrammeJoin.js";
 import { ownerEventHireRouter } from "./eventHire.js";
 import ownerApprovedEventHireRouter from "./owner.eventHire.js";
 import { ownerEventOperationsRouter } from "./eventHire.operations.js";
@@ -81,6 +83,8 @@ export function registerOwnerBusinessRoutes(app: Express): void {
   app.use("/api/owner/notifications", requireRole("OWNER") as RequestHandler, ownerNotificationsRouter as RequestHandler);
   app.use("/api/owner/availability", ownerAvailabilityRouter as RequestHandler);
   app.use("/api/owner/long-stay", ownerLongStayRouter as RequestHandler);
+  app.use("/api/owner/programmes", ownerEventProgrammesRouter as RequestHandler);
+  app.use("/api/owner/programmes", ownerProgrammeJoinRouter as RequestHandler);
   // NRMS (doc section 12): rooms router mounted first so /nrms/rooms/* never
   // falls through to the enrollment router's parameterized routes.
   app.use("/api/owner/nrms/rooms", ownerNrmsRoomsRouter as RequestHandler);

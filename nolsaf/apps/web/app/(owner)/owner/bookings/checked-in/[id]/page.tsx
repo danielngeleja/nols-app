@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, BedDouble, CalendarPlus, Car, Check, CircleSlash, Copy, FileText, Globe2, KeyRound, LogOut, Phone, UserRound, Wallet } from "lucide-react";
+import { ArrowLeft, BedDouble, CalendarPlus, Car, Check, CircleSlash, Copy, FileText, Globe2, HandHeart, KeyRound, LogOut, Phone, UserRound, Wallet } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import GuestCodeRequestDialog from "@/components/owner-bookings/GuestCodeRequestDialog";
 import CannotHost from "@/components/owner-bookings/CannotHost";
@@ -29,6 +29,8 @@ type Booking = {
   checkOut: string;
   createdAt: string;
   ownerBaseAmount: number | null;
+  /** Booked for a sponsored event the owner gives a part to. */
+  event?: { title: string; price: number; percent: number; gives: number; receives: number } | null;
   property: { title: string } | null;
 };
 type Invoice = { exists: boolean; invoiceReference: string | null };
@@ -127,6 +129,7 @@ export default function OwnerStayPage() {
         {row && <div className={css.stepsBox}><StaySteps booking={row} now={now} /></div>}
 
         <ul className={css.facts}>
+          {group !== "cancelled" && booking.event && <li><HandHeart aria-hidden />{booking.event.title}: your price {tzs(booking.event.price)}, you give {booking.event.percent}% ({tzs(booking.event.gives)}), you receive {tzs(booking.event.receives)}</li>}
           {booking.guestPhone && <li><Phone aria-hidden /><a href={`tel:${booking.guestPhone.replace(/[^+\d]/g, "")}`}>{booking.guestPhone}</a></li>}
           {(room || rooms > 1) && <li><BedDouble aria-hidden />{[room, rooms > 1 && plural(rooms, "room", "rooms")].filter(Boolean).join(", ")}</li>}
           {booking.nationality && <li><Globe2 aria-hidden />{booking.nationality}</li>}

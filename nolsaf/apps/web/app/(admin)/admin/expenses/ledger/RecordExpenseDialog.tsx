@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { DateField } from "../_shared";
-import { AlertTriangle, CreditCard, Loader2, Mail, Megaphone, MessageSquare, MoreHorizontal, Plus, ReceiptText, Server, Users, X } from "lucide-react";
+import { AlertTriangle, CreditCard, HeartHandshake, Loader2, Mail, Megaphone, MessageSquare, MoreHorizontal, Plus, ReceiptText, Server, Users, X } from "lucide-react";
 
 /**
  * Record one of NoLSAF's own costs. Built around what is being recorded:
@@ -23,6 +23,7 @@ const GUIDE: Record<string, { icon: typeof CreditCard; help: string; suppliers: 
   HOSTING: { icon: Server, help: "Servers, database, domains and software", suppliers: ["AWS", "Vercel", "Railway", "Render", "Cloudflare", "Aiven"], example: "hosting" },
   STAFF: { icon: Users, help: "Salaries, allowances and statutory contributions", suppliers: ["Payroll", "NSSF", "WCF"], example: "payroll" },
   MARKETING: { icon: Megaphone, help: "Ads, promotions and printed material", suppliers: ["Meta ads", "Google Ads", "TikTok ads", "Printing"], example: "campaign" },
+  COMMUNITY: { icon: HeartHandshake, help: "Gifts to the community. Those from events are recorded for you under Strategic Programmes", suppliers: [], example: "community gift" },
   OTHER: { icon: MoreHorizontal, help: "Anything else it costs to run NoLSAF", suppliers: [], example: "expense" },
 };
 const STREAM_LABEL: Record<string, string> = { accommodation: "Accommodation", tours: "Tours", transport: "Transport", groupStay: "Group stay", subscriptions: "Subscriptions" };

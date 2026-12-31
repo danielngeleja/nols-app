@@ -24,6 +24,7 @@ import { getTransportAvailability } from "../lib/serviceAvailability.js";
 import { effectiveRoomSelectionCode, matchingRoomSelectionCodes, roomsSpecEntries } from "../lib/roomSelectionCode.js";
 import { bedsPerSellableUnit } from "../lib/roomSpecBeds.js";
 import { accommodationTotals, effectiveCommissionPercent, nightlyNetFor, roomCodeToTypeKey, roomTypeKeyFromSpec } from "../lib/stayPrice.js";
+import { EntryRefused, askedDay, eventStayFor, eventStaySchema, placeOrder } from "../lib/eventEntries.js";
 import { recordAgencyAttribution } from "../lib/salesAgency.js";
 import { attachQuoteBooking, checkQuoteForBooking, quotePriceMatches, type QuoteBookingCheck } from "../lib/salesAgencyQuotes.js";
 import { recordAcquisitionSource } from "../lib/acquisitionSource.js";
@@ -241,6 +242,8 @@ const createBookingSchema = z.object({
   // The guest ticked that they pay for electricity (services.houseRules.electricity).
   // The web checkout requires it; app clients that do not send it are not refused yet.
   acceptElectricity: z.boolean().optional(),
+  // A stay for a sponsored event, with a runner for each entry. An empty list is a supporter.
+  event: eventStaySchema.optional().nullable(),
 }).superRefine((data, ctx) => {
   if (data.roomCode && isExplicitRoomUnitCode(data.roomCode) && (data.rooms ?? 1) > 1) {
     ctx.addIssue({
@@ -767,7 +770,14 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
     if (totals.overCapacity) {
       return res.status(400).json({ error: "Guest capacity exceeded", message: `This selection sleeps up to ${totals.maximumGuests} guests.`, maxGuests: totals.maximumGuests, requestId });
     }
-    const { accommodationGross } = totals;
+    // A stay for a sponsored event: same price for the guest or lower, and the owner's part and
+    // the entries are worked out apart. Entry money never enters the booking's own total.
+    if (data.event && quoteCheck) return res.status(409).json({ error: "This quote cannot be used for the event.", code: "QUOTE_NOT_USABLE", requestId });
+    const eventStay = data.event ? await eventStayFor(prisma, {
+      ask: data.event, propertyId: property.id, currency: property.currency, stay: { checkIn: askedDay(data.checkIn), checkOut: askedDay(data.checkOut) }, nights,
+      price: pricePerNight, room: selectedPricingRoom, roomIndex: roomsSpecEntries(property.roomsSpec).indexOf(selectedPricingRoom), roomsQty, guestCount, commissionPercent,
+    }) : null;
+    const accommodationGross = eventStay ? eventStay.money.accommodation : totals.accommodationGross;
     if (quoteCheck && !quotePriceMatches(quoteCheck, accommodationGross)) {
       return res.status(409).json({ error: "The price has changed since this quote was sent. Ask your sales partner for a new quote.", code: "QUOTE_PRICE_CHANGED", requestId });
     }
@@ -1193,7 +1203,11 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
         }
       }
 
+      // Last, so the entries are locked for as short a time as possible.
+      const order = eventStay ? await placeOrder(tx, eventStay, booking.id) : null;
+
       return {
+        order,
         bookingId: booking.id,
         totalAmount: totalAmount,
         accommodationAmount: roundMoney(accommodationGross),
@@ -1277,6 +1291,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
       checkIn: result.checkIn.toISOString(),
       checkOut: result.checkOut.toISOString(),
       currency: property.currency || "TZS",
+      ...(eventStay && result.order ? { event: { entries: eventStay.runners.length, entryAmount: eventStay.money.entryAmount, heldUntil: result.order.heldUntil } } : {}),
       requestId,
       property: {
         id: property.id,
@@ -1285,6 +1300,7 @@ router.post("/", bookingLimiter, maybeAuth as any, async (req: Request, res: Res
       message: "Booking created successfully",
     });
   } catch (error: any) {
+    if (error instanceof EntryRefused) return res.status(error.status).json({ error: error.message, code: error.code, requestId });
     console.error("POST /api/public/bookings error:", error);
     console.error("Error details:", {
       message: error?.message,

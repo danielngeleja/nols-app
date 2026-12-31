@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { CalendarRange, ChevronDown, ExternalLink, Flag, Loader2, Lock, Repeat } from "lucide-react";
+import { CalendarRange, ChevronDown, ExternalLink, Flag, HandHeart, Loader2, Lock, Repeat } from "lucide-react";
 import EventFigures from "@/components/sales/EventFigures";
 import { eventDays } from "@/lib/eventStays";
 import CityRing from "../CityRing";
@@ -18,14 +18,17 @@ export default function EventPagesPage() {
   const coverage = counted === "failed" ? null : counted;
   const [stage, setStage] = useState("");
   const [brought, setBrought] = useState("");
-  const events = data.events;
+  const events = data.events.filter((e) => !e.programme), programmes = data.events.filter((e) => e.programme && NOW.includes(e.state)).length;
   const stages = STAGES.map(([key, label]) => ({ key, label, count: events.filter((e) => e.state === key).length })).filter((s) => s.count);
   const shown = events.filter((e) => (stage ? e.state === stage : NOW.includes(e.state) || !events.some((x) => NOW.includes(x.state))))
     .sort((a, b) => Number(b.state === "PROPOSED") - Number(a.state === "PROPOSED") || (a.startsOn ?? "9999").localeCompare(b.startsOn ?? "9999"));
 
+  const elsewhere = programmes ? <Link href="/admin/sales/events/programmes" className="mb-3 flex items-center gap-2.5 rounded-lg border border-solid border-[#a9cfc3] bg-[#eef8f5] px-4 py-2.5 text-[13px] font-semibold text-[#063f3a] no-underline hover:border-[#02665e]"><HandHeart className="h-4 w-4 text-[#02665e]" aria-hidden /><span className="min-w-0 flex-1">{programmes === 1 ? "1 event is a programme" : `${programmes} events are programmes`} and {programmes === 1 ? "is" : "are"} run on their own page</span><span className="text-[#02665e]">Open</span></Link> : null;
+  if (!events.length && elsewhere) return elsewhere;
   if (!events.length) return <div className={css.quiet}><i aria-hidden><CalendarRange /></i><b>No event has a page yet</b></div>;
   return (
     <section aria-label="Event pages">
+      {elsewhere}
       {stages.length > 1 ? (
         <div role="group" aria-label="Show events by stage" className="mb-2.5 flex flex-wrap gap-x-5 gap-y-1">
           {[{ key: "", label: "Current", count: 0 }, ...stages].map((s) => <button key={s.key} type="button" aria-pressed={stage === s.key} onClick={() => setStage(s.key)} className={`cursor-pointer border-0 border-b-2 border-solid bg-transparent px-0 pb-1 text-[13px] font-semibold [font-family:inherit] ${stage === s.key ? "border-[#02665e] text-[#02665e]" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}>{s.label}{s.count ? ` ${s.count}` : ""}</button>)}

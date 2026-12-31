@@ -72,6 +72,19 @@ export default function OwnerSidebar({ slim = false, floating = false, unreadCou
     };
   }, []);
 
+  // A sponsored event near one of the owner's places (docs/SPONSORED_EVENTS_STRATEGY.md),
+  // with how many places have not answered. Hidden when there is none.
+  const [hosting, setHosting] = useState<{ waiting: number; any: boolean }>({ waiting: 0, any: false });
+  useEffect(() => {
+    let mounted = true;
+    const read = () => api.get("/api/owner/programmes/count", { timeout: 10000 })
+      .then(({ data }) => { if (mounted) setHosting({ waiting: Number(data?.waiting ?? 0), any: Boolean(data?.any) }); })
+      .catch(() => undefined);
+    void read();
+    window.addEventListener("nols:programmes-changed", read);
+    return () => { mounted = false; window.removeEventListener("nols:programmes-changed", read); };
+  }, []);
+
   // Long stays (docs/LONG_STAY_RENTALS.md): shown only to owners NoLSAF switched on.
   const [longStaysOn, setLongStaysOn] = useState(false);
   useEffect(() => {
@@ -186,6 +199,7 @@ export default function OwnerSidebar({ slim = false, floating = false, unreadCou
         { href: "/owner/notifications", label: "Inbox", Icon: Bell, waiting: unreadCount },
         { href: "/owner/reviews", label: "Guest reviews", Icon: Star, waiting: unansweredReviews },
         ...(showPartnerConfirmations ? [{ href: "/owner/partner-confirmations", label: "Confirm Partner", Icon: ShieldCheck, waiting: partnerConfirmations.pending }] : []),
+        ...(hosting.any || path === "/owner/programmes" ? [{ href: "/owner/programmes", label: "Host an event", Icon: PartyPopper, waiting: hosting.waiting }] : []),
         // NRMS opens its own workspace.
         { href: "/owner/nrms", label: "NRMS workspace", Icon: BedDouble },
       ],

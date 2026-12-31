@@ -2,41 +2,28 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import Link from "next/link";
+import Image from "next/image";
 import { readAgencyRef } from "@/lib/agencyRef";
 import { readOwnEventVisit, readSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 import { discountedNightlyNet, roomDiscountPercent } from "@/lib/roomDiscount";
-import {
-  MapPin,
-  Calendar,
-  Users,
-  ChevronLeft,
-  ChevronDown,
-  CheckCircle2,
-  Bike,
-  Bus,
-  CarFront,
-  CarTaxiFront,
-  Ship,
-  AlertCircle,
-  ShieldCheck,
-  Info,
-  Car,
-  Navigation,
-  Plane,
-  Hotel,
-  UserRound,
-  Phone,
-  Mail,
-  Globe,
-  ChevronRight,
-} from "lucide-react";
-import "@/styles/stay-edge.css";
-import LogoSpinner from "@/components/LogoSpinner";
-import TicketLoader, { ticketArrive } from "@/components/booking/TicketLoader";
+import { AlertCircle, BedDouble, Bike, Bus, Calendar, Car, CarFront, CarTaxiFront, Check, CheckCircle2, CircleAlert, Info, MapPin, Navigation, Plane, ShieldCheck, Ship, TrainFront, Users } from "lucide-react";
+import TicketLoader from "@/components/booking/TicketLoader";
 import AccountStep from "@/components/booking/AccountStep";
+import Bill, { type BillLine } from "@/components/booking/pay/Bill";
+import PayButton from "@/components/booking/pay/PayButton";
+import PayTicket, { PayPage } from "@/components/booking/pay/PayTicket";
+import { BANK_PROVIDERS, CARDS, PAYMENT_METHODS } from "@/components/booking/pay/methods";
+import pay from "@/components/booking/pay/pay.module.css";
+import PageProblem from "@/components/ui/PageProblem";
 import { fetchAccountSession } from "@/lib/accountSession";
 import { bookingReturnPath, keepBookingDetails, readBookingDetails, type RideDetails, stayInAddress } from "@/lib/bookingDetails";
+import { eventMoney } from "@/lib/eventStays";
+import EventRunners from "./EventRunners";
+import GuestFields from "./GuestFields";
+import StayStrip from "./StayStrip";
+import { titleCase } from "./names";
+import css from "./confirm.module.css";
+import { cameForEvent, type EventOffer, keepRunners, missingFor, NOBODY, readRunners, type Runner } from "@/lib/eventEntry";
 import ElectricityAgreement from "@/components/booking/ElectricityAgreement";
 import { guestPaysElectricity, readElectricityRule } from "@/lib/electricityRule";
 import DatePicker from "../../../../components/ui/DatePicker";
@@ -56,6 +43,9 @@ import { useCurrency } from "@/contexts/CurrencyContext";
 import { convertFromTzs, formatMoney } from "@/lib/money";
 
 // Tanzania locations are imported from lib/tanzania-locations.ts
+
+/** Every way to pay on the next page. */
+const PAY_LOGOS = [...PAYMENT_METHODS.map((m) => ({ name: m.name, src: m.icon })), ...BANK_PROVIDERS.map((b) => ({ name: b.name, src: b.logo })), ...CARDS.map((c) => ({ name: c.name, src: c.logo }))];
 
 /** Longest ride we price at checkout; anything further is treated as a wrong pickup or property pin. */
 const MAX_RIDE_KM = 150;
@@ -84,18 +74,6 @@ function softTitleCase(value: unknown): string {
     .map((w) => (w.length <= 3 ? w : w.charAt(0) + w.slice(1).toLowerCase().replace(/-(\w)/g, (_m, c: string) => ` ${c.toUpperCase()}`)))
     .join(" ");
 }
-
-/** Nationality suggestions: Tanzania and the region first, then common visitor origins. Anything else is typed freely. */
-const NATIONALITIES = [
-  "Tanzanian", "Kenyan", "Ugandan", "Rwandan", "Burundian", "Congolese", "Zambian", "Malawian", "Mozambican",
-  "South Sudanese", "Somali", "Ethiopian", "Comorian", "South African", "Zimbabwean", "Botswanan", "Namibian",
-  "Nigerian", "Ghanaian", "Egyptian", "Moroccan", "Algerian", "Tunisian", "Sudanese", "Senegalese", "Cameroonian",
-  "Ivorian", "Malagasy", "Mauritian", "Angolan",
-  "British", "American", "Canadian", "German", "French", "Italian", "Spanish", "Dutch", "Belgian", "Swiss",
-  "Swedish", "Norwegian", "Danish", "Finnish", "Irish", "Polish", "Portuguese", "Russian", "Ukrainian", "Czech",
-  "Austrian", "Chinese", "Indian", "Pakistani", "Japanese", "Korean", "Emirati", "Saudi", "Omani", "Qatari",
-  "Israeli", "Turkish", "Iranian", "Australian", "New Zealander", "Brazilian", "Mexican", "Argentine",
-];
 
 type Property = {
   id: number;
@@ -135,6 +113,10 @@ export default function BookingConfirmPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A sponsored event this place hosts on these nights: entries can be bought with the stay.
+  const [eventOffer, setEventOffer] = useState<EventOffer | null>(null);
+  const [runners, setRunners] = useState<Runner[]>([]);
+  const [runnersChecked, setRunnersChecked] = useState(false);
   const [property, setProperty] = useState<Property | null>(null);
   // Nightly stays where the guest pays for electricity must be ticked before paying.
   const [electricityAccepted, setElectricityAccepted] = useState(false);
@@ -162,8 +144,6 @@ export default function BookingConfirmPage() {
   const [emailTouched, setEmailTouched] = useState(false);
   const [nationality, setNationality] = useState("");
   const [sex, setSex] = useState<"Male" | "Female" | "Other" | "">("");
-  const [nationalityOpen, setNationalityOpen] = useState(false);
-  const [nationalityCursor, setNationalityCursor] = useState(0);
   const [ageGroup] = useState<"Adult" | "Child" | "">("Adult");
   const specialRequests = "";
   /** Set when details were prefilled from the signed-in account */
@@ -252,7 +232,6 @@ export default function BookingConfirmPage() {
   const [arrivalTimeHour, setArrivalTimeHour] = useState<string>("");
   const [arrivalTimeMinute, setArrivalTimeMinute] = useState<string>("");
   const [arrivalDatePickerOpen, setArrivalDatePickerOpen] = useState(false);
-  const [isGuestSelectorOpen, setIsGuestSelectorOpen] = useState(false);
   const [checkInPickerOpen, setCheckInPickerOpen] = useState(false);
   const [checkOutPickerOpen, setCheckOutPickerOpen] = useState(false);
 
@@ -677,6 +656,14 @@ export default function BookingConfirmPage() {
       return;
     }
 
+    const unready = runners.findIndex((runner) => missingFor(runner));
+    if (unready >= 0) {
+      setRunnersChecked(true);
+      setError(`Runner ${unready + 1} still needs ${missingFor(runners[unready])}.`);
+      setSubmitting(false);
+      return;
+    }
+
     if (!sanitizeNationalityInput(nationality).trim()) {
       setError("Please enter your nationality");
       setSubmitting(false);
@@ -818,6 +805,7 @@ export default function BookingConfirmPage() {
         eventVisitToken: readOwnEventVisit(),
         // The guest ticked that they pay for electricity (only sent when they must).
         ...(guestPaysElectricity(electricityRule) ? { acceptElectricity: electricityAccepted } : {}),
+        ...(forEvent ? { event: { programme: eventOffer!.key, runners } } : {}),
       };
 
       // Create booking
@@ -1119,11 +1107,35 @@ export default function BookingConfirmPage() {
   const baseStaySubtotal = pricePerNight * nights * roomsQty;
   const extraGuestSubtotal = extraGuestCount * extraGuestRate * nights;
   const subtotal = Math.round((baseStaySubtotal + extraGuestSubtotal) * 100) / 100;
-  const totalAmount = subtotal;
+  // A stay for an event is never dearer than the owner promised, so its own price is used.
+  const forEvent = Boolean(eventOffer && (runners.length || cameForEvent(eventOffer.slug)));
+  const entriesAmount = forEvent ? runners.length * eventOffer!.fee : 0;
+  const eventSaving = forEvent ? Math.max(0, Math.round((subtotal - eventOffer!.stay) * 100) / 100) : 0;
+  const totalAmount = forEvent ? eventOffer!.stay : subtotal;
   const currency = property?.currency || "TZS"; // always TZS — settlement currency
 
   // Calculate total including transport
-  const finalTotal = totalAmount + (includeTransport && transportFare !== null ? transportFare : 0);
+  const finalTotal = totalAmount + (includeTransport && transportFare !== null ? transportFare : 0) + entriesAmount;
+
+  const runnersKey = `${property?.id ?? 0}:${bookingData?.checkIn ?? ""}`;
+  useEffect(() => {
+    const checkIn = bookingData?.checkIn, checkOut = bookingData?.checkOut;
+    if (!property?.id || !checkIn || !checkOut) { setEventOffer(null); return; }
+    const stop = new AbortController();
+    const ask = new URLSearchParams({ property: String(property.id), checkIn, checkOut, rooms: String(roomsQty), guests: String(guestCount) });
+    // The same room the booking will name, so the price shown is the price charged.
+    const room = getRoomCodeForAvailabilityCheck();
+    if (room) ask.set("room", room);
+    fetch(`/api/public/event-entries/offer?${ask}`, { signal: stop.signal }).then((r) => (r.ok ? r.json() : null)).then((body) => setEventOffer(body?.event ?? null)).catch(() => { if (!stop.signal.aborted) setEventOffer(null); });
+    return () => stop.abort();
+  }, [property?.id, bookingData?.checkIn, bookingData?.checkOut, roomsQty, guestCount, getRoomCodeForAvailabilityCheck]);
+  // Somebody who came from the event most likely runs, so one runner is ready to fill in.
+  const offerSlug = eventOffer?.slug ?? null, offerOpen = Boolean(eventOffer && !eventOffer.soldOut);
+  useEffect(() => {
+    if (!offerSlug || !offerOpen) { setRunners([]); return; }
+    setRunners((now) => (now.length ? now : readRunners(runnersKey) ?? (cameForEvent(offerSlug) ? [NOBODY] : [])));
+  }, [offerSlug, offerOpen, runnersKey]);
+  useEffect(() => { if (runners.length > guestCount) setRunners((now) => now.slice(0, guestCount)); }, [guestCount, runners.length]);
 
   // ── Display-currency conversion (presentation only — never changes what is charged) ──
   // If viewer has selected a non-TZS display currency, convert TZS amounts for display.
@@ -1445,1770 +1457,871 @@ export default function BookingConfirmPage() {
   }
 
   if (loading) return <TicketLoader kind="stay" {...stayInAddress(searchParams)} />;
-
-  if (error && !property) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-blue-50/30 to-slate-50 p-6">
-        <div className="max-w-md w-full bg-white/80 backdrop-blur-sm rounded-2xl shadow-xl border-2 border-red-200/60 p-8 text-center animate-in fade-in slide-in-from-bottom-4 duration-300">
-          <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-            <AlertCircle className="w-8 h-8 text-red-500" />
-          </div>
-          <h2 className="text-2xl font-bold text-slate-900 mb-3">Error</h2>
-          <p className="text-slate-600 mb-6 leading-relaxed">{error}</p>
-          <Link
-            href="/public/properties"
-            className="inline-flex items-center justify-center px-6 py-3 rounded-xl bg-gradient-to-r from-[#02665e] to-[#014e47] text-white font-semibold hover:from-[#014e47] hover:to-[#02665e] transition-all duration-300 shadow-lg hover:shadow-xl transform hover:scale-105 active:scale-95"
-          >
-            Browse Properties
-          </Link>
-        </div>
-      </div>
-    );
+  if (!property) {
+    return <PayPage back="/public/properties"><div className="public-container"><PageProblem what="stay to book" note={error} back={{ href: "/public/properties", label: "See stays" }} /></div></PayPage>;
   }
 
+  const shown = (n: number) => (isDisplayingForeign ? fmtDisplay(n).primary : eventMoney(n, "TZS"));
+  const inShillings = (n: number) => (isDisplayingForeign ? fmtDisplay(n).note : null);
+  const nightWord = `${nights} ${nights === 1 ? "night" : "nights"}`, checking = availabilityState.status === "checking", taken = availabilityState.status === "unavailable";
+  const places = [property.city, property.district, property.regionName].map((p) => titleCase(String(p || "").trim(), true)), place = places.filter((p, i) => p && places.findIndex((q) => q.toLowerCase() === p.toLowerCase()) === i).join(", ");
+  const kind = String(property.type || "").toLowerCase().replace(/_/g, " ");
+  // Separate units are whole places with a count, so they are said as units and never as "entire".
+  const specs: any[] = Array.isArray(property.roomsSpec) ? property.roomsSpec : [], units = specs.some((u) => u?.bookingMode === "ENTIRE_UNIT" && u?.unitStyle === "UNIT"), entire = !units && specs.some((u) => u?.bookingMode === "ENTIRE_UNIT");
+  const roomName = selectedPricingRoom && (selectedRoomCode || selectedRoomIndex !== null) ? String(selectedPricingRoom.roomType || selectedPricingRoom.name || selectedPricingRoom.label || "") : "";
+  const roomWord = entire ? `Entire ${roomName || kind || "place"}` : `${roomsQty} ${units ? "unit" : "room"}${roomsQty === 1 ? "" : "s"}${roomName ? `, ${roomName}` : ""}`;
+  const lines: BillLine[] = [{ label: "Stay", note: `${eventMoney(pricePerNight, "TZS")} x ${nightWord}${roomsQty > 1 ? ` x ${roomsQty} rooms` : ""}`, amount: shown(baseStaySubtotal) }];
+  if (extraGuestCount > 0) lines.push({ label: "Additional guests", note: `${extraGuestCount} x ${eventMoney(extraGuestRate, "TZS")} x ${nightWord}`, amount: shown(extraGuestSubtotal) });
+  if (eventSaving > 0) lines.push({ label: "Event price", note: "Lower on the nights of the event", amount: `less ${shown(eventSaving)}`, less: true });
+  if (entriesAmount > 0) lines.push({ label: runners.length === 1 ? "Entry" : "Entries", note: `${runners.length} for ${eventOffer!.title}`, amount: shown(entriesAmount) });
+  if (includeTransport && transportFare !== null) lines.push({ label: "Ride", note: `${getVehicleTypeLabel(transportVehicleType)} to the property`, amount: shown(transportFare) });
+  const rideOpen = includeTransport && (calculatingFare || transportOriginLat === null || transportOriginLng === null || transportFare === null);
+  // Free cancellation ends 24 hours before check-in, as the policy says.
+  const cancelBy = bookingData?.checkIn && !isNaN(Date.parse(bookingData.checkIn)) ? new Date(Date.parse(bookingData.checkIn) - 86_400_000) : null;
+
   return (
-    <div className="stay-page min-h-screen bg-white sm:bg-slate-50">
-      {/* Header */}
-      <div className="bg-white/80 backdrop-blur-sm border-b border-slate-200/60 shadow-sm sticky top-0 z-10">
-        <div className="public-container flex items-center gap-4 py-3">
-          <Link
-            href={property ? `/public/properties/${property.slug}` : "/public/properties"}
-            aria-label="Back to property"
-            className="group inline-flex h-9 w-9 flex-none items-center justify-center rounded-lg text-slate-600 no-underline transition-colors hover:bg-slate-100 hover:text-[#02665e]"
-          >
-            <ChevronLeft className="h-5 w-5 transition-transform duration-200 group-hover:-translate-x-0.5" />
-          </Link>
-          {/* Where the guest is in the booking */}
-          <ol className="m-0 flex min-w-0 flex-1 list-none items-center justify-center gap-2 p-0 text-[12.5px] sm:gap-3" aria-label="Booking steps">
-            {[
-              { label: "Your stay", state: "done" },
-              { label: "Guest details", state: "current" },
-              { label: "Payment", state: "next" },
-            ].map((step, i) => (
-              <li key={step.label} className="flex min-w-0 items-center gap-2 sm:gap-3" aria-current={step.state === "current" ? "step" : undefined}>
-                {i > 0 && (
-                  <span aria-hidden className={`h-px w-5 sm:w-10 ${step.state === "next" ? "bg-slate-200" : "bg-[#02665e]"}`} />
-                )}
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span
-                    className={`flex h-6 w-6 flex-none items-center justify-center rounded-full text-[11.5px] font-bold ${
-                      step.state === "done"
-                        ? "bg-[#02665e] text-white"
-                        : step.state === "current"
-                          ? "bg-white text-[#02665e] ring-2 ring-inset ring-[#02665e]"
-                          : "bg-slate-100 text-slate-400"
-                    }`}
-                  >
-                    {step.state === "done" ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> : i + 1}
-                  </span>
-                  <span
-                    className={`truncate ${step.state === "next" ? "text-slate-400" : "font-semibold text-slate-900"} ${step.state === "current" ? "" : "hidden sm:inline"}`}
-                  >
-                    {step.label}
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ol>
-          <span className="w-9 flex-none" aria-hidden />
-        </div>
-      </div>
-
-      <div className={`public-container pb-8 pt-0 sm:pt-8 lg:py-12 ${ticketArrive}`}>
-        <div className="grid grid-cols-1 gap-0 sm:gap-6 lg:grid-cols-3 lg:gap-8">
-          {/* Main Content */}
-          <div className="space-y-0 sm:space-y-6 lg:col-span-2">
-            {/* Your stay: property, dates, live availability and guests in one connected piece */}
-            <div className="stay-edge stay-edge-plain box-border overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-[0_18px_40px_-28px_rgba(2,40,36,0.35)]">
-              {property && (() => {
-                const tidy = (s: unknown) => {
-                  const v = String(s ?? "").trim();
-                  if (!v || v !== v.toUpperCase()) return v;
-                  return v.toLowerCase().replace(/-/g, " ").replace(/\b(\w)(\w*)/g, (_m, a: string, b: string) => (["es", "wa", "la", "ya", "na"].includes(a + b) ? a + b : a.toUpperCase() + b));
-                };
-                const seen = new Set<string>();
-                const place = [property.city, property.district, property.regionName]
-                  .map(tidy)
-                  .filter((p) => {
-                    const k = p.toLowerCase().replace(/[^a-z]/g, "");
-                    if (!k || seen.has(k)) return false;
-                    seen.add(k);
-                    return true;
-                  })
-                  .join(", ");
-                const dayParts = (iso: string | null | undefined) => {
-                  if (!iso) return null;
-                  const d = new Date(iso);
-                  if (isNaN(d.getTime())) return null;
-                  return {
-                    weekday: d.toLocaleDateString("en-GB", { weekday: "long" }),
-                    day: d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
-                    year: d.getFullYear(),
-                  };
-                };
-                const inDay = dayParts(bookingData?.checkIn);
-                const outDay = dayParts(bookingData?.checkOut);
-                const adults = bookingData?.adults || 1;
-                const children = bookingData?.children || 0;
-                const pets = bookingData?.pets || 0;
-                const guestsLabel = [
-                  `${adults} adult${adults !== 1 ? "s" : ""}`,
-                  children ? `${children} child${children !== 1 ? "ren" : ""}` : "",
-                  pets ? `${pets} pet${pets !== 1 ? "s" : ""}` : "",
-                ]
-                  .filter(Boolean)
-                  .join(", ");
-                const status = availabilityState.status;
-                const hasDates = Boolean(bookingData?.checkIn && bookingData?.checkOut);
-
-                const counter = (label: string, value: number, min: number, set: (n: number) => void) => (
-                  <div className="flex items-center justify-between gap-3 py-2.5">
-                    <div>
-                      <p className="m-0 text-[14px] font-semibold text-slate-900">{label}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => set(Math.max(min, value - 1))}
-                        disabled={value <= min}
-                        aria-label={`Fewer ${label.toLowerCase()}`}
-                        className="flex h-9 w-9 items-center justify-center rounded-full border border-solid border-slate-300 bg-white text-lg font-semibold text-slate-700 transition-colors hover:border-[#02665e] hover:text-[#02665e] disabled:cursor-not-allowed disabled:opacity-35"
-                      >
-                        −
-                      </button>
-                      <span className="w-6 text-center text-[15px] font-bold tabular-nums text-slate-900">{value}</span>
-                      <button
-                        type="button"
-                        onClick={() => set(value + 1)}
-                        aria-label={`More ${label.toLowerCase()}`}
-                        className="flex h-9 w-9 items-center justify-center rounded-full border border-solid border-slate-300 bg-white text-lg font-semibold text-slate-700 transition-colors hover:border-[#02665e] hover:text-[#02665e]"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-                );
-
-                return (
-                  <>
-                    {/* Property */}
-                    <div className="flex items-center gap-3.5 px-4 pt-4 sm:px-6 sm:pt-5">
-                      <span className="relative flex h-16 w-16 flex-none items-center justify-center overflow-hidden rounded-lg bg-[#e4f1ed] text-[#02665e]">
-                        <Hotel className="h-6 w-6" aria-hidden />
-                        {property.primaryImage && (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={property.primaryImage} alt="" className="absolute inset-0 !h-full w-full object-cover" referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = "none"; }} />
-                        )}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="m-0 text-[12.5px] font-semibold text-[#02665e]">Your stay</p>
-                        <h2 className="m-0 mt-0.5 truncate text-[19px] font-bold leading-tight text-slate-950">{property.title}</h2>
-                        <p className="m-0 mt-1 truncate text-[13px] text-slate-600">
-                          {[property.type ? String(property.type).toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()) : "", place].filter(Boolean).join(" in ") || "Location not specified"}
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* The two dates joined by one line, which also carries the answer: running while we check, then free or not */}
-                    <div className="px-4 pt-4 sm:px-6">
-                      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 sm:gap-5">
-                        {([
-                          { key: "in", label: "Check-in", day: inDay, open: () => setCheckInPickerOpen(true), ref: checkInBtnRef },
-                          { key: "out", label: "Check-out", day: outDay, open: () => setCheckOutPickerOpen(true), ref: checkOutBtnRef },
-                        ] as const).map((cell, i) => {
-                          const btn = (
-                            <button
-                              key={cell.key}
-                              ref={cell.ref}
-                              type="button"
-                              onClick={cell.open}
-                              aria-label={`${cell.label}, ${cell.day ? `${cell.day.weekday} ${cell.day.day} ${cell.day.year}` : "no date yet"}. Change`}
-                              className={`group min-w-0 rounded-md border-0 bg-transparent px-0 py-1 [font-family:inherit] ${i ? "text-right" : "text-left"}`}
-                            >
-                              <span className="block text-[12.5px] text-slate-600">{cell.label}</span>
-                              <span className={`mt-0.5 flex items-center gap-1 text-[20px] font-bold leading-tight tracking-tight transition-colors group-hover:text-[#02665e] ${i ? "justify-end" : ""} ${cell.day ? "text-slate-950" : "text-[#02665e]"}`}>
-                                {cell.day ? cell.day.day : "Add date"}
-                                <ChevronDown className="h-4 w-4 flex-none text-[#02665e]" aria-hidden />
-                              </span>
-                              <span className="block text-[12.5px] text-slate-600">{cell.day ? cell.day.weekday : "\u00a0"}</span>
-                            </button>
-                          );
-                          if (i) return btn;
-                          const free = status === "available", taken = status === "unavailable", checking = status === "checking";
-                          const tone = free ? "bg-[#02665e]" : taken ? "bg-amber-500" : "bg-[#c3dcd6]";
-                          return [
-                            btn,
-                            <div key="nights" className="relative flex items-center justify-center self-center" aria-hidden>
-                              <span className={`absolute left-0 h-2 w-2 rounded-full transition-colors duration-500 ${tone}`} />
-                              <span className="absolute inset-x-1 h-0.5 overflow-hidden bg-[#d3e5e0]">
-                                <span className={`block h-full origin-left transition-transform duration-700 ease-out motion-reduce:transition-none ${free || taken ? `scale-x-100 ${tone}` : "scale-x-0"}`} />
-                                {checking ? <span className="stay-nights-light absolute inset-y-0 left-0 w-1/3 bg-[#02665e]" /> : null}
-                              </span>
-                              <span className={`absolute right-0 h-2 w-2 rounded-full transition-colors duration-500 ${tone}`} />
-                              <span className={`relative whitespace-nowrap rounded-md border border-solid bg-white px-2 py-1 text-[12.5px] font-semibold leading-none transition-colors duration-500 ${free ? "border-[#02665e] text-[#02665e]" : taken ? "border-amber-500 text-amber-800" : "border-[#c3dcd6] text-slate-700"}`}>
-                                {nights > 0 ? `${nights} night${nights !== 1 ? "s" : ""}` : "Nights"}
-                              </span>
-                            </div>,
-                          ];
-                        })}
-                      </div>
-
-                      {/* Live availability, in one line under the dates it belongs to */}
-                      <p className={`m-0 mt-3 flex items-start gap-2 text-[13.5px] leading-snug ${status === "unavailable" ? "text-amber-900" : "text-slate-700"}`} aria-live="polite">
-                        {status === "available" ? <CheckCircle2 className="mt-px h-4 w-4 flex-none text-[#02665e]" aria-hidden />
-                          : status === "checking" ? <span aria-hidden className="mt-px box-border h-4 w-4 flex-none animate-spin rounded-full border-2 border-solid border-[#02665e] !border-r-transparent" />
-                          : status === "unavailable" ? <AlertCircle className="mt-px h-4 w-4 flex-none text-amber-600" aria-hidden />
-                          : <Info className="mt-px h-4 w-4 flex-none text-slate-500" aria-hidden />}
-                        <span className="min-w-0">
-                          {status === "available" ? <><strong className="font-semibold text-[#02665e]">Available for your dates.</strong> Add your details below to book it.</>
-                            : status === "checking" ? <strong className="font-semibold text-[#02665e]">Checking {nights > 0 ? `${nights} night${nights !== 1 ? "s" : ""}` : "your dates"}</strong>
-                            : status === "unavailable" ? (availabilityState.message || "Not available for these dates. Try other dates or another room type.")
-                            : hasDates ? "Choose a check-out date after your check-in." : "Add both dates to check availability."}
-                        </span>
-                      </p>
-
-                      {checkInPickerOpen && (
-                        <>
-                          <div className="fixed inset-0 z-40 bg-black/30" onClick={() => setCheckInPickerOpen(false)} />
-                          <div className="fixed left-1/2 top-1/2 z-[200] -translate-x-1/2 -translate-y-1/2">
-                            <DatePicker
-                              selected={bookingData?.checkIn || undefined}
-                              onSelectAction={(s) => {
-                                const date = Array.isArray(s) ? s[0] : s;
-                                if (bookingData && date) {
-                                  let newCheckOut: string | null = bookingData.checkOut;
-                                  if (newCheckOut && new Date(newCheckOut) <= new Date(date)) newCheckOut = null;
-                                  setBookingData({ ...bookingData, checkIn: date, checkOut: newCheckOut ?? null });
-                                }
-                                setCheckInPickerOpen(false);
-                              }}
-                              onCloseAction={() => setCheckInPickerOpen(false)}
-                              allowRange={false}
-                            />
-                          </div>
-                        </>
-                      )}
-                      {checkOutPickerOpen && (
-                        <>
-                          <div className="fixed inset-0 z-40 bg-black/30" onClick={() => setCheckOutPickerOpen(false)} />
-                          <div className="fixed left-1/2 top-1/2 z-[200] -translate-x-1/2 -translate-y-1/2">
-                            <DatePicker
-                              selected={bookingData?.checkOut || undefined}
-                              initialViewDate={bookingData?.checkIn || undefined}
-                              onSelectAction={(s) => {
-                                const date = Array.isArray(s) ? s[0] : s;
-                                if (bookingData && date) {
-                                  if (bookingData.checkIn && new Date(date) <= new Date(bookingData.checkIn)) {
-                                    setError("Check-out date must be after check-in date");
-                                    setCheckOutPickerOpen(false);
-                                    return;
-                                  }
-                                  setError(null);
-                                  setBookingData({ ...bookingData, checkOut: date });
-                                }
-                                setCheckOutPickerOpen(false);
-                              }}
-                              onCloseAction={() => setCheckOutPickerOpen(false)}
-                              allowRange={false}
-                              minDate={
-                                bookingData?.checkIn
-                                  ? (() => {
-                                      const d = new Date(bookingData.checkIn);
-                                      d.setDate(d.getDate() + 1);
-                                      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-                                    })()
-                                  : undefined
-                              }
-                            />
-                          </div>
-                        </>
-                      )}
-                    </div>
-
-                    {/* Guests */}
-                    <div className="mt-4 border-0 border-t border-solid border-slate-200 px-4 py-1 sm:px-6">
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => setIsGuestSelectorOpen(!isGuestSelectorOpen)}
-                          aria-expanded={isGuestSelectorOpen}
-                          className="group box-border flex min-h-12 w-full items-center gap-2.5 border-0 bg-transparent p-0 text-left [font-family:inherit]"
-                        >
-                          <Users className="h-[18px] w-[18px] flex-none text-[#02665e]" aria-hidden />
-                          <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-slate-950"><span className="sr-only">Guests: </span>{guestsLabel}</span>
-                          <span className="flex flex-none items-center gap-1 text-[13px] font-semibold text-[#02665e] group-hover:underline">
-                            {isGuestSelectorOpen ? "Done" : "Change"}
-                            <ChevronDown className={`h-4 w-4 transition-transform motion-reduce:transition-none ${isGuestSelectorOpen ? "rotate-180" : ""}`} aria-hidden />
-                          </span>
-                        </button>
-                        {isGuestSelectorOpen && bookingData && (
-                          <div className="border-0 border-t border-solid border-slate-200 py-1">
-                            {counter("Adults", adults, 1, (n) => setBookingData({ ...bookingData, adults: n }))}
-                            {counter("Children", children, 0, (n) => setBookingData({ ...bookingData, children: n }))}
-                            {counter("Pets", pets, 0, (n) => setBookingData({ ...bookingData, pets: n }))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    {selectionCapacityExceeded && <p className="m-0 px-4 pb-3 text-[12.5px] font-semibold text-rose-700 sm:px-6" role="alert">This selection sleeps up to {declaredCapacity * roomsQty} guests. Reduce the guest count or choose another room.</p>}
-
-                  </>
-                );
-              })()}
+    <PayPage back={`/public/properties/${property.slug}`}>
+      <PayTicket label="Your booking" status="idle" first={{ label: "Your stay", Icon: BedDouble, now: true }} bill={
+        <Bill title={titleCase(property.title)} kind={[kind, place].filter(Boolean).join(" in ")} photo={property.primaryImage} direct Blank={BedDouble} facts={[{ Icon: Users, text: `${guestCount} ${guestCount === 1 ? "guest" : "guests"}` }, { Icon: BedDouble, text: roomWord }]}
+          lines={lines} total={shown(finalTotal)} small={inShillings(finalTotal)} paid={false} foot={<ul className={css.logos} aria-label="Ways to pay">{PAY_LOGOS.map((logo) => <li key={logo.src}><Image src={logo.src} alt={logo.name} fill sizes="44px" /></li>)}</ul>} />
+      }>
+        <StayStrip checkIn={bookingData?.checkIn} checkOut={bookingData?.checkOut} nights={nights} status={availabilityState.status} message={availabilityState.message} inRef={checkInBtnRef} outRef={checkOutBtnRef}
+          onIn={() => setCheckInPickerOpen(true)} onOut={() => setCheckOutPickerOpen(true)} party={{ adults: bookingData?.adults || 1, children: bookingData?.children || 0, pets: bookingData?.pets || 0 }} onParty={(party) => { if (bookingData) setBookingData({ ...bookingData, ...party }); }}
+          tooMany={selectionCapacityExceeded ? `This room sleeps ${declaredCapacity * roomsQty}. Choose fewer guests or another room.` : null} />
+        {checkInPickerOpen && (
+          <>
+            <div className="fixed inset-0 z-40 bg-black/30" onClick={() => setCheckInPickerOpen(false)} />
+            <div className="fixed left-1/2 top-1/2 z-[200] -translate-x-1/2 -translate-y-1/2">
+              <DatePicker
+                selected={bookingData?.checkIn || undefined}
+                onSelectAction={(s) => {
+                  const date = Array.isArray(s) ? s[0] : s;
+                  if (bookingData && date) {
+                    let newCheckOut: string | null = bookingData.checkOut;
+                    if (newCheckOut && new Date(newCheckOut) <= new Date(date)) newCheckOut = null;
+                    setBookingData({ ...bookingData, checkIn: date, checkOut: newCheckOut ?? null });
+                  }
+                  setCheckInPickerOpen(false);
+                }}
+                onCloseAction={() => setCheckInPickerOpen(false)}
+                allowRange={false}
+              />
             </div>
+          </>
+        )}
+        {checkOutPickerOpen && (
+          <>
+            <div className="fixed inset-0 z-40 bg-black/30" onClick={() => setCheckOutPickerOpen(false)} />
+            <div className="fixed left-1/2 top-1/2 z-[200] -translate-x-1/2 -translate-y-1/2">
+              <DatePicker
+                selected={bookingData?.checkOut || undefined}
+                initialViewDate={bookingData?.checkIn || undefined}
+                onSelectAction={(s) => {
+                  const date = Array.isArray(s) ? s[0] : s;
+                  if (bookingData && date) {
+                    if (bookingData.checkIn && new Date(date) <= new Date(bookingData.checkIn)) {
+                      setError("Check-out date must be after check-in date");
+                      setCheckOutPickerOpen(false);
+                      return;
+                    }
+                    setError(null);
+                    setBookingData({ ...bookingData, checkOut: date });
+                  }
+                  setCheckOutPickerOpen(false);
+                }}
+                onCloseAction={() => setCheckOutPickerOpen(false)}
+                allowRange={false}
+                minDate={
+                  bookingData?.checkIn
+                    ? (() => {
+                        const d = new Date(bookingData.checkIn);
+                        d.setDate(d.getDate() + 1);
+                        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+                      })()
+                    : undefined
+                }
+              />
+            </div>
+          </>
+        )}
 
-            {/* Guest details: who is checking in */}
-            <div className="stay-edge box-border overflow-hidden rounded-2xl border border-solid border-slate-200 bg-white shadow-[0_18px_40px_-28px_rgba(2,40,36,0.35)]">
-              <div className="flex items-center gap-4 border-0 border-b border-solid border-slate-100 px-4 py-4 sm:px-6">
-                <span className="flex h-12 w-12 flex-none items-center justify-center rounded-xl bg-[#02665e]/10 text-[#02665e]">
-                  <UserRound className="h-6 w-6" aria-hidden />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="m-0 text-[11px] font-bold uppercase tracking-[0.12em] text-[#02665e]">Guest details</p>
-                  <h2 className="m-0 text-[20px] font-bold leading-tight text-slate-900">Who is checking in?</h2>
-                  <p className="m-0 mt-0.5 text-[13px] text-slate-500">We use these details to confirm your booking.</p>
-                </div>
-                {detailsKept ? (
-                  <span className="hidden flex-none items-center gap-1.5 rounded-md bg-emerald-50 px-2 py-1 text-[12px] font-semibold text-emerald-800 ring-1 ring-inset ring-emerald-200 sm:inline-flex">
-                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
-                    Your details are kept
-                  </span>
-                ) : prefilledFromAccount && (
-                  <span
-                    className="hidden flex-none items-center gap-1.5 rounded-md bg-emerald-50 px-2 py-1 text-[11.5px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200 sm:inline-flex"
-                    title="Taken from your NoLSAF account. You can edit anything for this booking."
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
-                    Filled from your account
-                  </span>
-                )}
-              </div>
-              {(detailsKept || prefilledFromAccount) && (
-                <p className="m-0 flex items-center gap-1.5 border-0 border-b border-solid border-slate-100 bg-emerald-50/60 px-4 py-2 text-[12px] text-emerald-800 sm:hidden">
-                  <CheckCircle2 className="h-3.5 w-3.5 flex-none" aria-hidden />
-                  {detailsKept ? "Your details are kept. Check them and continue." : "Filled from your account. Edit anything if needed."}
-                </p>
-              )}
+        <form className={css.sheet} onSubmit={handleSubmit}>
+          <div className={css.head}><h1>Who is checking in?</h1>{detailsKept || prefilledFromAccount ? <p><Check aria-hidden />{detailsKept ? "Your details are kept" : "From your account"}</p> : null}</div>
+          <GuestFields guest={{ name: guestName, phone: guestPhone, email: guestEmail, nationality, sex }} phoneGood={Boolean(normalizedPhoneForApi)} phoneWrong={phoneInlineError} emailGood={Boolean(normalizedEmailForApi) && isValidEmail(normalizedEmailForApi)} emailWrong={emailInlineError}
+            onChange={(change) => {
+              setError(null);
+              if (change.name !== undefined) setGuestName(change.name);
+              if (change.phone !== undefined) setGuestPhone(sanitizePhoneInput(change.phone));
+              if (change.email !== undefined) setGuestEmail(change.email.replace(/\s+/g, ""));
+              if (change.nationality !== undefined) setNationality(sanitizeNationalityInput(change.nationality));
+              if (change.sex !== undefined) setSex(change.sex);
+            }}
+            onPhoneDone={() => { setPhoneTouched(true); const normalized = normalizeTzPhoneForApi(guestPhone); if (normalized) setGuestPhone(normalized); }} onEmailDone={() => setEmailTouched(true)} />
 
-              <form onSubmit={handleSubmit} className="space-y-4 overflow-x-hidden px-4 py-5 sm:px-6">
+          {eventOffer ? (
+            <div className={css.part}>
+              <EventRunners offer={eventOffer} runners={runners} guests={guestCount} first={{ name: guestName, phone: guestPhone }} checked={runnersChecked}
+                onChange={(next) => { setError(null); setRunners(next); keepRunners(runnersKey, next); }} />
+            </div>
+          ) : null}
+
+          <div className={css.part}>
+            {transportLocked ? (
+              <div className={css.ride} data-off role="note"><i aria-hidden><Car /></i><p><b>No rides here yet</b>{transportGate?.reason || "Your stay books as normal. Plan your own way for now."}</p></div>
+            ) : (
+              <button type="button" role="switch" aria-checked={includeTransport} className={css.ride} onClick={() => { setError(null); setIncludeTransport((value) => !value); }}>
+                <i aria-hidden><Car /></i><p><b>Add a ride to the property</b>{includeTransport ? "Its fare is added to your total" : "From your place, airport, bus or ferry"}</p><s aria-hidden />
+              </button>
+            )}
+            {includeTransport && !transportLocked && (
+              <div className="mt-5">
                 {(() => {
-                  const phoneOk = Boolean(normalizedPhoneForApi);
-                  const emailOk = Boolean(normalizedEmailForApi) && isValidEmail(normalizedEmailForApi);
-                  const field = (invalid: boolean, ok: boolean) =>
-                    `box-border h-12 w-full min-w-0 rounded-xl border border-solid bg-white pl-11 pr-10 text-[15px] text-slate-900 outline-none transition placeholder:text-slate-400 focus:ring-4 ${
-                      invalid
-                        ? "border-rose-300 focus:border-rose-400 focus:ring-rose-100"
-                        : ok
-                          ? "border-emerald-300 focus:border-[#02665e] focus:ring-[#02665e]/10"
-                          : "border-slate-300 hover:border-slate-400 focus:border-[#02665e] focus:ring-[#02665e]/10"
-                    }`;
-                  const label = (text: string, required: boolean) => (
-                    <span className="mb-1.5 flex items-center justify-between text-[13px] font-semibold text-slate-700">
-                      <span>
-                        {text}
-                        {required && <span className="ml-0.5 text-rose-500">*</span>}
-                      </span>
+                  // Seats per vehicle decide what fits this booking's group.
+                  const vehicles = [
+                    { value: "BODA" as TransportVehicleType, Icon: Bike, label: "Boda", seats: 1, fits: "1 rider, a small bag" },
+                    { value: "BAJAJI" as TransportVehicleType, Icon: CarTaxiFront, label: "Bajaji", seats: 3, fits: "Up to 3, small bags" },
+                    { value: "CAR" as TransportVehicleType, Icon: Car, label: "Car", seats: 4, fits: "Up to 4, 2 suitcases" },
+                    { value: "XL" as TransportVehicleType, Icon: Bus, label: "XL / Van", seats: 7, fits: "Up to 7, big bags" },
+                    { value: "PREMIUM" as TransportVehicleType, Icon: CarFront, label: "Premium", seats: 4, fits: "Up to 4, extra comfort" },
+                  ];
+                  const riders = Math.max(1, guestCount);
+                  const propertyLat: number | null = property?.latitude ?? null;
+                  const propertyLng: number | null = property?.longitude ?? null;
+                  const bestFit: TransportVehicleType = riders <= 4 ? "CAR" : "XL";
+                  // A live price per vehicle once the pickup is known (same calculator as the total).
+                  const pickupReady =
+                    transportOriginLat !== null && transportOriginLng !== null && propertyLat !== null && propertyLng !== null &&
+                    (pickupMode !== "current" || currentPickupConfirmed);
+                  const fareAt = (() => {
+                    if (!(requiresArrivalInfo && arrivalDate)) return undefined;
+                    const d = new Date(arrivalDate);
+                    if (isNaN(d.getTime())) return undefined;
+                    if (arrivalTimeHour) d.setHours(parseInt(arrivalTimeHour) || 0);
+                    if (arrivalTimeMinute) d.setMinutes(parseInt(arrivalTimeMinute) || 0);
+                    return d;
+                  })();
+                  const quote = (type: TransportVehicleType) => {
+                    if (!pickupReady) return null;
+                    try {
+                      const f = calculateTransportFare(
+                        { latitude: transportOriginLat!, longitude: transportOriginLng! },
+                        { latitude: propertyLat!, longitude: propertyLng! },
+                        property?.currency || "TZS",
+                        fareAt,
+                        type,
+                      );
+                      return f.distance > MAX_RIDE_KM ? null : f;
+                    } catch {
+                      return null;
+                    }
+                  };
+                  const modes = [
+                    { mode: "current" as const, icon: <Navigation className="h-4 w-4" />, title: "My location", desc: "Use GPS now" },
+                    { mode: "arrival" as const, icon: <Plane className="h-4 w-4" />, title: "Arrival point", desc: "Airport, bus or ferry" },
+                    { mode: "manual" as const, icon: <MapPin className="h-4 w-4" />, title: "An address", desc: "Search a place" },
+                  ];
+                  const resetPickup = () => {
+                    setTransportOriginAddress("");
+                    setTransportOriginLat(null);
+                    setTransportOriginLng(null);
+                    setTransportFare(null);
+                    setCurrentPickupConfirmed(false);
+                    setCurrentPickupNeedsConfirm(false);
+                    setPickupPresetId("");
+                  };
+                  const pinSet = transportOriginLat !== null && transportOriginLng !== null;
+                  const vehicle = vehicles.find((v) => v.value === transportVehicleType);
+                  const step = (n: number, done: boolean, active: boolean) => (
+                    <span
+                      className={`relative z-10 hidden h-7 w-7 flex-none sm:flex items-center justify-center rounded-full text-[12px] font-bold ring-4 ring-white ${
+                        done ? "bg-[#02665e] text-white" : active ? "bg-white text-[#02665e] ring-offset-0 [box-shadow:inset_0_0_0_2px_#02665e]" : "bg-[#eef8f5] text-[#566b65]"
+                      }`}
+                    >
+                      {done ? <CheckCircle2 className="h-4 w-4" aria-hidden /> : n}
                     </span>
                   );
-                  const tick = (show: boolean) =>
-                    show ? <CheckCircle2 className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-emerald-600" aria-hidden /> : null;
-                  const nameOk = guestName.trim().length >= 3;
 
                   return (
-                    <>
-                      <label className="block min-w-0">
-                        {label("Full name", true)}
-                        <span className="relative block">
-                          <UserRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-                          <input
-                            type="text"
-                            value={guestName}
-                            onChange={(e) => setGuestName(e.target.value)}
-                            required
-                            autoComplete="name"
-                            className={field(false, nameOk)}
-                            placeholder="As it appears on your ID"
-                          />
-                          {tick(nameOk)}
-                        </span>
-                      </label>
+                    <ol className="relative m-0 list-none space-y-5 p-0">
+                      {/* Rail connecting the three steps */}
+                      <span aria-hidden className="absolute bottom-3 left-[13px] top-3 hidden w-0.5 rounded-full bg-[#eef8f5] sm:block" />
 
-                      <div className="grid gap-4 sm:grid-cols-2">
-                        <label className="block min-w-0">
-                          {label("Phone number", true)}
-                          <span className="relative block">
-                            <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-                            <input
-                              type="tel"
-                              value={guestPhone}
-                              inputMode="tel"
-                              autoComplete="tel"
-                              onChange={(e) => {
-                                setError(null);
-                                setGuestPhone(sanitizePhoneInput(e.target.value));
-                              }}
-                              onBlur={() => {
-                                setPhoneTouched(true);
-                                const normalized = normalizeTzPhoneForApi(guestPhone);
-                                if (normalized) setGuestPhone(normalized);
-                              }}
-                              required
-                              aria-invalid={Boolean(phoneInlineError)}
-                              className={field(Boolean(phoneInlineError), phoneOk)}
-                              placeholder="+255 7XX XXX XXX"
-                            />
-                            {tick(phoneOk)}
-                          </span>
-                          {phoneInlineError ? (
-                            <span className="mt-1 block text-[12px] font-medium text-rose-600">{phoneInlineError}</span>
-                          ) : (
-                            <span className="mt-1 block text-[12px] text-slate-400">So the property can reach you</span>
-                          )}
-                        </label>
-
-                        <label className="block min-w-0">
-                          {label("Email", false)}
-                          <span className="relative block">
-                            <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-                            <input
-                              type="email"
-                              value={guestEmail}
-                              inputMode="email"
-                              autoComplete="email"
-                              onChange={(e) => {
-                                setError(null);
-                                setGuestEmail(e.target.value.replace(/\s+/g, ""));
-                              }}
-                              onBlur={() => setEmailTouched(true)}
-                              aria-invalid={Boolean(emailInlineError)}
-                              className={field(Boolean(emailInlineError), emailOk)}
-                              placeholder="you@example.com"
-                            />
-                            {tick(emailOk)}
-                          </span>
-                          {emailInlineError ? (
-                            <span className="mt-1 block text-[12px] font-medium text-rose-600">{emailInlineError}</span>
-                          ) : (
-                            <span className="mt-1 block text-[12px] text-slate-400">For a copy of your booking</span>
-                          )}
-                        </label>
-                      </div>
-
-                      <div className="grid gap-4 sm:grid-cols-2">
-                        {(() => {
-                          // Smart nationality: type to search a known list; anything else is kept as typed ("Other").
-                          const q = nationality.trim().toLowerCase();
-                          const known = NATIONALITIES.some((n) => n.toLowerCase() === q);
-                          const matches = (q
-                            ? NATIONALITIES.filter((n) => n.toLowerCase().startsWith(q)).concat(
-                                NATIONALITIES.filter((n) => !n.toLowerCase().startsWith(q) && n.toLowerCase().includes(q))
-                              )
-                            : NATIONALITIES.slice(0, 8)
-                          ).slice(0, 7);
-                          const showOther = q.length >= 2 && !known;
-                          const options = [...matches, ...(showOther ? [`__other__`] : [])];
-                          const pick = (value: string) => {
-                            setNationality(sanitizeNationalityInput(value));
-                            setNationalityOpen(false);
-                          };
-                          return (
-                            <div className="relative block min-w-0">
-                              {label("Nationality", true)}
-                              <span className="relative block">
-                                <Globe className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-                                <input
-                                  type="text"
-                                  role="combobox"
-                                  aria-expanded={nationalityOpen}
-                                  aria-controls="nationality-options"
-                                  aria-autocomplete="list"
-                                  value={nationality}
-                                  inputMode="text"
-                                  autoComplete="off"
-                                  onFocus={() => {
-                                    setNationalityOpen(true);
-                                    setNationalityCursor(0);
-                                  }}
-                                  onBlur={() => window.setTimeout(() => setNationalityOpen(false), 120)}
-                                  onChange={(e) => {
-                                    setError(null);
-                                    setNationality(sanitizeNationalityInput(e.target.value));
-                                    setNationalityOpen(true);
-                                    setNationalityCursor(0);
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (!nationalityOpen || options.length === 0) return;
-                                    if (e.key === "ArrowDown") {
-                                      e.preventDefault();
-                                      setNationalityCursor((c) => Math.min(options.length - 1, c + 1));
-                                    } else if (e.key === "ArrowUp") {
-                                      e.preventDefault();
-                                      setNationalityCursor((c) => Math.max(0, c - 1));
-                                    } else if (e.key === "Enter") {
-                                      e.preventDefault();
-                                      const chosen = options[nationalityCursor];
-                                      pick(chosen === "__other__" ? nationality : chosen);
-                                    } else if (e.key === "Escape") {
-                                      setNationalityOpen(false);
-                                    }
-                                  }}
-                                  className={field(false, known)}
-                                  placeholder="Search, e.g. Tanzanian"
-                                />
-                                {known ? (
-                                  tick(true)
-                                ) : nationality ? (
-                                  <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 rounded bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-500">
-                                    Other
-                                  </span>
-                                ) : null}
-                              </span>
-
-                              {nationalityOpen && options.length > 0 && (
-                                <ul
-                                  id="nationality-options"
-                                  role="listbox"
-                                  className="absolute left-0 right-0 top-full z-30 m-0 mt-1 max-h-64 list-none overflow-y-auto rounded-xl border border-solid border-slate-200 bg-white p-1 shadow-[0_18px_40px_-16px_rgba(15,23,42,0.35)]"
-                                >
-                                  {options.map((opt, i) => {
-                                    const active = i === nationalityCursor;
-                                    const isOther = opt === "__other__";
-                                    return (
-                                      <li
-                                        key={opt}
-                                        role="option"
-                                        aria-selected={active}
-                                        onMouseDown={(e) => {
-                                          e.preventDefault();
-                                          pick(isOther ? nationality : opt);
-                                        }}
-                                        onMouseEnter={() => setNationalityCursor(i)}
-                                        className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-[14px] ${
-                                          active ? "bg-[#02665e]/[0.07] text-[#02665e]" : "text-slate-700"
-                                        } ${isOther ? "mt-1 border-0 border-t border-solid border-slate-100" : ""}`}
-                                      >
-                                        {isOther ? (
-                                          <span className="min-w-0 truncate">
-                                            Use <span className="font-semibold">&ldquo;{nationality.trim()}&rdquo;</span>
-                                            <span className="ml-1.5 text-[12px] text-slate-400">Other</span>
-                                          </span>
-                                        ) : (
-                                          <span className="min-w-0 truncate">{opt}</span>
-                                        )}
-                                        {!isOther && opt.toLowerCase() === q && <CheckCircle2 className="h-4 w-4 flex-none text-[#02665e]" aria-hidden />}
-                                      </li>
-                                    );
-                                  })}
-                                </ul>
-                              )}
-                            </div>
-                          );
-                        })()}
-
-                        <div className="min-w-0">
-                          {label("Gender", true)}
-                          {/* Segmented choice: one tap, no dropdown */}
-                          <div role="radiogroup" aria-label="Gender" className="grid h-12 grid-cols-3 gap-2">
-                            {(["Male", "Female", "Other"] as const).map((option) => {
-                              const on = sex === option;
+                      {/* 1. Vehicle */}
+                      <li className="relative flex gap-3">
+                        {step(1, Boolean(transportVehicleType), !transportVehicleType)}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <p className="m-0 text-[14px] font-semibold text-[#063f3a]"><span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#02665e] align-[1px] text-[12.5px] font-bold text-white sm:hidden">1</span>Choose your ride</p>
+                            <p className="m-0 text-[12.5px] text-[#566b65]">
+                              For {riders} guest{riders === 1 ? "" : "s"}
+                              {pickupReady ? null : <span className="hidden text-[#566b65] sm:inline"> · prices show once pickup is set</span>}
+                            </p>
+                          </div>
+                          <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2" role="radiogroup" aria-label="Vehicle type">
+                            {vehicles.map((v) => {
+                              const on = transportVehicleType === v.value;
+                              // Over 7 guests the van stays bookable for the first group.
+                              const tooSmall = v.seats < riders && !(riders > 7 && v.value === "XL");
+                              const best = !tooSmall && v.value === bestFit;
+                              const q = tooSmall ? null : quote(v.value);
                               return (
                                 <button
-                                  key={option}
+                                  key={v.value}
                                   type="button"
                                   role="radio"
                                   aria-checked={on}
-                                  onClick={() => setSex(option)}
-                                  
-                                  className={`box-border flex items-center justify-center gap-2 rounded-xl border border-solid px-2 text-[14px] font-medium transition-all ${
-                                    on
-                                      ? "border-[#02665e] bg-[#02665e]/[0.06] font-semibold text-[#02665e] shadow-[0_6px_16px_-12px_rgba(2,102,94,0.7)]"
-                                      : "border-slate-300 bg-white text-slate-700 hover:border-[#02665e]/40 hover:text-slate-900"
+                                  aria-disabled={tooSmall}
+                                  disabled={tooSmall}
+                                  title={tooSmall ? `Fits ${v.seats}, you are ${riders}` : undefined}
+                                  onClick={() => setTransportVehicleType(v.value)}
+                                  className={`group box-border flex min-w-0 items-center gap-3 rounded-lg border border-solid px-3 py-2.5 text-left transition-colors ${
+                                    tooSmall
+                                      ? "cursor-not-allowed border-[#cfe3dc] bg-[#eef8f5] opacity-60"
+                                      : on
+                                        ? "border-[#02665e] bg-[#02665e]/[0.05]"
+                                        : "border-[#cfe3dc] bg-white hover:border-[#02665e]/40 hover:bg-[#eef8f5]"
                                   }`}
                                 >
-                                  {/* Radio dot so it reads as a single choice */}
-                                  <span
-                                    aria-hidden
-                                    className={`box-border flex h-4 w-4 flex-none items-center justify-center rounded-full border-2 border-solid ${
-                                      on ? "border-[#02665e]" : "border-slate-300"
-                                    }`}
-                                  >
-                                    {on && <span className="h-2 w-2 rounded-full bg-[#02665e]" />}
+                                  <span className={`grid h-9 w-9 flex-none place-items-center rounded-md ${on ? "bg-[#02665e] text-white" : "bg-[#02665e]/[0.08] text-[#02665e]"}`}>
+                                    <v.Icon className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden />
                                   </span>
-                                  {option}
+                                  <span className="min-w-0 flex-1">
+                                    <span className="flex items-center gap-1.5">
+                                      <span className={`truncate text-[13.5px] font-semibold ${on ? "text-[#02665e]" : "text-[#063f3a]"}`}>{v.label}</span>
+                                      {best ? <span className="flex-none rounded bg-[#dff2ec] px-1.5 py-px text-[12px] font-semibold text-[#02665e]">Best fit</span> : null}
+                                    </span>
+                                    <span className="block truncate text-[12.5px] text-[#566b65]">{tooSmall ? `Fits ${v.seats}, too small for ${riders}` : v.fits}</span>
+                                  </span>
+                                  <span className="flex-none text-right">
+                                    {q ? (
+                                      <>
+                                        <span className="block text-[13px] font-semibold tabular-nums text-[#063f3a]">{q.total.toLocaleString("en-US")} <span className="text-[12.5px] font-medium text-[#566b65]">{q.currency}</span></span>
+                                        <span className="block text-[12.5px] tabular-nums text-[#566b65]">about {q.estimatedTime} min</span>
+                                      </>
+                                    ) : null}
+                                  </span>
+                                  <span className={`grid h-4 w-4 flex-none place-items-center rounded-full border-2 border-solid ${on ? "border-[#02665e]" : "border-[#a9cfc3]"}`} aria-hidden>
+                                    {on ? <span className="h-2 w-2 rounded-full bg-[#02665e]" /> : null}
+                                  </span>
                                 </button>
                               );
                             })}
                           </div>
+                          {riders > 7 ? (
+                            <p className="m-0 mt-2 flex items-start gap-1.5 text-[12px] text-amber-800">
+                              <AlertCircle className="mt-px h-3.5 w-3.5 flex-none" aria-hidden />
+                              {riders} guests is more than one van carries. Book the van for the first group; others can follow by their own transport.
+                            </p>
+                          ) : null}
                         </div>
-                      </div>
-                    </>
+                      </li>
+
+                      {/* 2. Pickup */}
+                      <li className={`relative flex gap-3 ${transportVehicleType ? "" : "opacity-50"}`}>
+                        {step(2, pinSet, Boolean(transportVehicleType) && !pinSet)}
+                        <div className="min-w-0 flex-1">
+                          <p className="m-0 text-[14px] font-semibold text-[#063f3a]"><span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#02665e] align-[1px] text-[12.5px] font-bold text-white sm:hidden">2</span>Where should we pick you up?</p>
+                          {!transportVehicleType ? (
+                            <p className="m-0 mt-1 text-[12.5px] text-[#566b65]">Choose a ride first.</p>
+                          ) : (
+                            <>
+                              {/* Method tabs */}
+                              <div className="mt-2.5 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Pickup method">
+                                {modes.map((m) => {
+                                  const on = pickupMethodChosen && pickupMode === m.mode;
+                                  return (
+                                    <button
+                                      key={m.mode}
+                                      type="button"
+                                      role="radio"
+                                      aria-checked={on}
+                                      onClick={() => {
+                                        if (pickupMode !== m.mode) resetPickup();
+                                        setPickupMode(m.mode);
+                                        setPickupMethodChosen(true);
+                                      }}
+                                      className={`group relative box-border flex min-w-0 flex-col items-center gap-1 rounded-lg border border-solid px-1 py-2.5 text-center sm:gap-1.5 sm:rounded-lg sm:px-2 sm:py-3 transition-all sm:flex-row sm:items-center sm:gap-2.5 sm:px-3 sm:text-left ${
+                                        on
+                                          ? "border-[#02665e] bg-[#02665e]/[0.05]"
+                                          : "border-[#cfe3dc] bg-white hover:border-[#02665e]/40 hover:bg-[#eef8f5]"
+                                      }`}
+                                    >
+                                      <span
+                                        className={`flex h-8 w-8 flex-none items-center justify-center rounded-lg transition-colors sm:h-9 sm:w-9 ${
+                                          on ? "bg-[#02665e] text-white" : "bg-[#02665e]/10 text-[#02665e] group-hover:bg-[#02665e]/15"
+                                        }`}
+                                      >
+                                        {m.icon}
+                                      </span>
+                                      <span className="min-w-0 sm:flex-1">
+                                        <span className={`block truncate text-[12px] font-semibold sm:text-[13px] ${on ? "text-[#02665e]" : "text-[#063f3a]"}`}>{m.title}</span>
+                                        <span className="hidden truncate text-[12.5px] text-[#566b65] sm:block">{m.desc}</span>
+                                      </span>
+                                      <span className={`absolute right-1.5 top-1.5 grid h-4 w-4 place-items-center rounded-full border-2 border-solid sm:static sm:flex-none ${on ? "border-[#02665e]" : "border-[#a9cfc3]"}`} aria-hidden>
+                                        {on ? <span className="h-2 w-2 rounded-full bg-[#02665e]" /> : null}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {!pickupMethodChosen && (
+                                <p className="m-0 mt-2 text-[12px] text-[#566b65]">Pick one to set where the driver meets you.</p>
+                              )}
+
+                              {pickupMethodChosen && (
+                                <div className="mt-3 space-y-2.5">
+                                  {pickupMode === "current" && (
+                                    <>
+                                      {!currentPickupConfirmed && !currentPickupNeedsConfirm && (
+                                        <button
+                                          type="button"
+                                          onClick={handleGetLocation}
+                                          disabled={calculatingFare}
+                                          className="flex h-11 w-full items-center justify-center gap-2 rounded-lg border-0 bg-[#02665e] text-[14px] font-semibold text-white transition-colors hover:bg-[#014e47] disabled:cursor-not-allowed disabled:opacity-60"
+                                        >
+                                          <Navigation className="h-4 w-4" />
+                                          {calculatingFare ? "Finding you" : "Use my current location"}
+                                        </button>
+                                      )}
+                                      {currentPickupConfirmed && (
+                                        /* Say where the driver will come, not just that GPS worked */
+                                        <div className="flex items-center gap-3 rounded-lg border border-solid border-[#02665e]/30 bg-[#02665e]/[0.04] px-3 py-2.5">
+                                          <span className="grid h-8 w-8 flex-none place-items-center rounded-md bg-[#02665e] text-white">
+                                            <MapPin className="h-4 w-4" aria-hidden />
+                                          </span>
+                                          <span className="min-w-0 flex-1">
+                                            <span className="block text-[12.5px] font-semibold text-[#02665e]">Pickup set</span>
+                                            <span className="block truncate text-[13.5px] font-medium text-[#063f3a]" title={transportOriginAddress || undefined}>
+                                              {transportOriginAddress.trim() ||
+                                                (transportOriginLat !== null && transportOriginLng !== null
+                                                  ? `${transportOriginLat.toFixed(4)}, ${transportOriginLng.toFixed(4)}`
+                                                  : "Your current location")}
+                                            </span>
+                                          </span>
+                                          <button
+                                            type="button"
+                                            onClick={resetPickup}
+                                            className="inline-flex h-8 flex-none items-center gap-1 rounded-md border border-solid border-[#cfe3dc] bg-white px-2.5 text-[12px] font-semibold text-[#02665e] hover:bg-[#eef8f5]"
+                                          >
+                                            <Navigation className="h-3.5 w-3.5" aria-hidden />
+                                            Redo
+                                          </button>
+                                        </div>
+                                      )}
+                                      {currentPickupNeedsConfirm && transportOriginAddress.trim() && (
+                                        <div className="rounded-lg border border-solid border-[#cfe3dc] bg-[#eef8f5] p-3">
+                                          <p className="m-0 text-[12px] font-semibold text-[#566b65]">Is this where you are?</p>
+                                          <p className="m-0 mt-0.5 break-words text-[14px] text-[#063f3a]">{transportOriginAddress}</p>
+                                          <div className="mt-2.5 grid grid-cols-2 gap-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setCurrentPickupConfirmed(true);
+                                                setCurrentPickupNeedsConfirm(false);
+                                              }}
+                                              className="h-10 rounded-lg border-0 bg-[#02665e] text-[13px] font-semibold text-white hover:bg-[#014e47]"
+                                            >
+                                              Yes, pick me up here
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                resetPickup();
+                                                setPickupMode("manual");
+                                                window.setTimeout(() => pickupAddressRef.current?.focus(), 0);
+                                              }}
+                                              className="h-10 rounded-lg border border-solid border-[#a9cfc3] bg-white text-[13px] font-semibold text-[#566b65] hover:bg-[#eef8f5]"
+                                            >
+                                              Type it instead
+                                            </button>
+                                          </div>
+                                        </div>
+                                      )}
+                                    </>
+                                  )}
+
+                                  {pickupMode === "arrival" && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => setLocationPickerOpen(true)}
+                                        className="group box-border flex w-full items-center gap-3 rounded-lg border border-solid border-[#a9cfc3] bg-white px-3.5 py-3 text-left transition-colors hover:border-[#02665e]/50"
+                                      >
+                                        {pickupPresetId && TANZANIA_LOCATIONS.find((p) => p.id === pickupPresetId) ? (
+                                          (() => {
+                                            const preset = TANZANIA_LOCATIONS.find((p) => p.id === pickupPresetId)!;
+                                            const Glyph = preset.category === "airport" ? Plane : preset.category === "bus_terminal" ? Bus : Ship;
+                                            return (
+                                              <>
+                                                <span className="flex h-9 w-9 flex-none items-center justify-center rounded-md bg-[#02665e]/10 text-[#02665e]"><Glyph className="h-4 w-4" aria-hidden /></span>
+                                                <span className="min-w-0 flex-1">
+                                                  <span className="line-clamp-2 block text-[14px] font-semibold leading-snug text-[#063f3a] sm:truncate">{preset.label}</span>
+                                                  <span className="block text-[12px] text-[#566b65]">
+                                                    {preset.city}
+                                                    {preset.iataCode ? ` · ${preset.iataCode}` : ""}
+                                                  </span>
+                                                </span>
+                                                <span className="text-[12.5px] font-semibold text-[#02665e]">Change</span>
+                                              </>
+                                            );
+                                          })()
+                                        ) : (
+                                          <>
+                                            <span className="flex h-9 w-9 flex-none items-center justify-center rounded-lg bg-[#eef8f5] text-[#566b65]">
+                                              <Plane className="h-4 w-4" />
+                                            </span>
+                                            <span className="min-w-0 flex-1 text-[14px] text-[#566b65]">Choose airport, bus terminal or ferry port</span>
+                                            <span className="text-[12.5px] font-semibold text-[#02665e]">Browse</span>
+                                          </>
+                                        )}
+                                      </button>
+                                      <LocationPickerModal
+                                        open={locationPickerOpen}
+                                        selectedId={pickupPresetId}
+                                        onSelectAction={(id) => handleSelectPickupPreset(id)}
+                                        onCloseAction={() => setLocationPickerOpen(false)}
+                                      />
+                                    </>
+                                  )}
+
+                                  {pickupMode === "manual" && (
+                                    <div className="flex gap-2">
+                                      <span className="relative block min-w-0 flex-1">
+                                        <MapPin className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#566b65]" aria-hidden />
+                                        <input
+                                          type="text"
+                                          ref={pickupAddressRef}
+                                          value={transportOriginAddress}
+                                          onChange={(e) => setTransportOriginAddress(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === "Enter") {
+                                              e.preventDefault();
+                                              handleGeocodePickupAddress();
+                                            }
+                                          }}
+                                          placeholder="e.g. Mlimani City Mall, Dar es Salaam"
+                                          className="box-border h-11 w-full rounded-lg border border-solid border-[#a9cfc3] bg-white pl-10 pr-3 text-[14px] outline-none transition focus:border-[#02665e] focus:ring-4 focus:ring-[#02665e]/10"
+                                          required={includeTransport}
+                                        />
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={handleGeocodePickupAddress}
+                                        disabled={calculatingFare || !transportOriginAddress.trim()}
+                                        className="h-11 flex-none rounded-lg border-0 bg-[#02665e] px-4 text-[14px] font-semibold text-white transition-colors hover:bg-[#014e47] disabled:cursor-not-allowed disabled:opacity-40"
+                                      >
+                                        {calculatingFare ? "Finding" : "Find"}
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  {transportPickupError && (
+                                    <p className="m-0 flex items-start gap-1.5 rounded-lg bg-rose-50 px-3 py-2 text-[12.5px] font-medium text-rose-700">
+                                      <AlertCircle className="mt-px h-3.5 w-3.5 flex-none" />
+                                      {transportPickupError}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </li>
+
+                      {/* 3. Route: pickup → property */}
+                      <li className={`relative flex gap-3 ${pinSet ? "" : "opacity-50"}`}>
+                        {step(3, false, pinSet)}
+                        <div className="min-w-0 flex-1">
+                          <p className="m-0 text-[14px] font-semibold text-[#063f3a]"><span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#02665e] align-[1px] text-[12.5px] font-bold text-white sm:hidden">3</span>Your route</p>
+                          <div className="mt-2 box-border rounded-lg border border-solid border-[#cfe3dc] bg-[#eef8f5] p-3">
+                            <div className="grid grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1">
+                              <span className="flex h-4 w-4 items-center justify-center">
+                                <span className="h-2.5 w-2.5 rounded-full border-2 border-solid border-[#02665e] bg-white" />
+                              </span>
+                              <span className="min-w-0">
+                                <span className="block text-[12.5px] font-semibold text-[#566b65]">Pickup</span>
+                                <span className={`block truncate text-[13.5px] ${pinSet ? "font-medium text-[#063f3a]" : "text-[#566b65]"}`}>
+                                  {pinSet ? transportOriginAddress || `${transportOriginLat!.toFixed(4)}, ${transportOriginLng!.toFixed(4)}` : "Not set yet"}
+                                </span>
+                              </span>
+                              {pinSet ? (
+                                <a
+                                  href={`https://maps.google.com/?q=${transportOriginLat},${transportOriginLng}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[12px] font-semibold text-[#02665e] no-underline hover:underline"
+                                >
+                                  Map
+                                </a>
+                              ) : (
+                                <span />
+                              )}
+                              <span className="flex h-5 w-4 justify-center" aria-hidden>
+                                <span className="h-full w-0 border-0 border-l-2 border-dotted border-[#a9cfc3]" />
+                              </span>
+                              <span className="col-span-2 text-[12.5px] text-[#566b65]">{vehicle ? `${vehicle.label} · ${vehicle.fits}` : ""}</span>
+                              <span className="flex h-4 w-4 items-center justify-center">
+                                <MapPin className="h-4 w-4 text-[#02665e]" aria-hidden />
+                              </span>
+                              <span className="col-span-2 min-w-0">
+                                <span className="block text-[12.5px] font-semibold text-[#566b65]">Drop-off</span>
+                                <span className="block truncate text-[13.5px] font-medium text-[#063f3a]">{titleCase(property.title) || "Your stay"}</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </li>
+                    </ol>
                   );
                 })()}
 
-                {/* Transportation Option */}
-                <div className="border-0 border-t border-solid border-slate-100 pt-5">
-                  {transportLocked ? (
-                    /* No drivers here: a calm note, not a switch that cannot be used */
-                    <div className="flex items-start gap-3 rounded-lg border border-solid border-slate-200 bg-slate-50/70 px-4 py-3" role="note">
-                      <span className="grid h-9 w-9 flex-none place-items-center rounded-md bg-white text-slate-400 ring-1 ring-inset ring-slate-200">
-                        <Car className="h-[18px] w-[18px]" aria-hidden />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[14px] font-semibold text-slate-800">Rides aren&apos;t available here yet</span>
-                        <span className="mt-0.5 block text-[12.5px] leading-snug text-slate-500">
-                          {transportGate?.reason || "Your stay books as normal. Plan your own way to the property for now."}
-                        </span>
-                      </span>
-                      <Info className="mt-0.5 h-4 w-4 flex-none text-slate-300" aria-hidden />
-                    </div>
-                  ) : (
-                  /* Whole card toggles the ride; the switch mirrors its state */
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={includeTransport}
-                    onClick={() => {
-                      setError(null);
-                      setIncludeTransport((value) => !value);
-                    }}
-                    className={`group box-border block w-full overflow-hidden rounded-lg border border-solid p-0 text-left transition-colors ${
-                      includeTransport
-                        ? "border-[#02665e] bg-[#02665e]/[0.04]"
-                        : "border-slate-200 bg-white hover:border-[#02665e]/40 hover:bg-slate-50/50"
-                    }`}
-                  >
-                    <span className="flex items-center gap-3 px-4 py-3">
-                      <span
-                        className={`grid h-9 w-9 flex-none place-items-center rounded-md transition-colors ${
-                          includeTransport ? "bg-[#02665e] text-white" : "bg-[#02665e]/10 text-[#02665e]"
-                        }`}
-                      >
-                        <Car className="h-[18px] w-[18px]" aria-hidden />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="text-[14px] font-semibold text-slate-900">Add a ride to the property</span>
-                          {includeTransport ? (
-                            <span className="inline-flex items-center gap-1 rounded bg-[#02665e]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#02665e]">
-                              <span className="h-1.5 w-1.5 rounded-full bg-[#02665e]" aria-hidden />Added
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className="mt-0.5 block text-[12.5px] leading-snug text-slate-500">
-                          {includeTransport
-                            ? "Set your ride and pickup below. The fare is added to your total."
-                            : "A NoLSAF driver from your location or arrival point, paid with your stay."}
-                        </span>
-                      </span>
-                      <span
-                        aria-hidden
-                        className={`relative block h-6 w-11 flex-none rounded-full transition-colors duration-200 ${
-                          includeTransport ? "bg-[#02665e]" : "bg-slate-300 group-hover:bg-slate-400"
-                        }`}
-                      >
-                        <span className={`absolute top-0.5 block h-5 w-5 rounded-full bg-white shadow-sm transition-all duration-200 ${includeTransport ? "left-[22px]" : "left-0.5"}`} />
-                      </span>
+                {/* Arrival details: a boarding-pass style card */}
+                {pickupMode === "current" ? (
+                  <p className="m-0 mt-4 flex items-start gap-2 rounded-lg bg-[#eef8f5] px-3.5 py-2.5 text-[12.5px] text-[#566b65]">
+                    <Info className="mt-px h-3.5 w-3.5 flex-none text-[#566b65]" />
+                    <span>
+                      Instant pickup needs no arrival details. Choose <span className="font-semibold text-[#063f3a]">Arrival point</span> for a timed airport, bus or ferry pickup.
                     </span>
-
-                    {/* What you get, shown before switching on */}
-                    {!includeTransport && (
-                      <span className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-0 border-t border-solid border-slate-100 bg-slate-50/60 px-4 py-2 text-[12px] text-slate-600">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Navigation className="h-3.5 w-3.5 text-[#02665e]" aria-hidden />
-                          From your location
-                        </span>
-                        <span className="inline-flex items-center gap-1.5">
-                          <Plane className="h-3.5 w-3.5 text-[#02665e]" aria-hidden />
-                          Airport, bus or ferry
-                        </span>
-                        <span className="text-slate-400">Motorbike, bajaji, car or van</span>
+                  </p>
+                ) : (
+                  (() => {
+                    const kinds = [
+                      { value: "FLIGHT", Icon: Plane, label: "Flight", num: "Flight no.", numPh: "e.g. PW 715", co: "Airline", coPh: "e.g. Precision Air", spot: "Terminal or gate", spotPh: "e.g. Terminal 3, arrivals hall" },
+                      { value: "BUS", Icon: Bus, label: "Bus", num: "Bus no.", numPh: "e.g. T 123 ABC", co: "Bus company", coPh: "e.g. Kilimanjaro Express", spot: "Station or platform", spotPh: "e.g. Magufuli Bus Terminal, bay 5" },
+                      { value: "TRAIN", Icon: TrainFront, label: "Train", num: "Train no.", numPh: "e.g. SGR 102", co: "Operator", coPh: "e.g. TRC SGR", spot: "Station or platform", spotPh: "e.g. Dodoma SGR station, platform 2" },
+                      { value: "FERRY", Icon: Ship, label: "Ferry", num: "Vessel", numPh: "e.g. Kilimanjaro VI", co: "Operator", coPh: "e.g. Azam Marine", spot: "Port or dock", spotPh: "e.g. Zanzibar port, gate B" },
+                      { value: "OTHER", Icon: MapPin, label: "Other", num: "Reference", numPh: "Any reference number", co: "Company", coPh: "Company name", spot: "Pickup spot", spotPh: "Describe where to meet" },
+                    ] as const;
+                    const kind = kinds.find((k) => k.value === arrivalType);
+                    const input =
+                      "box-border h-11 w-full min-w-0 rounded-lg border border-solid border-[#a9cfc3] bg-white px-3 text-[14px] font-medium text-[#063f3a] outline-none transition placeholder:font-normal placeholder:text-[#566b65] hover:border-[#02665e] focus:border-[#02665e] focus:ring-4 focus:ring-[#02665e]/10 disabled:cursor-not-allowed disabled:bg-[#eef8f5]";
+                    const lbl = (text: string, required = false) => (
+                      <span className="mb-1 block text-[12.5px] font-semibold text-[#566b65]">
+                        {text}
+                        {required && <span className="ml-0.5 text-rose-500">*</span>}
                       </span>
-                    )}
-                  </button>
-                  )}
+                    );
+                    const time = arrivalTimeHour !== "" && arrivalTimeMinute !== "" ? `${arrivalTimeHour.padStart(2, "0")}:${arrivalTimeMinute.padStart(2, "0")}` : "";
+                    const dateText = arrivalDate
+                      ? new Date(arrivalDate).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" })
+                      : "";
 
-                  {includeTransport && !transportLocked && (
-                    <div className="mt-3 box-border rounded-xl border border-solid border-slate-200 bg-white p-4 sm:p-5">
-                      {(() => {
-                        // Seats per vehicle decide what fits this booking's group.
-                        const vehicles = [
-                          { value: "BODA" as TransportVehicleType, Icon: Bike, label: "Boda", seats: 1, fits: "1 rider, a small bag" },
-                          { value: "BAJAJI" as TransportVehicleType, Icon: CarTaxiFront, label: "Bajaji", seats: 3, fits: "Up to 3, small bags" },
-                          { value: "CAR" as TransportVehicleType, Icon: Car, label: "Car", seats: 4, fits: "Up to 4, 2 suitcases" },
-                          { value: "XL" as TransportVehicleType, Icon: Bus, label: "XL / Van", seats: 7, fits: "Up to 7, big bags" },
-                          { value: "PREMIUM" as TransportVehicleType, Icon: CarFront, label: "Premium", seats: 4, fits: "Up to 4, extra comfort" },
-                        ];
-                        const riders = Math.max(1, guestCount);
-                        const propertyLat: number | null = property?.latitude ?? null;
-                        const propertyLng: number | null = property?.longitude ?? null;
-                        const bestFit: TransportVehicleType = riders <= 4 ? "CAR" : "XL";
-                        // A live price per vehicle once the pickup is known (same calculator as the total).
-                        const pickupReady =
-                          transportOriginLat !== null && transportOriginLng !== null && propertyLat !== null && propertyLng !== null &&
-                          (pickupMode !== "current" || currentPickupConfirmed);
-                        const fareAt = (() => {
-                          if (!(requiresArrivalInfo && arrivalDate)) return undefined;
-                          const d = new Date(arrivalDate);
-                          if (isNaN(d.getTime())) return undefined;
-                          if (arrivalTimeHour) d.setHours(parseInt(arrivalTimeHour) || 0);
-                          if (arrivalTimeMinute) d.setMinutes(parseInt(arrivalTimeMinute) || 0);
-                          return d;
-                        })();
-                        const quote = (type: TransportVehicleType) => {
-                          if (!pickupReady) return null;
-                          try {
-                            const f = calculateTransportFare(
-                              { latitude: transportOriginLat!, longitude: transportOriginLng! },
-                              { latitude: propertyLat!, longitude: propertyLng! },
-                              property?.currency || "TZS",
-                              fareAt,
-                              type,
-                            );
-                            return f.distance > MAX_RIDE_KM ? null : f;
-                          } catch {
-                            return null;
-                          }
-                        };
-                        const modes = [
-                          { mode: "current" as const, icon: <Navigation className="h-4 w-4" />, title: "My location", desc: "Use GPS now" },
-                          { mode: "arrival" as const, icon: <Plane className="h-4 w-4" />, title: "Arrival point", desc: "Airport, bus or ferry" },
-                          { mode: "manual" as const, icon: <MapPin className="h-4 w-4" />, title: "An address", desc: "Search a place" },
-                        ];
-                        const resetPickup = () => {
-                          setTransportOriginAddress("");
-                          setTransportOriginLat(null);
-                          setTransportOriginLng(null);
-                          setTransportFare(null);
-                          setCurrentPickupConfirmed(false);
-                          setCurrentPickupNeedsConfirm(false);
-                          setPickupPresetId("");
-                        };
-                        const pinSet = transportOriginLat !== null && transportOriginLng !== null;
-                        const vehicle = vehicles.find((v) => v.value === transportVehicleType);
-                        const step = (n: number, done: boolean, active: boolean) => (
+                    return (
+                      <div className="mt-6 border-0 border-t border-solid border-[#dfebe7] pt-5">
+                        {/* Header strip */}
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-[#02665e] text-white">
+                              <Plane className="h-4 w-4" aria-hidden />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="m-0 text-[14px] font-semibold text-[#063f3a]">Arrival details</p>
+                              <p className="m-0 truncate text-[12px] text-[#566b65]">So your driver is there when you land or arrive</p>
+                            </div>
+                          </div>
                           <span
-                            className={`relative z-10 hidden h-7 w-7 flex-none sm:flex items-center justify-center rounded-full text-[12px] font-bold ring-4 ring-white ${
-                              done ? "bg-[#02665e] text-white" : active ? "bg-white text-[#02665e] ring-offset-0 [box-shadow:inset_0_0_0_2px_#02665e]" : "bg-slate-100 text-slate-400"
+                            className={`flex-none rounded-md px-2 py-0.5 text-[12px] font-bold ${
+                              requiresArrivalInfo ? "bg-rose-50 text-rose-600" : "bg-[#dff2ec] text-[#566b65]"
                             }`}
                           >
-                            {done ? <CheckCircle2 className="h-4 w-4" aria-hidden /> : n}
+                            {requiresArrivalInfo ? "Required" : "Optional"}
                           </span>
-                        );
+                        </div>
 
-                        return (
-                          <ol className="relative m-0 list-none space-y-5 p-0">
-                            {/* Rail connecting the three steps */}
-                            <span aria-hidden className="absolute bottom-3 left-[13px] top-3 hidden w-0.5 rounded-full bg-slate-100 sm:block" />
-
-                            {/* 1. Vehicle */}
-                            <li className="relative flex gap-3">
-                              {step(1, Boolean(transportVehicleType), !transportVehicleType)}
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-baseline justify-between gap-2">
-                                  <p className="m-0 text-[14px] font-semibold text-slate-900"><span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#02665e] align-[1px] text-[11px] font-bold text-white sm:hidden">1</span>Choose your ride</p>
-                                  <p className="m-0 text-[11.5px] text-slate-500">
-                                    For {riders} guest{riders === 1 ? "" : "s"}
-                                    {pickupReady ? null : <span className="hidden text-slate-400 sm:inline"> · prices show once pickup is set</span>}
-                                  </p>
-                                </div>
-                                <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2" role="radiogroup" aria-label="Vehicle type">
-                                  {vehicles.map((v) => {
-                                    const on = transportVehicleType === v.value;
-                                    // Over 7 guests the van stays bookable for the first group.
-                                    const tooSmall = v.seats < riders && !(riders > 7 && v.value === "XL");
-                                    const best = !tooSmall && v.value === bestFit;
-                                    const q = tooSmall ? null : quote(v.value);
-                                    return (
-                                      <button
-                                        key={v.value}
-                                        type="button"
-                                        role="radio"
-                                        aria-checked={on}
-                                        aria-disabled={tooSmall}
-                                        disabled={tooSmall}
-                                        title={tooSmall ? `Fits ${v.seats}, you are ${riders}` : undefined}
-                                        onClick={() => setTransportVehicleType(v.value)}
-                                        className={`group box-border flex min-w-0 items-center gap-3 rounded-lg border border-solid px-3 py-2.5 text-left transition-colors ${
-                                          tooSmall
-                                            ? "cursor-not-allowed border-slate-200 bg-slate-50 opacity-60"
-                                            : on
-                                              ? "border-[#02665e] bg-[#02665e]/[0.05]"
-                                              : "border-slate-200 bg-white hover:border-[#02665e]/40 hover:bg-slate-50/60"
-                                        }`}
-                                      >
-                                        <span className={`grid h-9 w-9 flex-none place-items-center rounded-md ${on ? "bg-[#02665e] text-white" : "bg-[#02665e]/[0.08] text-[#02665e]"}`}>
-                                          <v.Icon className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden />
-                                        </span>
-                                        <span className="min-w-0 flex-1">
-                                          <span className="flex items-center gap-1.5">
-                                            <span className={`truncate text-[13.5px] font-semibold ${on ? "text-[#02665e]" : "text-slate-900"}`}>{v.label}</span>
-                                            {best ? <span className="flex-none rounded bg-emerald-50 px-1.5 py-px text-[10.5px] font-semibold text-emerald-700">Best fit</span> : null}
-                                          </span>
-                                          <span className="block truncate text-[11.5px] text-slate-500">{tooSmall ? `Fits ${v.seats}, too small for ${riders}` : v.fits}</span>
-                                        </span>
-                                        <span className="flex-none text-right">
-                                          {q ? (
-                                            <>
-                                              <span className="block text-[13px] font-semibold tabular-nums text-slate-900">{q.total.toLocaleString("en-US")} <span className="text-[11px] font-medium text-slate-500">{q.currency}</span></span>
-                                              <span className="block text-[11px] tabular-nums text-slate-400">about {q.estimatedTime} min</span>
-                                            </>
-                                          ) : null}
-                                        </span>
-                                        <span className={`grid h-4 w-4 flex-none place-items-center rounded-full border-2 border-solid ${on ? "border-[#02665e]" : "border-slate-300"}`} aria-hidden>
-                                          {on ? <span className="h-2 w-2 rounded-full bg-[#02665e]" /> : null}
-                                        </span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                                {riders > 7 ? (
-                                  <p className="m-0 mt-2 flex items-start gap-1.5 text-[12px] text-amber-800">
-                                    <AlertCircle className="mt-px h-3.5 w-3.5 flex-none" aria-hidden />
-                                    {riders} guests is more than one van carries. Book the van for the first group; others can follow by their own transport.
-                                  </p>
-                                ) : null}
-                              </div>
-                            </li>
-
-                            {/* 2. Pickup */}
-                            <li className={`relative flex gap-3 ${transportVehicleType ? "" : "opacity-50"}`}>
-                              {step(2, pinSet, Boolean(transportVehicleType) && !pinSet)}
-                              <div className="min-w-0 flex-1">
-                                <p className="m-0 text-[14px] font-semibold text-slate-900"><span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#02665e] align-[1px] text-[11px] font-bold text-white sm:hidden">2</span>Where should we pick you up?</p>
-                                {!transportVehicleType ? (
-                                  <p className="m-0 mt-1 text-[12.5px] text-slate-500">Choose a ride first.</p>
-                                ) : (
-                                  <>
-                                    {/* Method tabs */}
-                                    <div className="mt-2.5 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Pickup method">
-                                      {modes.map((m) => {
-                                        const on = pickupMethodChosen && pickupMode === m.mode;
-                                        return (
-                                          <button
-                                            key={m.mode}
-                                            type="button"
-                                            role="radio"
-                                            aria-checked={on}
-                                            onClick={() => {
-                                              if (pickupMode !== m.mode) resetPickup();
-                                              setPickupMode(m.mode);
-                                              setPickupMethodChosen(true);
-                                            }}
-                                            className={`group relative box-border flex min-w-0 flex-col items-center gap-1 rounded-lg border border-solid px-1 py-2.5 text-center sm:gap-1.5 sm:rounded-xl sm:px-2 sm:py-3 transition-all sm:flex-row sm:items-center sm:gap-2.5 sm:px-3 sm:text-left ${
-                                              on
-                                                ? "border-[#02665e] bg-[#02665e]/[0.05]"
-                                                : "border-slate-200 bg-white hover:border-[#02665e]/40 hover:bg-slate-50/60"
-                                            }`}
-                                          >
-                                            <span
-                                              className={`flex h-8 w-8 flex-none items-center justify-center rounded-lg transition-colors sm:h-9 sm:w-9 ${
-                                                on ? "bg-[#02665e] text-white" : "bg-[#02665e]/10 text-[#02665e] group-hover:bg-[#02665e]/15"
-                                              }`}
-                                            >
-                                              {m.icon}
-                                            </span>
-                                            <span className="min-w-0 sm:flex-1">
-                                              <span className={`block truncate text-[12px] font-semibold sm:text-[13px] ${on ? "text-[#02665e]" : "text-slate-900"}`}>{m.title}</span>
-                                              <span className="hidden truncate text-[11.5px] text-slate-500 sm:block">{m.desc}</span>
-                                            </span>
-                                            <span className={`absolute right-1.5 top-1.5 grid h-4 w-4 place-items-center rounded-full border-2 border-solid sm:static sm:flex-none ${on ? "border-[#02665e]" : "border-slate-300"}`} aria-hidden>
-                                              {on ? <span className="h-2 w-2 rounded-full bg-[#02665e]" /> : null}
-                                            </span>
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                    {!pickupMethodChosen && (
-                                      <p className="m-0 mt-2 text-[12px] text-slate-500">Pick one to set where the driver meets you.</p>
-                                    )}
-
-                                    {pickupMethodChosen && (
-                                      <div className="mt-3 space-y-2.5">
-                                        {pickupMode === "current" && (
-                                          <>
-                                            {!currentPickupConfirmed && !currentPickupNeedsConfirm && (
-                                              <button
-                                                type="button"
-                                                onClick={handleGetLocation}
-                                                disabled={calculatingFare}
-                                                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border-0 bg-[#02665e] text-[14px] font-semibold text-white transition-colors hover:bg-[#014e47] disabled:cursor-not-allowed disabled:opacity-60"
-                                              >
-                                                <Navigation className="h-4 w-4" />
-                                                {calculatingFare ? "Finding you" : "Use my current location"}
-                                              </button>
-                                            )}
-                                            {currentPickupConfirmed && (
-                                              /* Say where the driver will come, not just that GPS worked */
-                                              <div className="flex items-center gap-3 rounded-lg border border-solid border-[#02665e]/30 bg-[#02665e]/[0.04] px-3 py-2.5">
-                                                <span className="grid h-8 w-8 flex-none place-items-center rounded-md bg-[#02665e] text-white">
-                                                  <MapPin className="h-4 w-4" aria-hidden />
-                                                </span>
-                                                <span className="min-w-0 flex-1">
-                                                  <span className="block text-[11px] font-semibold text-[#02665e]">Pickup set</span>
-                                                  <span className="block truncate text-[13.5px] font-medium text-slate-900" title={transportOriginAddress || undefined}>
-                                                    {transportOriginAddress.trim() ||
-                                                      (transportOriginLat !== null && transportOriginLng !== null
-                                                        ? `${transportOriginLat.toFixed(4)}, ${transportOriginLng.toFixed(4)}`
-                                                        : "Your current location")}
-                                                  </span>
-                                                </span>
-                                                <button
-                                                  type="button"
-                                                  onClick={resetPickup}
-                                                  className="inline-flex h-8 flex-none items-center gap-1 rounded-md border border-solid border-slate-200 bg-white px-2.5 text-[12px] font-semibold text-[#02665e] hover:bg-slate-50"
-                                                >
-                                                  <Navigation className="h-3.5 w-3.5" aria-hidden />
-                                                  Redo
-                                                </button>
-                                              </div>
-                                            )}
-                                            {currentPickupNeedsConfirm && transportOriginAddress.trim() && (
-                                              <div className="rounded-xl border border-solid border-slate-200 bg-slate-50 p-3">
-                                                <p className="m-0 text-[12px] font-semibold text-slate-500">Is this where you are?</p>
-                                                <p className="m-0 mt-0.5 break-words text-[14px] text-slate-900">{transportOriginAddress}</p>
-                                                <div className="mt-2.5 grid grid-cols-2 gap-2">
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                      setCurrentPickupConfirmed(true);
-                                                      setCurrentPickupNeedsConfirm(false);
-                                                    }}
-                                                    className="h-10 rounded-lg border-0 bg-[#02665e] text-[13px] font-semibold text-white hover:bg-[#014e47]"
-                                                  >
-                                                    Yes, pick me up here
-                                                  </button>
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                      resetPickup();
-                                                      setPickupMode("manual");
-                                                      window.setTimeout(() => pickupAddressRef.current?.focus(), 0);
-                                                    }}
-                                                    className="h-10 rounded-lg border border-solid border-slate-300 bg-white text-[13px] font-semibold text-slate-700 hover:bg-slate-50"
-                                                  >
-                                                    Type it instead
-                                                  </button>
-                                                </div>
-                                              </div>
-                                            )}
-                                          </>
-                                        )}
-
-                                        {pickupMode === "arrival" && (
-                                          <>
-                                            <button
-                                              type="button"
-                                              onClick={() => setLocationPickerOpen(true)}
-                                              className="group box-border flex w-full items-center gap-3 rounded-xl border border-solid border-slate-300 bg-white px-3.5 py-3 text-left transition-colors hover:border-[#02665e]/50"
-                                            >
-                                              {pickupPresetId && TANZANIA_LOCATIONS.find((p) => p.id === pickupPresetId) ? (
-                                                (() => {
-                                                  const preset = TANZANIA_LOCATIONS.find((p) => p.id === pickupPresetId)!;
-                                                  const Glyph = preset.category === "airport" ? Plane : preset.category === "bus_terminal" ? Bus : Ship;
-                                                  return (
-                                                    <>
-                                                      <span className="flex h-9 w-9 flex-none items-center justify-center rounded-md bg-[#02665e]/10 text-[#02665e]"><Glyph className="h-4 w-4" aria-hidden /></span>
-                                                      <span className="min-w-0 flex-1">
-                                                        <span className="line-clamp-2 block text-[14px] font-semibold leading-snug text-slate-900 sm:truncate">{preset.label}</span>
-                                                        <span className="block text-[12px] text-slate-500">
-                                                          {preset.city}
-                                                          {preset.iataCode ? ` · ${preset.iataCode}` : ""}
-                                                        </span>
-                                                      </span>
-                                                      <span className="text-[12.5px] font-semibold text-[#02665e]">Change</span>
-                                                    </>
-                                                  );
-                                                })()
-                                              ) : (
-                                                <>
-                                                  <span className="flex h-9 w-9 flex-none items-center justify-center rounded-lg bg-slate-100 text-slate-400">
-                                                    <Plane className="h-4 w-4" />
-                                                  </span>
-                                                  <span className="min-w-0 flex-1 text-[14px] text-slate-500">Choose airport, bus terminal or ferry port</span>
-                                                  <span className="text-[12.5px] font-semibold text-[#02665e]">Browse</span>
-                                                </>
-                                              )}
-                                            </button>
-                                            <LocationPickerModal
-                                              open={locationPickerOpen}
-                                              selectedId={pickupPresetId}
-                                              onSelectAction={(id) => handleSelectPickupPreset(id)}
-                                              onCloseAction={() => setLocationPickerOpen(false)}
-                                            />
-                                          </>
-                                        )}
-
-                                        {pickupMode === "manual" && (
-                                          <div className="flex gap-2">
-                                            <span className="relative block min-w-0 flex-1">
-                                              <MapPin className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-                                              <input
-                                                type="text"
-                                                ref={pickupAddressRef}
-                                                value={transportOriginAddress}
-                                                onChange={(e) => setTransportOriginAddress(e.target.value)}
-                                                onKeyDown={(e) => {
-                                                  if (e.key === "Enter") {
-                                                    e.preventDefault();
-                                                    handleGeocodePickupAddress();
-                                                  }
-                                                }}
-                                                placeholder="e.g. Mlimani City Mall, Dar es Salaam"
-                                                className="box-border h-11 w-full rounded-xl border border-solid border-slate-300 bg-white pl-10 pr-3 text-[14px] outline-none transition focus:border-[#02665e] focus:ring-4 focus:ring-[#02665e]/10"
-                                                required={includeTransport}
-                                              />
-                                            </span>
-                                            <button
-                                              type="button"
-                                              onClick={handleGeocodePickupAddress}
-                                              disabled={calculatingFare || !transportOriginAddress.trim()}
-                                              className="h-11 flex-none rounded-xl border-0 bg-[#02665e] px-4 text-[14px] font-semibold text-white transition-colors hover:bg-[#014e47] disabled:cursor-not-allowed disabled:opacity-40"
-                                            >
-                                              {calculatingFare ? "Finding" : "Find"}
-                                            </button>
-                                          </div>
-                                        )}
-
-                                        {transportPickupError && (
-                                          <p className="m-0 flex items-start gap-1.5 rounded-lg bg-rose-50 px-3 py-2 text-[12.5px] font-medium text-rose-700">
-                                            <AlertCircle className="mt-px h-3.5 w-3.5 flex-none" />
-                                            {transportPickupError}
-                                          </p>
-                                        )}
-                                      </div>
-                                    )}
-                                  </>
-                                )}
-                              </div>
-                            </li>
-
-                            {/* 3. Route: pickup → property */}
-                            <li className={`relative flex gap-3 ${pinSet ? "" : "opacity-50"}`}>
-                              {step(3, false, pinSet)}
-                              <div className="min-w-0 flex-1">
-                                <p className="m-0 text-[14px] font-semibold text-slate-900"><span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#02665e] align-[1px] text-[11px] font-bold text-white sm:hidden">3</span>Your route</p>
-                                <div className="mt-2 box-border rounded-xl border border-solid border-slate-200 bg-slate-50/60 p-3">
-                                  <div className="grid grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1">
-                                    <span className="flex h-4 w-4 items-center justify-center">
-                                      <span className="h-2.5 w-2.5 rounded-full border-2 border-solid border-[#02665e] bg-white" />
-                                    </span>
-                                    <span className="min-w-0">
-                                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">Pickup</span>
-                                      <span className={`block truncate text-[13.5px] ${pinSet ? "font-medium text-slate-900" : "text-slate-400"}`}>
-                                        {pinSet ? transportOriginAddress || `${transportOriginLat!.toFixed(4)}, ${transportOriginLng!.toFixed(4)}` : "Not set yet"}
-                                      </span>
-                                    </span>
-                                    {pinSet ? (
-                                      <a
-                                        href={`https://maps.google.com/?q=${transportOriginLat},${transportOriginLng}`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-[12px] font-semibold text-[#02665e] no-underline hover:underline"
-                                      >
-                                        Map
-                                      </a>
-                                    ) : (
-                                      <span />
-                                    )}
-                                    <span className="flex h-5 w-4 justify-center" aria-hidden>
-                                      <span className="h-full w-0 border-0 border-l-2 border-dotted border-slate-300" />
-                                    </span>
-                                    <span className="col-span-2 text-[11.5px] text-slate-400">{vehicle ? `${vehicle.label} · ${vehicle.fits}` : ""}</span>
-                                    <span className="flex h-4 w-4 items-center justify-center">
-                                      <MapPin className="h-4 w-4 text-[#02665e]" aria-hidden />
-                                    </span>
-                                    <span className="col-span-2 min-w-0">
-                                      <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">Drop-off</span>
-                                      <span className="block truncate text-[13.5px] font-medium text-slate-900">{property?.title || "Your stay"}</span>
-                                    </span>
-                                  </div>
-                                </div>
-                              </div>
-                            </li>
-                          </ol>
-                        );
-                      })()}
-
-                      {/* Arrival details: a boarding-pass style card */}
-                      {pickupMode === "current" ? (
-                        <p className="m-0 mt-4 flex items-start gap-2 rounded-xl bg-slate-50 px-3.5 py-2.5 text-[12.5px] text-slate-600">
-                          <Info className="mt-px h-3.5 w-3.5 flex-none text-slate-400" />
-                          <span>
-                            Instant pickup needs no arrival details. Choose <span className="font-semibold text-slate-800">Arrival point</span> for a timed airport, bus or ferry pickup.
-                          </span>
-                        </p>
-                      ) : (
-                        (() => {
-                          const kinds = [
-                            { value: "FLIGHT", icon: "✈", label: "Flight", num: "Flight no.", numPh: "e.g. PW 715", co: "Airline", coPh: "e.g. Precision Air", spot: "Terminal or gate", spotPh: "e.g. Terminal 3, arrivals hall" },
-                            { value: "BUS", icon: "🚌", label: "Bus", num: "Bus no.", numPh: "e.g. T 123 ABC", co: "Bus company", coPh: "e.g. Kilimanjaro Express", spot: "Station or platform", spotPh: "e.g. Magufuli Bus Terminal, bay 5" },
-                            { value: "TRAIN", icon: "🚆", label: "Train", num: "Train no.", numPh: "e.g. SGR 102", co: "Operator", coPh: "e.g. TRC SGR", spot: "Station or platform", spotPh: "e.g. Dodoma SGR station, platform 2" },
-                            { value: "FERRY", icon: "⛴", label: "Ferry", num: "Vessel", numPh: "e.g. Kilimanjaro VI", co: "Operator", coPh: "e.g. Azam Marine", spot: "Port or dock", spotPh: "e.g. Zanzibar port, gate B" },
-                            { value: "OTHER", icon: "📍", label: "Other", num: "Reference", numPh: "Any reference number", co: "Company", coPh: "Company name", spot: "Pickup spot", spotPh: "Describe where to meet" },
-                          ] as const;
-                          const kind = kinds.find((k) => k.value === arrivalType);
-                          const input =
-                            "box-border h-11 w-full min-w-0 rounded-lg border border-solid border-slate-300 bg-white px-3 text-[14px] font-medium text-slate-900 outline-none transition placeholder:font-normal placeholder:text-slate-400 hover:border-slate-400 focus:border-[#02665e] focus:ring-4 focus:ring-[#02665e]/10 disabled:cursor-not-allowed disabled:bg-slate-50";
-                          const lbl = (text: string, required = false) => (
-                            <span className="mb-1 block text-[11.5px] font-semibold uppercase tracking-[0.06em] text-slate-500">
-                              {text}
-                              {required && <span className="ml-0.5 text-rose-500">*</span>}
-                            </span>
-                          );
-                          const time = arrivalTimeHour !== "" && arrivalTimeMinute !== "" ? `${arrivalTimeHour.padStart(2, "0")}:${arrivalTimeMinute.padStart(2, "0")}` : "";
-                          const dateText = arrivalDate
-                            ? new Date(arrivalDate).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric" })
-                            : "";
-
-                          return (
-                            <div className="mt-4 box-border overflow-hidden rounded-xl border border-solid border-slate-200">
-                              {/* Header strip */}
-                              <div className="flex items-center justify-between gap-3 bg-slate-50 px-4 py-3">
-                                <div className="flex min-w-0 items-center gap-2.5">
-                                  <span className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-[#02665e] text-white">
-                                    <Plane className="h-4 w-4" aria-hidden />
-                                  </span>
-                                  <div className="min-w-0">
-                                    <p className="m-0 text-[14px] font-semibold text-slate-900">Arrival details</p>
-                                    <p className="m-0 truncate text-[12px] text-slate-500">So your driver is there when you land or arrive</p>
-                                  </div>
-                                </div>
-                                <span
-                                  className={`flex-none rounded-md px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-wide ${
-                                    requiresArrivalInfo ? "bg-rose-50 text-rose-600" : "bg-slate-200/70 text-slate-500"
-                                  }`}
-                                >
-                                  {requiresArrivalInfo ? "Required" : "Optional"}
-                                </span>
-                              </div>
-
-                              <div className="space-y-4 px-4 py-4">
-                                {/* Arriving by */}
-                                <div>
-                                  {lbl("Arriving by", requiresArrivalInfo)}
-                                  {arrivalTypeLocked ? (
-                                    <p className="m-0 inline-flex items-center gap-2 rounded-lg bg-[#02665e]/[0.07] px-3 py-2 text-[14px] font-semibold text-[#02665e]">
-                                      <span aria-hidden>{kind?.icon ?? "📍"}</span>
-                                      {kind?.label ?? "Other"}
-                                      <span className="text-[11.5px] font-normal text-[#02665e]/70">set from your pickup point</span>
-                                    </p>
-                                  ) : (
-                                    <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Arriving by">
-                                      {kinds.map((k) => {
-                                        const on = arrivalType === k.value;
-                                        return (
-                                          <button
-                                            key={k.value}
-                                            type="button"
-                                            role="radio"
-                                            aria-checked={on}
-                                            onClick={() => setArrivalType(k.value)}
-                                            className={`box-border flex min-w-0 flex-col items-center gap-0.5 rounded-lg border border-solid py-2 text-[12px] font-semibold transition ${
-                                              on ? "border-[#02665e] bg-[#02665e]/[0.06] text-[#02665e]" : "border-slate-200 bg-white text-slate-600 hover:border-[#02665e]/40"
-                                            }`}
-                                          >
-                                            <span className="text-[18px] leading-none" aria-hidden>
-                                              {k.icon}
-                                            </span>
-                                            <span className="w-full truncate text-center">{k.label}</span>
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                                </div>
-
-                                {/* Ticket row: number + company */}
-                                <div className="grid gap-3 sm:grid-cols-2">
-                                  <label className="block min-w-0">
-                                    {lbl(kind?.num ?? "Number")}
-                                    <input
-                                      type="text"
-                                      value={arrivalNumber}
-                                      onChange={(e) => setArrivalNumber(e.target.value.toUpperCase())}
-                                      disabled={!arrivalType}
-                                      placeholder={kind?.numPh ?? "Choose how you arrive first"}
-                                      className={`${input} font-mono tracking-wide`}
-                                    />
-                                  </label>
-                                  <label className="block min-w-0">
-                                    {lbl(kind?.co ?? "Company")}
-                                    <input
-                                      type="text"
-                                      value={transportCompany}
-                                      onChange={(e) => setTransportCompany(e.target.value)}
-                                      disabled={!arrivalType}
-                                      placeholder={kind?.coPh ?? "Choose how you arrive first"}
-                                      className={input}
-                                    />
-                                  </label>
-                                </div>
-
-                                {/* When */}
-                                <div className="grid grid-cols-[minmax(0,1fr)_128px] gap-3">
-                                  <div className="relative min-w-0">
-                                    {lbl("Arrival date", requiresArrivalInfo)}
+                        <div className="mt-4 space-y-4">
+                          {/* Arriving by */}
+                          <div>
+                            {lbl("Arriving by", requiresArrivalInfo)}
+                            {arrivalTypeLocked ? (
+                              <p className="m-0 inline-flex items-center gap-2 rounded-lg bg-[#02665e]/[0.07] px-3 py-2 text-[14px] font-semibold text-[#02665e]">
+                                {kind ? <kind.Icon className="h-4 w-4" aria-hidden /> : <MapPin className="h-4 w-4" aria-hidden />}
+                                {kind?.label ?? "Other"}
+                                <span className="text-[12.5px] font-normal text-[#02665e]/70">set from your pickup point</span>
+                              </p>
+                            ) : (
+                              <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Arriving by">
+                                {kinds.map((k) => {
+                                  const on = arrivalType === k.value;
+                                  return (
                                     <button
-                                      ref={arrivalDateBtnRef}
+                                      key={k.value}
                                       type="button"
-                                      onClick={() => setArrivalDatePickerOpen(true)}
-                                      className={`${input} flex items-center gap-2 text-left`}
+                                      role="radio"
+                                      aria-checked={on}
+                                      onClick={() => setArrivalType(k.value)}
+                                      className={`box-border flex min-w-0 flex-col items-center gap-0.5 rounded-lg border border-solid py-2 text-[12px] font-semibold transition ${
+                                        on ? "border-[#02665e] bg-[#02665e]/[0.06] text-[#02665e]" : "border-[#cfe3dc] bg-white text-[#566b65] hover:border-[#02665e]/40"
+                                      }`}
                                     >
-                                      <Calendar className="h-4 w-4 flex-none text-[#02665e]" aria-hidden />
-                                      <span className={`truncate ${dateText ? "" : "font-normal text-slate-400"}`}>{dateText || "Pick a date"}</span>
+                                      <k.Icon className="h-[18px] w-[18px]" aria-hidden />
+                                      <span className="w-full truncate text-center">{k.label}</span>
                                     </button>
-                                    {arrivalDatePickerOpen && (
-                                      <>
-                                        {/* Centred popup: the card clips overflow, so the calendar must not open inside it */}
-                                        <div className="fixed inset-0 z-[190] bg-black/30" onClick={() => setArrivalDatePickerOpen(false)} />
-                                        <div className="fixed left-1/2 top-1/2 z-[200] -translate-x-1/2 -translate-y-1/2">
-                                          <DatePicker
-                                            selected={arrivalDate}
-                                            onSelectAction={(s) => {
-                                              const date = Array.isArray(s) ? s[0] : s;
-                                              setArrivalDate(date || "");
-                                              setArrivalDatePickerOpen(false);
-                                            }}
-                                            onCloseAction={() => setArrivalDatePickerOpen(false)}
-                                            allowRange={false}
-                                            minDate={new Date().toISOString().split("T")[0]}
-                                          />
-                                        </div>
-                                      </>
-                                    )}
-                                  </div>
-                                  <label className="block min-w-0">
-                                    {lbl("Time", requiresArrivalInfo)}
-                                    {/* Native time picker, stored as hour and minute */}
-                                    <input
-                                      type="time"
-                                      value={time}
-                                      onChange={(e) => {
-                                        const [h = "", m = ""] = e.target.value.split(":");
-                                        setArrivalTimeHour(h);
-                                        setArrivalTimeMinute(m);
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Ticket row: number + company */}
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <label className="block min-w-0">
+                              {lbl(kind?.num ?? "Number")}
+                              <input
+                                type="text"
+                                value={arrivalNumber}
+                                onChange={(e) => setArrivalNumber(e.target.value.toUpperCase())}
+                                disabled={!arrivalType}
+                                placeholder={kind?.numPh ?? "Choose how you arrive first"}
+                                className={`${input} font-mono tracking-wide`}
+                              />
+                            </label>
+                            <label className="block min-w-0">
+                              {lbl(kind?.co ?? "Company")}
+                              <input
+                                type="text"
+                                value={transportCompany}
+                                onChange={(e) => setTransportCompany(e.target.value)}
+                                disabled={!arrivalType}
+                                placeholder={kind?.coPh ?? "Choose how you arrive first"}
+                                className={input}
+                              />
+                            </label>
+                          </div>
+
+                          {/* When */}
+                          <div className="grid grid-cols-[minmax(0,1fr)_128px] gap-3">
+                            <div className="relative min-w-0">
+                              {lbl("Arrival date", requiresArrivalInfo)}
+                              <button
+                                ref={arrivalDateBtnRef}
+                                type="button"
+                                onClick={() => setArrivalDatePickerOpen(true)}
+                                className={`${input} flex items-center gap-2 text-left`}
+                              >
+                                <Calendar className="h-4 w-4 flex-none text-[#02665e]" aria-hidden />
+                                <span className={`truncate ${dateText ? "" : "font-normal text-[#566b65]"}`}>{dateText || "Pick a date"}</span>
+                              </button>
+                              {arrivalDatePickerOpen && (
+                                <>
+                                  {/* Centred popup: the card clips overflow, so the calendar must not open inside it */}
+                                  <div className="fixed inset-0 z-[190] bg-black/30" onClick={() => setArrivalDatePickerOpen(false)} />
+                                  <div className="fixed left-1/2 top-1/2 z-[200] -translate-x-1/2 -translate-y-1/2">
+                                    <DatePicker
+                                      selected={arrivalDate}
+                                      onSelectAction={(s) => {
+                                        const date = Array.isArray(s) ? s[0] : s;
+                                        setArrivalDate(date || "");
+                                        setArrivalDatePickerOpen(false);
                                       }}
-                                      required={requiresArrivalInfo}
-                                      className={`${input} tabular-nums`}
+                                      onCloseAction={() => setArrivalDatePickerOpen(false)}
+                                      allowRange={false}
+                                      minDate={new Date().toISOString().split("T")[0]}
                                     />
-                                  </label>
-                                </div>
-
-                                {/* Where exactly */}
-                                <label className="block min-w-0">
-                                  {lbl(kind?.spot ?? "Pickup spot", requiresArrivalInfo)}
-                                  <span className="relative block">
-                                    <MapPin className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-                                    <input
-                                      type="text"
-                                      value={pickupLocation}
-                                      onChange={(e) => setPickupLocation(e.target.value)}
-                                      placeholder={kind?.spotPh ?? "Where should the driver meet you?"}
-                                      required={requiresArrivalInfo}
-                                      className={`${input} pl-9`}
-                                    />
-                                  </span>
-                                  <span className="mt-1 block text-[12px] text-slate-400">The more exact, the faster your driver finds you.</span>
-                                </label>
-
-                                {/* Live recap */}
-                                {(arrivalNumber || dateText || time) && (
-                                  <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-[#02665e]/[0.06] px-3 py-2 text-[12.5px] text-[#02665e]">
-                                    <CheckCircle2 className="h-3.5 w-3.5 flex-none" aria-hidden />
-                                    <span className="font-semibold">Driver will meet</span>
-                                    {arrivalNumber && <span className="font-mono">{arrivalNumber}</span>}
-                                    {dateText && <span>· {dateText}</span>}
-                                    {time && <span>· {time}</span>}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })()
-                      )}
-
-                      {includeTransport && transportOriginLat !== null && transportOriginLng !== null && !!property && (!property.latitude || !property.longitude) && (
-                        <div className="mt-4 flex items-start gap-3 rounded-xl bg-amber-50 px-3.5 py-3 ring-1 ring-inset ring-amber-200">
-                          <span className="flex h-7 w-7 flex-none items-center justify-center rounded-lg bg-amber-100 text-amber-700">
-                            <AlertCircle className="h-4 w-4" aria-hidden />
-                          </span>
-                          <div className="min-w-0 text-[12.5px] leading-snug text-amber-900">
-                            <p className="m-0 font-semibold">Estimated fare</p>
-                            <p className="m-0 mt-0.5 text-amber-800">
-                              This property&apos;s map location isn&apos;t set yet, so the fare shown is the minimum base rate. Your driver confirms the final fare.
-                            </p>
-                          </div>
-                        </div>
-                      )}
-
-                      {calculatingFare && transportFare === null && (
-                        <div className="animate-in fade-in duration-200 rounded-2xl overflow-hidden border border-slate-200/80 bg-white shadow-sm">
-                          {/* skeleton header */}
-                          <div className="px-5 pt-5 pb-4 border-b border-slate-100">
-                            <div className="flex items-center justify-between mb-5">
-                              <div className="h-3 w-20 rounded-full bg-slate-200 animate-pulse" />
-                              <div className="flex gap-1.5">
-                                <div className="h-6 w-14 rounded-full bg-slate-100 animate-pulse" />
-                                <div className="h-6 w-14 rounded-full bg-slate-100 animate-pulse" />
-                              </div>
-                            </div>
-                            {/* route skeleton */}
-                            <div className="flex gap-4">
-                              <div className="flex flex-col items-center gap-0 pt-0.5">
-                                <div className="w-3 h-3 rounded-full border-2 border-slate-300 bg-white animate-pulse" />
-                                <div className="w-px flex-1 border-l-2 border-dashed border-slate-200 my-1.5" style={{minHeight: 36}} />
-                                <div className="w-3 h-3 rounded-sm bg-slate-300 animate-pulse" />
-                              </div>
-                              <div className="flex-1 flex flex-col justify-between gap-5 min-w-0">
-                                <div className="space-y-1.5">
-                                  <div className="h-2.5 w-16 rounded-full bg-slate-100 animate-pulse" />
-                                  <div className="h-3.5 w-44 rounded-full bg-slate-200 animate-pulse" />
-                                </div>
-                                <div className="space-y-1.5">
-                                  <div className="h-2.5 w-14 rounded-full bg-slate-100 animate-pulse" />
-                                  <div className="h-3.5 w-32 rounded-full bg-slate-200 animate-pulse" />
-                                </div>
-                              </div>
-                            </div>
-                            {/* chips skeleton */}
-                            <div className="flex gap-2 mt-5">
-                              <div className="h-7 w-20 rounded-full bg-slate-100 animate-pulse" />
-                              <div className="h-7 w-20 rounded-full bg-slate-100 animate-pulse" />
-                            </div>
-                          </div>
-                          {/* skeleton fare row */}
-                          <div className="px-5 py-4 flex items-center justify-between gap-4">
-                            <div className="space-y-1.5">
-                              <div className="h-2.5 w-24 rounded-full bg-slate-100 animate-pulse" />
-                              <div className="h-7 w-32 rounded-full bg-slate-200 animate-pulse" />
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <div className="relative w-3 h-3">
-                                <div className="absolute inset-0 rounded-full bg-[#02665e]/40 animate-ping" />
-                                <div className="w-3 h-3 rounded-full bg-[#02665e]/60" />
-                              </div>
-                              <span className="text-xs font-semibold text-slate-400 tracking-wide">Calculating…</span>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {transportFare !== null && (() => {
-                        const hasCoords =
-                          transportOriginLat !== null &&
-                          transportOriginLng !== null &&
-                          !!property &&
-                          property.latitude !== null &&
-                          property.longitude !== null;
-                        const fareAt = arrivalDate
-                          ? (() => {
-                              const d = new Date(arrivalDate);
-                              if (isNaN(d.getTime())) return undefined;
-                              if (arrivalTimeHour) d.setHours(parseInt(arrivalTimeHour) || 0);
-                              if (arrivalTimeMinute) d.setMinutes(parseInt(arrivalTimeMinute) || 0);
-                              return d;
-                            })()
-                          : undefined;
-                        const fareDetail = hasCoords
-                          ? calculateTransportFare(
-                              { latitude: transportOriginLat!, longitude: transportOriginLng!, address: transportOriginAddress },
-                              { latitude: property!.latitude!, longitude: property!.longitude! },
-                              currency, fareAt, transportVehicleType
-                            )
-                          : null;
-                        const distKm = fareDetail ? fareDetail.distance : null;
-                        const etaMin = fareDetail ? fareDetail.estimatedTime : null;
-                        const surgeAmount = fareDetail ? Math.max(0, fareDetail.total - fareDetail.subtotal) : 0;
-                        return (
-                          <div className="box-border overflow-hidden rounded-xl border border-solid border-slate-200 bg-white">
-                            {/* Header */}
-                            <div className="flex items-center justify-between gap-3 border-0 border-b border-solid border-slate-100 px-4 py-3">
-                              <p className="m-0 text-[14px] font-semibold text-slate-900">Your ride</p>
-                              <div className="flex items-center gap-1.5">
-                                <span className="inline-flex items-center gap-1 rounded-md bg-[#02665e]/10 px-2 py-1 text-[11.5px] font-semibold text-[#02665e]">
-                                  <Car className="h-3.5 w-3.5" aria-hidden />
-                                  {getVehicleTypeLabel(transportVehicleType)}
-                                </span>
-                                <span
-                                  className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-1 text-[11.5px] font-semibold text-emerald-700"
-                                  title="This fare is set now and won't change on the day"
-                                >
-                                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
-                                  Price locked
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Route */}
-                            <div className="px-4 py-3.5">
-                              <div className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-3">
-                                <span className="flex justify-center pt-1">
-                                  <span className="box-border block h-3.5 w-3.5 rounded-full border-[3px] border-solid border-[#02665e] bg-white" aria-hidden />
-                                </span>
-                                <div className="min-w-0 pb-3">
-                                  <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">Pickup</p>
-                                  <p className="m-0 truncate text-[14px] font-semibold text-slate-900">{transportOriginAddress || "Your current location"}</p>
-                                </div>
-                                <span className="flex justify-center" aria-hidden>
-                                  <span className="-mt-2 mb-1 block h-full w-0 border-0 border-l-2 border-dashed border-slate-300" />
-                                </span>
-                                <div className="min-w-0 pb-2">
-                                  {(distKm !== null || etaMin !== null) && (
-                                    <p className="m-0 inline-flex items-center gap-2 rounded-md bg-slate-100 px-2 py-0.5 text-[12px] font-medium text-slate-600">
-                                      {distKm !== null && <span className="tabular-nums">{distKm < 10 ? distKm.toFixed(1) : Math.round(distKm)} km</span>}
-                                      {distKm !== null && etaMin !== null && <span className="text-slate-300">·</span>}
-                                      {etaMin !== null && <span>about {formatDuration(etaMin)}</span>}
-                                    </p>
-                                  )}
-                                </div>
-                                <span className="flex justify-center pt-1">
-                                  <MapPin className="h-4 w-4 text-[#02665e]" aria-hidden />
-                                </span>
-                                <div className="min-w-0">
-                                  <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">Drop-off</p>
-                                  <p className="m-0 truncate text-[14px] font-semibold text-slate-900">{softTitleCase(property?.title) || "Your stay"}</p>
-                                  {property?.city && (
-                                    <p className="m-0 truncate text-[12px] text-slate-500">
-                                      {[property.city, property.district].map(softTitleCase).filter((v, i, a) => v && a.indexOf(v) === i).join(", ")}
-                                    </p>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Fare */}
-                            <div className="border-0 border-t border-solid border-slate-100 bg-slate-50/60 px-4 py-3.5">
-                              {fareDetail && (
-                                <dl className="m-0 space-y-1.5 text-[13px]">
-                                  <div className="flex justify-between gap-3">
-                                    <dt className="text-slate-500">Base fare</dt>
-                                    <dd className="m-0 tabular-nums text-slate-700">{fareDetail.baseFare.toLocaleString()} {currency}</dd>
                                   </div>
-                                  <div className="flex justify-between gap-3">
-                                    <dt className="text-slate-500">Distance</dt>
-                                    <dd className="m-0 tabular-nums text-slate-700">{fareDetail.distanceFare.toLocaleString()} {currency}</dd>
-                                  </div>
-                                  <div className="flex justify-between gap-3">
-                                    <dt className="text-slate-500">Travel time</dt>
-                                    <dd className="m-0 tabular-nums text-slate-700">{fareDetail.timeFare.toLocaleString()} {currency}</dd>
-                                  </div>
-                                  {surgeAmount > 0 && (
-                                    <div className="flex justify-between gap-3">
-                                      <dt className="text-amber-700">Busy hours ×{fareDetail.surgeMultiplier.toFixed(1)}</dt>
-                                      <dd className="m-0 tabular-nums text-amber-700">+{surgeAmount.toLocaleString()} {currency}</dd>
-                                    </div>
-                                  )}
-                                </dl>
+                                </>
                               )}
-                              <div className={`flex items-end justify-between gap-3 ${fareDetail ? "mt-3 border-0 border-t border-dashed border-slate-200 pt-3" : ""}`}>
-                                <div>
-                                  <p className="m-0 text-[13px] font-bold text-slate-900">Ride fare</p>
-                                  <p className="m-0 text-[11.5px] text-slate-500">Added to your booking total</p>
-                                </div>
-                                <p className="m-0 text-[22px] font-extrabold leading-none tabular-nums text-[#02665e]">
-                                  {transportFare.toLocaleString()}
-                                  <span className="ml-1 text-[12px] font-bold">{currency}</span>
-                                </p>
-                              </div>
                             </div>
+                            <label className="block min-w-0">
+                              {lbl("Time", requiresArrivalInfo)}
+                              {/* Native time picker, stored as hour and minute */}
+                              <input
+                                type="time"
+                                value={time}
+                                onChange={(e) => {
+                                  const [h = "", m = ""] = e.target.value.split(":");
+                                  setArrivalTimeHour(h);
+                                  setArrivalTimeMinute(m);
+                                }}
+                                required={requiresArrivalInfo}
+                                className={`${input} tabular-nums`}
+                              />
+                            </label>
                           </div>
-                        );
-                      })()}
+
+                          {/* Where exactly */}
+                          <label className="block min-w-0">
+                            {lbl(kind?.spot ?? "Pickup spot", requiresArrivalInfo)}
+                            <span className="relative block">
+                              <MapPin className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#566b65]" aria-hidden />
+                              <input
+                                type="text"
+                                value={pickupLocation}
+                                onChange={(e) => setPickupLocation(e.target.value)}
+                                placeholder={kind?.spotPh ?? "Where should the driver meet you?"}
+                                required={requiresArrivalInfo}
+                                className={`${input} pl-9`}
+                              />
+                            </span>
+                            <span className="mt-1 block text-[12px] text-[#566b65]">The more exact, the faster your driver finds you.</span>
+                          </label>
+
+                          {/* Live recap */}
+                          {(arrivalNumber || dateText || time) && (
+                            <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-[#02665e]/[0.06] px-3 py-2 text-[12.5px] text-[#02665e]">
+                              <CheckCircle2 className="h-3.5 w-3.5 flex-none" aria-hidden />
+                              <span className="font-semibold">Driver will meet</span>
+                              {arrivalNumber && <span className="font-mono">{arrivalNumber}</span>}
+                              {dateText && <span>· {dateText}</span>}
+                              {time && <span>· {time}</span>}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()
+                )}
+
+                {includeTransport && transportOriginLat !== null && transportOriginLng !== null && !!property && (!property.latitude || !property.longitude) && (
+                  <div className="mt-4 flex items-start gap-3 rounded-lg bg-amber-50 px-3.5 py-3 ring-1 ring-inset ring-amber-200">
+                    <span className="flex h-7 w-7 flex-none items-center justify-center rounded-lg bg-amber-100 text-amber-700">
+                      <AlertCircle className="h-4 w-4" aria-hidden />
+                    </span>
+                    <div className="min-w-0 text-[12.5px] leading-snug text-amber-900">
+                      <p className="m-0 font-semibold">Estimated fare</p>
+                      <p className="m-0 mt-0.5 text-amber-800">
+                        This property&apos;s map location isn&apos;t set yet, so the fare shown is the minimum base rate. Your driver confirms the final fare.
+                      </p>
                     </div>
-                  )}
-                </div>
-
-                {guestPaysElectricity(electricityRule) ? (
-                  <ElectricityAgreement
-                    rule={electricityRule}
-                    accepted={electricityAccepted}
-                    onChange={(value) => { setElectricityAccepted(value); setError(null); }}
-                  />
-                ) : null}
-
-                {error && (
-                  <div className="flex items-start gap-2.5 rounded-xl bg-rose-50 px-4 py-3 ring-1 ring-inset ring-rose-200" role="alert">
-                    <AlertCircle className="mt-0.5 h-4 w-4 flex-none text-rose-500" />
-                    <p className="m-0 text-[13.5px] font-medium text-rose-700">{error}</p>
                   </div>
                 )}
 
-                {(() => {
-                  const blocked =
-                    submitting ||
-                    selectionCapacityExceeded ||
-                    availabilityState.status === "checking" ||
-                    availabilityState.status === "unavailable" ||
-                    (includeTransport && (calculatingFare || transportOriginLat === null || transportOriginLng === null || transportFare === null));
-                  const d = fmtDisplay(finalTotal);
+                {calculatingFare && transportFare === null && <p className={css.counting} role="status"><s aria-hidden />Working out your fare</p>}
+
+                {transportFare !== null && (() => {
+                  const hasCoords =
+                    transportOriginLat !== null &&
+                    transportOriginLng !== null &&
+                    !!property &&
+                    property.latitude !== null &&
+                    property.longitude !== null;
+                  const fareAt = arrivalDate
+                    ? (() => {
+                        const d = new Date(arrivalDate);
+                        if (isNaN(d.getTime())) return undefined;
+                        if (arrivalTimeHour) d.setHours(parseInt(arrivalTimeHour) || 0);
+                        if (arrivalTimeMinute) d.setMinutes(parseInt(arrivalTimeMinute) || 0);
+                        return d;
+                      })()
+                    : undefined;
+                  const fareDetail = hasCoords
+                    ? calculateTransportFare(
+                        { latitude: transportOriginLat!, longitude: transportOriginLng!, address: transportOriginAddress },
+                        { latitude: property!.latitude!, longitude: property!.longitude! },
+                        currency, fareAt, transportVehicleType
+                      )
+                    : null;
+                  const distKm = fareDetail ? fareDetail.distance : null;
+                  const etaMin = fareDetail ? fareDetail.estimatedTime : null;
+                  const surgeAmount = fareDetail ? Math.max(0, fareDetail.total - fareDetail.subtotal) : 0;
                   return (
-                    <div className="border-0 border-t border-solid border-slate-100 pt-4">
-                      <button
-                        type="submit"
-                        disabled={blocked}
-                        className="group flex h-[52px] w-full items-center justify-between gap-3 rounded-md border-0 bg-[#02665e] px-4 text-white [font-family:inherit] transition-colors hover:bg-[#014e47] active:bg-[#013a35] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none"
-                      >
-                        {submitting ? (
-                          <span className="flex w-full items-center justify-center gap-2 text-[15px] font-semibold">
-                            <LogoSpinner size="sm" ariaLabel="Creating booking" />
-                            Creating your booking
+                    <div className="box-border overflow-hidden rounded-lg border border-solid border-[#cfe3dc] bg-white">
+                      {/* Header */}
+                      <div className="flex items-center justify-between gap-3 border-0 border-b border-solid border-[#dfebe7] px-4 py-3">
+                        <p className="m-0 text-[14px] font-semibold text-[#063f3a]">Your ride</p>
+                        <div className="flex items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 rounded-md bg-[#02665e]/10 px-2 py-1 text-[12.5px] font-semibold text-[#02665e]">
+                            <Car className="h-3.5 w-3.5" aria-hidden />
+                            {getVehicleTypeLabel(transportVehicleType)}
                           </span>
-                        ) : (
-                          <>
-                            <span className="text-left">
-                              <span className="block text-[15px] font-bold leading-tight">Continue to payment</span>
-                              <span className="block text-[12px] text-white/75">
-                                {availabilityState.status === "unavailable"
-                                  ? "Choose other dates to continue"
-                                  : availabilityState.status === "checking"
-                                    ? "Checking availability"
-                                    : "Next: choose how to pay"}
-                              </span>
-                            </span>
-                            <span className="flex items-center gap-2">
-                              <span className="text-right text-[16px] font-extrabold tabular-nums">{d.primary}</span>
-                              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 transition-transform group-hover:translate-x-0.5">
-                                <ChevronRight className="h-4 w-4" aria-hidden />
-                              </span>
-                            </span>
-                          </>
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md bg-[#dff2ec] px-2 py-1 text-[12.5px] font-semibold text-[#02665e]"
+                            title="This fare is set now and won't change on the day"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
+                            Price locked
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Route */}
+                      <div className="px-4 py-3.5">
+                        <div className="grid grid-cols-[18px_minmax(0,1fr)] gap-x-3">
+                          <span className="flex justify-center pt-1">
+                            <span className="box-border block h-3.5 w-3.5 rounded-full border-[3px] border-solid border-[#02665e] bg-white" aria-hidden />
+                          </span>
+                          <div className="min-w-0 pb-3">
+                            <p className="m-0 text-[12.5px] font-semibold text-[#566b65]">Pickup</p>
+                            <p className="m-0 truncate text-[14px] font-semibold text-[#063f3a]">{transportOriginAddress || "Your current location"}</p>
+                          </div>
+                          <span className="flex justify-center" aria-hidden>
+                            <span className="-mt-2 mb-1 block h-full w-0 border-0 border-l-2 border-dashed border-[#a9cfc3]" />
+                          </span>
+                          <div className="min-w-0 pb-2">
+                            {(distKm !== null || etaMin !== null) && (
+                              <p className="m-0 inline-flex items-center gap-2 rounded-md bg-[#eef8f5] px-2 py-0.5 text-[12px] font-medium text-[#566b65]">
+                                {distKm !== null && <span className="tabular-nums">{distKm < 10 ? distKm.toFixed(1) : Math.round(distKm)} km</span>}
+                                {distKm !== null && etaMin !== null && <span className="text-[#566b65]">·</span>}
+                                {etaMin !== null && <span>about {formatDuration(etaMin)}</span>}
+                              </p>
+                            )}
+                          </div>
+                          <span className="flex justify-center pt-1">
+                            <MapPin className="h-4 w-4 text-[#02665e]" aria-hidden />
+                          </span>
+                          <div className="min-w-0">
+                            <p className="m-0 text-[12.5px] font-semibold text-[#566b65]">Drop-off</p>
+                            <p className="m-0 truncate text-[14px] font-semibold text-[#063f3a]">{titleCase(property.title) || "Your stay"}</p>
+                            {property?.city && (
+                              <p className="m-0 truncate text-[12px] text-[#566b65]">
+                                {[property.city, property.district].map(softTitleCase).filter((v, i, a) => v && a.indexOf(v) === i).join(", ")}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Fare */}
+                      <div className="border-0 border-t border-solid border-[#dfebe7] bg-[#eef8f5] px-4 py-3.5">
+                        {fareDetail && (
+                          <dl className="m-0 space-y-1.5 text-[13px]">
+                            <div className="flex justify-between gap-3">
+                              <dt className="text-[#566b65]">Base fare</dt>
+                              <dd className="m-0 tabular-nums text-[#566b65]">{fareDetail.baseFare.toLocaleString()} {currency}</dd>
+                            </div>
+                            <div className="flex justify-between gap-3">
+                              <dt className="text-[#566b65]">Distance</dt>
+                              <dd className="m-0 tabular-nums text-[#566b65]">{fareDetail.distanceFare.toLocaleString()} {currency}</dd>
+                            </div>
+                            <div className="flex justify-between gap-3">
+                              <dt className="text-[#566b65]">Travel time</dt>
+                              <dd className="m-0 tabular-nums text-[#566b65]">{fareDetail.timeFare.toLocaleString()} {currency}</dd>
+                            </div>
+                            {surgeAmount > 0 && (
+                              <div className="flex justify-between gap-3">
+                                <dt className="text-amber-700">Busy hours ×{fareDetail.surgeMultiplier.toFixed(1)}</dt>
+                                <dd className="m-0 tabular-nums text-amber-700">+{surgeAmount.toLocaleString()} {currency}</dd>
+                              </div>
+                            )}
+                          </dl>
                         )}
-                      </button>
-                      <p className="m-0 mt-2.5 flex items-center justify-center gap-1.5 text-[12px] text-slate-500">
-                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
-                        You can review everything before paying
-                      </p>
+                        <div className={`flex items-end justify-between gap-3 ${fareDetail ? "mt-3 border-0 border-t border-dashed border-[#cfe3dc] pt-3" : ""}`}>
+                          <div>
+                            <p className="m-0 text-[13px] font-bold text-[#063f3a]">Ride fare</p>
+                            <p className="m-0 text-[12.5px] text-[#566b65]">Added to your booking total</p>
+                          </div>
+                          <p className="m-0 text-[22px] font-extrabold leading-none tabular-nums text-[#02665e]">
+                            {transportFare.toLocaleString()}
+                            <span className="ml-1 text-[12px] font-bold">{currency}</span>
+                          </p>
+                        </div>
+                      </div>
                     </div>
                   );
                 })()}
-              </form>
-            </div>
+              </div>
+            )}
           </div>
 
-          {/* Sidebar: price details that mirror the stay on the left */}
-          <div className="lg:col-span-1">
-            {(() => {
-              // Word by word: "NoLSAF VILLA" -> "NoLSAF Villa", "DAR-ES-SALAAM" -> "Dar es Salaam".
-              // Mixed-case words (brand names) and short codes (CBD, VIP) are left as typed.
-              const titleCase = (s: string, joinHyphens = false) => {
-                const small = new Set(["es", "wa", "ya", "na", "la", "of", "and", "the"]);
-                const codes = new Set(["CBD", "VIP", "BNB", "B&B", "UN", "TZ", "II", "III", "IV"]);
-                const text = joinHyphens ? String(s || "").replace(/(\p{L})-(?=\p{L})/gu, "$1 ") : String(s || "");
-                const allCaps = text === text.toUpperCase();
-                let index = 0;
-                return text
-                  .split(/(\s+)/)
-                  .map((w) => {
-                    if (!/\p{L}/u.test(w)) return w;
-                    const first = index++ === 0;
-                    const lower = w.toLowerCase();
-                    const cap = lower.charAt(0).toUpperCase() + lower.slice(1);
-                    if (small.has(lower)) return first ? cap : lower;
-                    if (w !== w.toUpperCase()) return w; // mixed case is deliberate (NoLSAF)
-                    if (codes.has(w)) return w; // CBD, VIP stay
-                    return w.length <= 3 && !allCaps ? w : cap; // VILLA -> Villa, DAR -> Dar
-                  })
-                  .join("");
-              };
-              const name = titleCase(property?.title || "Your stay");
-              const place = [property?.city, property?.regionName]
-                .map((p) => titleCase(String(p || "").trim(), true))
-                .filter((p, i, arr) => p && arr.findIndex((q) => q.toLowerCase() === p.toLowerCase()) === i)
-                .join(", ");
-              const inDate = bookingData?.checkIn ? new Date(bookingData.checkIn) : null;
-              const outDate = bookingData?.checkOut ? new Date(bookingData.checkOut) : null;
-              const short = (d: Date | null) => (d && !isNaN(d.getTime()) ? d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : "Add date");
-              const guests = (bookingData?.adults || 1) + (bookingData?.children || 0);
-              // Separate units (unitStyle "UNIT") are whole places with a count: say "unit", not "entire".
-              const unitsListing = Array.isArray(property?.roomsSpec) && property.roomsSpec.some((unit: any) => unit?.bookingMode === "ENTIRE_UNIT" && unit?.unitStyle === "UNIT");
-              const entireUnit = !unitsListing && Array.isArray(property?.roomsSpec) && property.roomsSpec.some((unit: any) => unit?.bookingMode === "ENTIRE_UNIT");
-              const roomName = (() => {
-                if (!property?.roomsSpec || (!selectedRoomCode && selectedRoomIndex === null)) return "";
-                const spec = property.roomsSpec as any;
-                const list: any[] = Array.isArray(spec) ? spec : Array.isArray(spec?.rooms) ? spec.rooms : [];
-                const room = selectedRoomCode
-                  ? list.find((rt) => (rt.code || rt.roomCode) === selectedRoomCode)
-                  : selectedRoomIndex !== null
-                    ? list[selectedRoomIndex]
-                    : null;
-                return room ? String(room.roomType || room.name || room.label || "") : "";
-              })();
-              // Free cancellation deadline: 24 hours before check-in (matches the stated policy)
-              const cancelBy = inDate && !isNaN(inDate.getTime()) ? new Date(inDate.getTime() - 24 * 60 * 60 * 1000) : null;
-              const cancelOpen = cancelBy ? cancelBy.getTime() > Date.now() : false;
-              const perNightAll = nights > 0 ? Math.round(finalTotal / nights) : null;
-              const money = (n: number) => {
-                const d = fmtDisplay(n);
-                return (
-                  <>
-                    {d.primary}
-                    {d.note && <span className="block text-[11px] font-normal text-slate-400">{d.note}</span>}
-                  </>
-                );
-              };
-
-              return (
-                <div className="stay-edge box-border overflow-hidden rounded-lg border border-solid border-slate-200 bg-white shadow-[0_8px_24px_-20px_rgba(2,40,36,0.35)] lg:sticky lg:top-24">
-                  {/* Photo header with the stay's name, so this card clearly belongs to that property */}
-                  <div className="relative h-32 overflow-hidden" style={{ background: "linear-gradient(135deg, #013d38 0%, #02665e 70%, #037a70 100%)" }}>
-                    {property?.primaryImage && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={property.primaryImage} alt="" className="absolute inset-0 h-full w-full object-cover" referrerPolicy="no-referrer" />
-                    )}
-                    <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-[#011a18]/90 via-[#011a18]/40 to-transparent" />
-                    <div className="absolute inset-x-0 bottom-0 px-4 sm:px-5 pb-3.5 text-white">
-                      <p className="m-0 text-[11.5px] font-semibold text-emerald-200">Price details</p>
-                      <p className="m-0 mt-0.5 truncate text-[17px] font-bold leading-tight" title={property?.title || undefined}>{name}</p>
-                      {place && (
-                        <p className="m-0 mt-0.5 flex items-center gap-1 truncate text-[12px] text-white/75">
-                          <MapPin className="h-3 w-3 flex-none" aria-hidden />
-                          {place}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Stay strip */}
-                  {/* Stay strip: the two dates joined by a line that carries the length of the stay */}
-                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-0 border-b border-solid border-slate-100 px-4 sm:px-5 py-3">
-                    <div className="min-w-0">
-                      <p className="m-0 text-[11.5px] text-slate-500">Check-in</p>
-                      <p className="m-0 truncate text-[13.5px] font-semibold text-slate-900">{short(inDate)}</p>
-                    </div>
-                    <div className="flex min-w-0 items-center gap-1.5" aria-label={nights > 0 ? `${nights} night${nights === 1 ? "" : "s"}` : undefined}>
-                      <span className="h-px flex-1 bg-slate-200" aria-hidden />
-                      <span className="flex-none whitespace-nowrap rounded-md border border-solid border-[#02665e]/20 bg-[#02665e]/[0.06] px-2 py-0.5 text-[11.5px] font-semibold text-[#02665e]">
-                        {nights > 0 ? `${nights} night${nights === 1 ? "" : "s"}` : "Add dates"}
-                      </span>
-                      <span className="h-px flex-1 bg-slate-200" aria-hidden />
-                    </div>
-                    <div className="min-w-0 text-right">
-                      <p className="m-0 text-[11.5px] text-slate-500">Check-out</p>
-                      <p className="m-0 truncate text-[13.5px] font-semibold text-slate-900">{short(outDate)}</p>
-                    </div>
-                  </div>
-                  <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 border-0 border-b border-solid border-slate-100 px-4 sm:px-5 py-2 text-[12px] text-slate-500">
-                    <span className="inline-flex items-center gap-1">
-                      <Users className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                      {guests} guest{guests !== 1 ? "s" : ""}
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <Hotel className="h-3.5 w-3.5 text-slate-400" aria-hidden />
-                      {entireUnit ? `Entire ${roomName || String(property?.type || "place").toLowerCase()}` : unitsListing ? `${roomsQty} unit${roomsQty !== 1 ? "s" : ""}` : `${roomsQty} room${roomsQty !== 1 ? "s" : ""}`}
-                      {!entireUnit && roomName && <span className="font-medium text-slate-700">· {roomName}</span>}
-                    </span>
-                  </p>
-
-                  {/* Breakdown */}
-                  <div className="px-4 sm:px-5 py-4">
-                    <dl className="m-0 space-y-2.5 text-[13.5px]">
-                      <div className="flex items-start justify-between gap-3">
-                        <dt className="min-w-0 text-slate-600">
-                          Stay
-                          <span className="block text-[12px] text-slate-400">
-                            {pricePerNight.toLocaleString()} TZS × {nights} night{nights !== 1 ? "s" : ""}
-                            {roomsQty > 1 ? ` × ${roomsQty} rooms` : ""}
-                          </span>
-                        </dt>
-                        <dd className="m-0 flex-none text-right font-semibold tabular-nums text-slate-900">{money(baseStaySubtotal)}</dd>
-                      </div>
-                      {extraGuestCount > 0 && <div className="flex items-start justify-between gap-3"><dt className="min-w-0 text-slate-600">Additional guests<span className="block text-[12px] text-slate-400">{extraGuestCount} guest{extraGuestCount === 1 ? "" : "s"} × {extraGuestRate.toLocaleString()} TZS × {nights} night{nights === 1 ? "" : "s"}</span></dt><dd className="m-0 flex-none text-right font-semibold tabular-nums text-slate-900">{money(extraGuestSubtotal)}</dd></div>}
-                      {includeTransport && transportFare !== null && (
-                        <div className="flex items-start justify-between gap-3">
-                          <dt className="min-w-0 text-slate-600">
-                            Transport
-                            <span className="block text-[12px] text-slate-400">{getVehicleTypeLabel(transportVehicleType)} to the property</span>
-                          </dt>
-                          <dd className="m-0 flex-none text-right font-semibold tabular-nums text-slate-900">{money(transportFare)}</dd>
-                        </div>
-                      )}
-                    </dl>
-
-                    <div className="mt-4 rounded-xl bg-[#02665e]/[0.06] px-4 py-3 ring-1 ring-inset ring-[#02665e]/15">
-                      <div className="flex items-end justify-between gap-3">
-                        <div>
-                          <p className="m-0 text-[13px] font-bold text-slate-900">Total to pay</p>
-                          {perNightAll !== null && (
-                            <p className="m-0 text-[11.5px] text-slate-500">≈ {fmtDisplay(perNightAll).primary} per night</p>
-                          )}
-                        </div>
-                        <div className="text-right">
-                          {(() => {
-                            const d = fmtDisplay(finalTotal);
-                            return (
-                              <>
-                                <span className="block text-[24px] font-extrabold leading-none tracking-tight tabular-nums text-[#02665e]">{d.primary}</span>
-                                {d.note && <span className="mt-1 block text-[11px] text-slate-400">{d.note}</span>}
-                              </>
-                            );
-                          })()}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Assurances, made specific */}
-                  <div className="space-y-3 border-0 border-t border-solid border-slate-100 bg-slate-50/70 px-4 sm:px-5 py-4">
-                    <div className="flex items-start gap-2.5">
-                      <span className={`mt-px flex h-6 w-6 flex-none items-center justify-center rounded-full ${cancelOpen ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-500"}`}>
-                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
-                      </span>
-                      <p className="m-0 text-[12.5px] leading-snug text-slate-600">
-                        {cancelBy ? (
-                          cancelOpen ? (
-                            <>
-                              <span className="font-semibold text-slate-900">Free cancellation</span> until{" "}
-                              {cancelBy.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })},{" "}
-                              {cancelBy.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
-                            </>
-                          ) : (
-                            <>
-                              <span className="font-semibold text-slate-900">Inside 24 hours of check-in.</span> Free cancellation no longer applies.
-                            </>
-                          )
-                        ) : (
-                          <>
-                            <span className="font-semibold text-slate-900">Free cancellation</span> up to 24 hours before check-in
-                          </>
-                        )}
-                      </p>
-                    </div>
-                    <div className="flex items-start gap-2.5">
-                      <span className="mt-px flex h-6 w-6 flex-none items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="m-0 text-[12.5px] leading-snug text-slate-600">
-                          <span className="font-semibold text-slate-900">Secure payment</span> through NoLSAF payment partners
-                        </p>
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          {[
-                            { src: "/assets/M-pesa.png", alt: "M-Pesa" },
-                            { src: "/assets/airtel_money.png", alt: "Airtel Money" },
-                            { src: "/assets/mix%20by%20yas.png", alt: "Mixx by Yas" },
-                            { src: "/assets/halopesa.png", alt: "HaloPesa" },
-                            { src: "/assets/NoLSAF_CRDB.png", alt: "CRDB Bank" },
-                            { src: "/assets/NoLSAF_NMB.png", alt: "NMB Bank" },
-                            { src: "/assets/visa_card.png", alt: "Visa" },
-                            { src: "/assets/Mastercard_Logo.png", alt: "Mastercard" },
-                          ].map((logo) => (
-                            <span key={logo.alt} title={logo.alt} className="box-border flex h-7 w-10 items-center justify-center rounded-md border border-solid border-slate-200 bg-white p-1">
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={logo.src} alt={logo.alt} className="max-h-full max-w-full object-contain" />
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
+          {guestPaysElectricity(electricityRule) ? <ElectricityAgreement rule={electricityRule} accepted={electricityAccepted} onChange={(value) => { setElectricityAccepted(value); setError(null); }} /> : null}
+          {error ? <div className={pay.note} role="alert"><CircleAlert aria-hidden /><p>{error}</p></div> : null}
+          <div className={css.last}>
+            <PayButton submit verb="Continue," amount={shown(finalTotal)} retry={false} wait={0} busy={submitting ? "Creating your booking" : null} ready={!selectionCapacityExceeded && !checking && !taken && !rideOpen}
+              next={taken ? "Choose other dates to continue" : checking ? "Checking your dates" : selectionCapacityExceeded ? "Too many guests for this room" : rideOpen ? "Finish your ride, or switch it off" : "Next, choose how to pay"} />
+            <p><ShieldCheck aria-hidden />{!cancelBy ? "Free cancellation up to 24 hours before check-in" : cancelBy.getTime() > Date.now() ? `Free cancellation until ${cancelBy.toLocaleString("en-GB", { timeZone: "Africa/Dar_es_Salaam", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} EAT` : "Check-in is within 24 hours, so free cancellation is over"}</p>
           </div>
-        </div>
-      </div>
-      {accountNext ? <AccountStep next={accountNext} name={property?.title ?? ""} onClose={() => setAccountNext(null)} /> : null}
-    </div>
+        </form>
+      </PayTicket>
+      {accountNext ? <AccountStep next={accountNext} name={property.title ?? ""} onClose={() => setAccountNext(null)} /> : null}
+    </PayPage>
   );
 }
-

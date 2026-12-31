@@ -6,6 +6,7 @@
  * notifications to finalize the invoice.
  */
 
+import { entriesToCharge, entryMoney } from "../lib/eventEntries.js";
 import { Router } from "express";
 import multer from "multer";
 import { z } from "zod";
@@ -270,7 +271,10 @@ router.post("/initiate", requireAuth, coralUserLimiter, coralTargetLimiter, asyn
       }
     }
 
-    const amount = Number(invoice.total ?? invoice.netPayable ?? 0);
+    // Event entries bought with the stay are charged in the same payment, and must still be free.
+    const entries = await entriesToCharge(invoice.bookingId);
+    if (entries.refused) return res.status(409).json(entries.refused);
+    const amount = Number(invoice.total ?? invoice.netPayable ?? 0) + entries.amount;
     const currency = resolveCoralCurrency(invoice.booking?.property?.currency);
     if (!Number.isFinite(amount) || amount <= 0)
       return res.status(400).json({ error: "invalid_amount", message: "Invoice has no payable amount" });
@@ -794,6 +798,7 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
       status: true,
       total: true,
       netPayable: true,
+      bookingId: true,
       booking: { select: { property: { select: { currency: true } } } },
     },
   });
@@ -941,7 +946,7 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
   const eventStatus: "SUCCESS" | "FAILED" | "PENDING" = isSuccess ? "SUCCESS" : isFailure ? "FAILED" : "PENDING";
   const eventId = notice.transactionId || notice.gatewayId || `${paymentRef}-${kind}-${eventStatus}`;
   const amount = invoice
-    ? Number(invoice.total ?? invoice.netPayable ?? 0)
+    ? Number(invoice.total ?? invoice.netPayable ?? 0) + (await entryMoney(invoice.bookingId))
     : tourBooking
     ? Number(tourBooking?.grossAmount ?? 0)
     : groupBooking

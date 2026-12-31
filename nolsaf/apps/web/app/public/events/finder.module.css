@@ -23,3 +23,6 @@
   .year { flex-direction: column; align-items: stretch; gap: 6px; } .which { justify-content: center; min-height: 32px; } .months { grid-template-columns: repeat(6, minmax(0, 1fr)); row-gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) { .finder * { transition: none !important; } }
+/* Programmes stand above the other events, each its own ticket. */
+.part { margin-top: 26px; } .other { margin-top: 34px; }
+.part h2, .other h2 { margin: 0; color: #063f3a; font-size: 19px; line-height: 1.3; font-weight: 700; letter-spacing: -.01em; } .part header p, .other p { margin: 2px 0 0; color: #40564f; font-size: 14px; line-height: 1.45; }

@@ -1,9 +1,10 @@
 // A guest cancelling their own stay: what they would get back right now, asking for it,
 // and taking the request back. Admins decide in admin.cancellations.ts.
 import { customerBookingReference, customerRecordReference, matchesCustomerBookingReference, matchesCustomerRecordReference } from "../lib/customerBookingReference.js";
+import { entriesOnCancel } from "../lib/eventEntries.js";
 import { MOVE_FAILED } from "../lib/moveGuards.js";
 import { evaluateRefundWindow, refundDeadlines } from "../lib/refundWindowPolicy.js";
-import { guestPayment, refundCharges, refundFor } from "./cancellationDesk.js";
+import { EVENT_CALLED_OFF, guestPayment, refundCharges, refundFor } from "./cancellationDesk.js";
 
 /** Still waiting for an answer or for money. Only one of these can exist for a stay. */
 export const OPEN_REQUEST = ["SUBMITTED", "REVIEWING", "NEED_INFO", "APPROVED", "REFUND_PENDING"];
@@ -28,7 +29,7 @@ export type Stay = {
   id: number; userId: number | null; status: string; createdAt: Date; checkIn: Date; checkOut: Date; totalAmount: unknown;
   code: { code: string; status: string } | null; property: { id: number; title: string; type: string | null; regionName: string | null; district: string | null; city: string | null; country?: string | null };
 };
-export type Eligibility = { eligible: boolean; reason?: string; refundPercent?: number; rule?: "FREE_24H_72H" | "PARTIAL_50_96H" | "AFTER_CHECKIN" | "NOT_ELIGIBLE"; nextStep?: "PLATFORM" | "EMAIL" };
+export type Eligibility = { eligible: boolean; reason?: string; refundPercent?: number; rule?: "FREE_24H_72H" | "PARTIAL_50_96H" | "AFTER_CHECKIN" | "NOT_ELIGIBLE" | "EVENT_CALLED_OFF"; nextStep?: "PLATFORM" | "EMAIL" };
 
 export function cancelEligibility(stay: Pick<Stay, "status" | "createdAt" | "checkIn"> & { codeStatus: string | null }, now: Date): Eligibility {
   if (["CANCELED", "CANCELLED"].includes(stay.status)) return { eligible: false, reason: "This booking is already canceled." };
@@ -53,6 +54,9 @@ export async function cancelQuote(db: any, stay: Stay, now = new Date()) {
   if (eligibility.eligible && moving) eligibility = { eligible: false, reason: "NoLSAF is moving this stay to another place. Answer that first: cancelling now could cost you money you should not lose." };
   else if (eligibility.eligible && !(payment.proved && payment.paid > 0))
     eligibility = { eligible: false, nextStep: "EMAIL", reason: "We cannot see a confirmed payment for this booking. Please contact cancellation@nolsaf.com." };
+  // The event this stay was booked for was called off: the whole stay goes back, whenever it is asked before check-in.
+  const entries = await entriesOnCancel(db, stay.id, now);
+  if (entries?.calledOff && !moving && payment.proved && payment.paid > 0 && NOT_BEGUN.includes(stay.status) && stay.code?.status === "ACTIVE" && now < stay.checkIn) eligibility = { eligible: true, refundPercent: 100, rule: EVENT_CALLED_OFF, nextStep: "PLATFORM" };
   const refund = eligibility.eligible ? refundFor(payment.paid, eligibility.refundPercent ?? 0) : 0;
   const charges = refundCharges({ refund, provider: payment.method, rule: eligibility.rule ?? null, bookedAt: stay.createdAt });
   return {
@@ -62,6 +66,7 @@ export async function cancelQuote(db: any, stay: Stay, now = new Date()) {
       // What a bank or wallet takes for the transfer is only known when it is sent.
       transferFee: refund > 0 && !charges.exempt && charges.channel !== "CARD",
     },
+    entries: entries?.count ? { count: entries.count, amount: entries.amount, back: entries.back } : null,
     until: refundDeadlines(stay.createdAt, stay.checkIn),
   };
 }
@@ -72,10 +77,10 @@ export async function staysToCancel(db: any, userId: number, now = new Date()) {
     where: { userId, status: { in: NOT_BEGUN }, checkIn: { gt: now }, code: { is: { status: "ACTIVE" } } }, orderBy: { checkIn: "asc" }, take: 10, select: STAY_SELECT,
   });
   return Promise.all(stays.map(async (stay) => {
-    const { eligibility, moving, open, money, until } = await cancelQuote(db, stay, now);
+    const { eligibility, moving, open, money, until, entries } = await cancelQuote(db, stay, now);
     return {
       reference: customerBookingReference(stay.id), title: stay.property.title, place: [stay.property.district ?? stay.property.city, stay.property.regionName].filter(Boolean).join(", "),
-      bookedAt: stay.createdAt, checkIn: stay.checkIn, checkOut: stay.checkOut, eligible: eligibility.eligible, reason: eligibility.reason ?? null, moving, ...money, until,
+      bookedAt: stay.createdAt, checkIn: stay.checkIn, checkOut: stay.checkOut, eligible: eligibility.eligible, reason: eligibility.reason ?? null, moving, ...money, until, entries, calledOff: eligibility.rule === EVENT_CALLED_OFF,
       open: open ? { reference: customerRecordReference("cancellation", open.id), status: open.status } : null,
     };
   }));

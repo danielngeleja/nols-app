@@ -11,6 +11,9 @@ test("hides the public mobile navigation throughout the sales portal", () => {
     "/sales/leads/42",
     "/sales/support",
     "/public/events/kilimanjaro-marathon-2027",
+    "/public/booking/confirm",
+    "/public/booking/payment",
+    "/public/booking/tour-payment",
   ]) {
     assert.equal(hidesPublicMobileNavigation(pathname), true, pathname);
   }

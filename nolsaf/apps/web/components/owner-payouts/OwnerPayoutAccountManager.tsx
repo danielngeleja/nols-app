@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { BadgeCheck, Clock3, History, KeyRound, PenLine, UserCheck, Wallet } from "lucide-react";
+import { BadgeCheck, CalendarClock, Clock3, History, KeyRound, PenLine, UserCheck, Wallet } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { PayoutLogo, canVerifyPayoutDestination } from "@/components/SecurePayoutPreferenceCard";
 import PageProblem from "@/components/ui/PageProblem";
@@ -11,6 +11,8 @@ import { Wait } from "./parts";
 import { PROVIDER_NAMES, formatEat, useNow } from "./shared";
 import look from "./owner-payouts.module.css";
 import css from "./payout-account.module.css";
+import event from "./balances.module.css";
+import { dayWords } from "@/lib/programmes";
 
 /**
  * The owner's payout account, moved here from Profile so it sits with the
@@ -54,6 +56,8 @@ export default function OwnerPayoutAccountManager() {
   const [saved, setSaved] = useState<Record<string, any>>({});
   const [form, setForm] = useState<Record<string, any>>({});
   const [accounts, setAccounts] = useState<PayoutAccountRow[]>([]);
+  /** Accounts used only for a place that hosts a sponsored event, until its last day. */
+  const [events, setEvents] = useState<Array<{ id: number; places: Array<{ title: string; event: string; until: string }> }>>([]);
   const [loaded, setLoaded] = useState(false);
   const [changing, setChanging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -82,6 +86,7 @@ export default function OwnerPayoutAccountManager() {
       const list: PayoutAccountRow[] = (rows as any)?.data?.accounts ?? [];
       setForm(list.some((a) => a.isActive && a.isVerified) ? values : { ...values, bankAccountNumber: "", mobileMoneyNumber: "" });
       setAccounts(list);
+      setEvents((rows as any)?.data?.events ?? []);
       const waitingHours = Number((rows as any)?.data?.securityWaitingHours);
       if (Number.isFinite(waitingHours) && waitingHours >= 24 && waitingHours <= 336) setSecurityWaitingHours(waitingHours);
       const usable = (rows as any)?.data?.activeUsableFrom;
@@ -106,9 +111,9 @@ export default function OwnerPayoutAccountManager() {
     return usable.find((a) => a.isDefault) ?? usable[0];
   }, [accounts]);
   const history = useMemo(() => accounts
-    .filter((account) => !account.isActive && account.isVerified)
+    .filter((account) => !account.isActive && account.isVerified && !events.some((e) => e.id === account.id))
     .sort((a, b) => new Date(b.destinationChangedAt ?? b.createdAt).getTime() - new Date(a.destinationChangedAt ?? a.createdAt).getTime()),
-  [accounts]);
+  [accounts, events]);
   const changedAt = active ? new Date(active.destinationChangedAt ?? active.createdAt) : null;
   const usableFrom = activeUsableFrom !== undefined
     ? activeUsableFrom ? new Date(activeUsableFrom) : null
@@ -279,6 +284,13 @@ export default function OwnerPayoutAccountManager() {
               setForm((current) => ({ ...current, ...patch }));
             }}
           />
+        </section>
+      )}
+
+      {events.length > 0 && (
+        <section className={event.also}>
+          <h3>Only for an event</h3>
+          <ul>{events.map((e) => { const account = accounts.find((a) => a.id === e.id); return account ? <li key={e.id}><i aria-hidden><CalendarClock /></i><p><b>{name(account)} {maskedWallet(account.accountNumber)}</b>{e.places.map((p) => <span key={p.title}>{p.title} is paid here until {dayWords(p.until)}, for {p.event}. It ends by itself.</span>)}</p></li> : null; })}</ul>
         </section>
       )}
 

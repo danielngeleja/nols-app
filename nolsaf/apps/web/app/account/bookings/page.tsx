@@ -95,6 +95,8 @@ type Booking = {
   movedFrom?: { title: string; at: string | null } | null;
   /** NoLSAF is moving this stay: there may be a place to choose. */
   moving?: boolean;
+  /** Booked for a sponsored event. `tickets` is set once entries are paid. */
+  event?: { title: string; entries: number; amount: number; tickets: string | null } | null;
   paymentCase?: { reference?: string; status: string; resolution?: string | null; createdAt: string; updatedAt: string } | null;
   paymentReportEligibility?: { state: "CODE_AVAILABLE" | "READY" | "WAITING" | "UNVERIFIED"; availableAt: string | null };
   codeStatus: string | null;
@@ -648,6 +650,7 @@ function Stay({ b, when, over, href, now, onCase }: RowProps & { when: string; o
           {b.moving ? null : <Link className={over ? shared.quiet : shared.go} href={href}>Open</Link>}
         </div>
       </div>
+      {b.event?.tickets ? <p className={css.more}>{b.event.entries} {b.event.entries === 1 ? "entry" : "entries"} for {b.event.title}. <Link href={b.event.tickets}>Open the tickets</Link></p> : null}
       {b.movedFrom ? <p className={css.more}>Moved here from {b.movedFrom.title}{b.codeStatus === "ACTIVE" ? ". Use the new code" : ""}</p> : null}
       {!b.bookingCode || b.paymentCase ? <PaymentCasePanel booking={b} nowTick={now} onCreated={onCase} /> : null}
     </article>

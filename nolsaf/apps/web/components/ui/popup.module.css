@@ -1,5 +1,8 @@
 .box { width: min(520px, calc(100vw - 28px)); max-height: calc(100dvh - 40px); margin: auto; padding: 0; overflow: hidden; border: 0; border-radius: 14px; background: #fff; color: #40564f; font-size: 14px; line-height: 1.5; box-shadow: 0 24px 60px -20px rgb(6 30 27 / .5); }
 .box[data-wide] { width: min(720px, calc(100vw - 28px)); }
+/* A picture beside the job; on a phone it stands above it. */
+.box[data-aside] { width: min(860px, calc(100vw - 28px)); border-radius: 6px; } .box[data-aside][open] { display: grid; grid-template-columns: 320px minmax(0, 1fr); } .aside { min-width: 0; } .box[data-aside] header { padding-bottom: 12px; } .box[data-aside] h2 { font-size: 18px; } .box[data-aside] header p { margin-top: 2px; font-size: 13.5px; } .box[data-aside] .body { padding-bottom: 16px; } .box[data-aside] footer { padding-top: 0; border-top: 0; }
+@media (max-width: 760px) { .box[data-aside][open] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .box[data-aside] .inside { max-height: none; min-height: 0; } .box[data-aside] header { padding: 11px 16px 8px; } .box[data-aside] .body { padding-bottom: 12px; } .box[data-aside] header button { position: absolute; top: 10px; right: 10px; margin: 0; background: #fff; } .box[data-aside] footer { padding-block: 0 12px; } }
 .box::backdrop { background: rgb(6 30 27 / .55); }
 .box, .box * { box-sizing: border-box; }
 .inside { display: flex; flex-direction: column; max-height: calc(100dvh - 40px); }

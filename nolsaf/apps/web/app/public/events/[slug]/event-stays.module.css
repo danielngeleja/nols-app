@@ -276,3 +276,25 @@
 .columns[data-none] { grid-template-columns: minmax(0, 1fr); gap: 14px; }
 /* Off the screen or behind a popup: everything that moves waits (lib/restOffScreen.ts). */
 .page[data-rest] *, .page[data-rest] *::before, .page[data-rest] *::after, .page [data-rest] *, .page [data-rest] *::before, .page [data-rest] *::after { animation-play-state: paused !important; }
+
+/* A sponsored programme: the bed and the entry are two parts of one price. */
+.gives { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 12.5px; font-style: normal; font-weight: 650; color: #02665e; }
+.gives svg { width: 13px; height: 13px; fill: currentColor; }
+.parts { display: flex; align-items: center; gap: 9px; margin: 10px 0 0 !important; font-size: 12.5px; line-height: 1.35; color: #546663; }
+.parts span { flex: none; } .parts svg { width: 15px; height: 15px; margin-right: 6px; vertical-align: -3px; color: #02665e; }
+.parts b { font-weight: 700; color: #063f3a; font-variant-numeric: tabular-nums; }
+.parts i { flex: 1; min-width: 10px; height: 2px; background: #cfe3dc; }
+.stay > .parts { margin: 0 !important; padding: 2px 14px 12px; }
+.summary .parts { flex-wrap: wrap; gap: 4px 9px; }
+.fullNote { margin-top: 10px !important; font-size: 13px; line-height: 1.5; color: #8a4526; }
+/* ---- An event of a programme: the page is a ticket. The dark half tears from the white one, and each stay is a stub. */
+.band[data-pass] { position: relative; border-radius: 10px 10px 0 0; }
+.band[data-pass]::before, .band[data-pass]::after { content: ""; position: absolute; z-index: 1; bottom: -11px; width: 22px; height: 22px; border-radius: 50%; background: #f6f8f7; } .band[data-pass]::before { left: -11px; } .band[data-pass]::after { right: -11px; }
+.band .programme { display: flex; align-items: center; gap: 9px; margin-top: 16px; color: #fff; font-size: 17px; line-height: 1.25; font-weight: 700; letter-spacing: .01em; overflow-wrap: anywhere; } .programme svg { flex: none; width: 19px; height: 19px; color: #f4b740; }
+.programme + .title { margin-top: 4px; }
+.fullNote svg { width: 15px; height: 15px; margin-right: 7px; vertical-align: -3px; }
+.page .gives[data-in] svg { fill: none; }
+.stay[data-in] .stayPick { position: relative; padding-right: 16px; }
+.stay[data-in] .price { align-self: stretch; display: grid; align-content: center; justify-items: end; margin: -8px 0; padding: 8px 0 8px 18px; border-left: 2px dashed #a9cfc3; }
+.both { display: flex; align-items: center; gap: 5px; margin-bottom: 3px; color: #02665e; } .both svg { width: 16px; height: 16px; } .both i { width: 14px; height: 2px; background: #a9cfc3; }
+@media (max-width: 479px) { .stay[data-in] .price { grid-column: 1 / -1; grid-template-columns: auto 1fr auto; justify-items: start; align-items: center; gap: 9px; margin: 2px 0 0; padding: 9px 4px 2px; border-top: 2px dashed #a9cfc3; border-left: 0; } .both { margin: 0; } .stay[data-in] .price small { order: 2; } .stay[data-in] .price b { order: 3; } }

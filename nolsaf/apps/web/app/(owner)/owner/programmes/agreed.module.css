@@ -1,0 +1,15 @@
+.row { display: flex; align-items: center; gap: 14px 26px; min-height: 64px; }
+.points { display: flex; flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.points li { display: flex; flex: 1 1 0; align-items: center; gap: 11px; min-width: 0; } .points li:last-child { flex: 0 0 210px; }
+/* The line runs from the end of one point to the start of the next; dashed towards what has not happened. */
+.points li:not(:last-child)::after { flex: 1 1 14px; min-width: 14px; margin-right: 11px; border-top: 2px solid #8cc4b5; content: ""; } .points li:has(+ [data-next])::after { border-top: 2px dashed #b9d2ca; }
+.points i { display: grid; place-items: center; flex: none; width: 40px; height: 40px; box-sizing: border-box; border: 2px solid #8cc4b5; border-radius: 50%; background: #eef8f5; color: #02665e; font-size: 13.5px; font-style: normal; font-weight: 600; } .points i svg { width: 17px; height: 17px; }
+.points [data-first] i { border-color: #02665e; background: #02665e; color: #fff; } .points [data-next] i { border: 2px dashed #b9d2ca; background: #fff; color: #566b65; } .points [data-open] i { border-color: #dba96a; background: #fffaf4; color: #8a4526; }
+.points p { min-width: 0; margin: 0; color: #566b65; font-size: 13px; line-height: 1.4; } .points b { display: block; color: #063f3a; font-size: 14.5px; font-weight: 600; font-variant-numeric: tabular-nums; } .points [data-next] b { color: #40564f; } .points [data-open] b { color: #8a4526; }
+.act { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+@media (max-width: 1060px) {
+  .row { flex-direction: column; align-items: stretch; } .points { flex-direction: column; }
+  .points li, .points li:last-child { position: relative; flex: none; align-items: flex-start; gap: 12px; padding-bottom: 14px; } .points li:last-child { padding-bottom: 0; } .points i { width: 36px; height: 36px; } .points p { padding-top: 1px; }
+  .points li:not(:last-child)::after { position: absolute; top: 36px; bottom: 0; left: 17px; min-width: 0; margin: 0; border-top: 0; border-left: 2px solid #8cc4b5; } .points li:has(+ [data-next])::after { border-top: 0; border-left: 2px dashed #b9d2ca; }
+}
+@media (max-width: 640px) { .act > button { flex: 1 1 130px; } }

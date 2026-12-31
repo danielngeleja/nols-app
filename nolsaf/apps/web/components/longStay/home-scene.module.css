@@ -1,12 +1,12 @@
 /* Everything rests in its last frame; the motion only leads there. Green is the home's, blue is the tenant's. */
 .scene { position: relative; overflow: hidden; contain: layout paint; background: #f0f9f6; }
-.rooms { display: grid; grid-template-columns: 400fr 230fr; }
-.rooms[data-kitchen] { grid-template-columns: 400fr 180fr 230fr; }
+.rooms { display: grid; grid-template-columns: var(--living) 230fr; }
+.rooms[data-kitchen] { grid-template-columns: var(--living) 180fr 230fr; }
 .scene .rooms svg { display: block; width: 100%; height: auto; overflow: visible; }
 .rooms svg + svg { box-shadow: inset 3px 0 #cfe6de; }
 .here { --light: #dff2ec; --mid: #a4d7d0; --deep: #028a7a; --ink: #02665e; }
 .here[data-part] { --light: #fff; --mid: #fff; --deep: #dff2ec; }
-.mine { --light: #e8f2f5; --mid: #b4d3de; --deep: #5a9db1; --ink: #2b7389; }
+.mine, .tenant { --light: #e8f2f5; --mid: #b4d3de; --deep: #5a9db1; --ink: #2b7389; }
 .light { fill: var(--light); stroke: var(--ink); stroke-width: 2.4; }
 .mid { fill: var(--mid); }
 .here[data-part] .mid { stroke: var(--ink); stroke-width: 1.6; }

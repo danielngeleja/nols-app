@@ -19,6 +19,7 @@ import { loadEligiblePayoutSource, type PayoutSourceType } from "./eligibility.j
 import { azamPayNameLookup } from "../azampay/disbursement/client.js";
 import { AzamPayDisburseError } from "../azampay/disbursement/errors.js";
 import { decrypt } from "../../lib/crypto.js";
+import { routeOfSource } from "./route.js";
 
 /**
  * Account/mobile numbers are stored encrypted in User.payout (see account.ts).
@@ -86,6 +87,13 @@ export async function provisionPayoutAccountFromProfile(
   sourceId: number
 ): Promise<ProvisionResult> {
   const source = await loadEligiblePayoutSource(sourceType, sourceId);
+  // A place hosting a sponsored event is paid into the account its owner agreed.
+  const route = await routeOfSource(sourceType, sourceId);
+  if (route && route.account.userId === source.payeeUserId) {
+    const { id, provider, accountNumber, accountName } = route.account;
+    const row = await prisma.payoutAccount.findUnique({ where: { id }, select: { type: true } });
+    return { account: { id, type: row?.type ?? "BANK", provider, accountNumber, accountName, isVerified: true }, verificationWarning: null, reused: true };
+  }
 
   const user = await prisma.user.findUnique({ where: { id: source.payeeUserId }, select: { name: true, payout: true } });
   const profile = (user?.payout && typeof user.payout === "object" ? (user.payout as UserPayoutProfile) : {}) ?? {};

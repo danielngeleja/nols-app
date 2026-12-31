@@ -10,13 +10,14 @@ import { getPropertyCommission, calculatePriceWithCommission } from "../lib/pric
 import { PriceDisplay } from "./PriceDisplay";
 import { formatMoney } from "../lib/money";
 import { sizeText } from "../lib/homeSizes";
+import { stayArea, type AddressParts } from "../lib/stayAddress";
 import { propertyDetailHref } from "../lib/propertyNavigation";
 import { eventVenueDetailHref } from "../lib/publicEventVenue";
 import { furnishingKind, type FurnishingCard } from "../lib/furnishingView";
 import FurnitureLine from "./longStay/FurnitureLine";
 import furnishingCss from "./longStay/furnishing.module.css";
 
-export type PublicApprovedPropertyCardData = {
+export type PublicApprovedPropertyCardData = AddressParts & {
   id?: number;
   slug: string;
   title: string;
@@ -169,15 +170,15 @@ export default function PublicApprovedPropertyCard({
         {/* Location, price and action button */}
         <div className="px-3 pb-3 sm:px-4 sm:pb-4 mt-2 sm:mt-3">
           {/* Location with the price, then bedrooms and rating with "per night", so every card is the same height. */}
-          {/* A phone's narrow monthly card gives the place its own line, so its name can be read. */}
-          <div className={`flex items-center justify-between gap-2 sm:gap-3 ${byTheMonth && isLongStay ? "flex-wrap gap-y-1 sm:flex-nowrap" : ""}`}>
-            <div className={`min-w-0 flex-1 ${byTheMonth && isLongStay ? "basis-full sm:basis-0" : ""}`}>
-              <div className="flex items-center gap-1.5 text-xs text-slate-600">
-                <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
-                <span className="truncate">{p.location || "Tanzania"}</span>
+          {/* The price stands right of the place, which may take two lines. A phone's half-width card has no room for both, so the price drops below, still on the right. */}
+          <div className="flex flex-col gap-0.5 sm:min-h-[30px] sm:flex-row sm:justify-between sm:gap-2">
+            <div className="min-w-0 sm:flex-1">
+              <div className="flex items-start gap-1 text-[11px] leading-[15px] text-slate-600">
+                <MapPin className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />
+                <span className="line-clamp-1 min-w-0 sm:line-clamp-2" title={stayArea(p)}>{stayArea(p)}</span>
               </div>
             </div>
-            <div className="flex-shrink-0 text-right">
+            <div className="flex-shrink-0 text-right leading-4">
               {eventVenue ? (
                 <span className="text-sm font-bold text-slate-900">
                   {eventVenue.fromPrice === null ? "On request" : formatMoney(eventVenue.fromPrice, "TZS")}

@@ -51,7 +51,7 @@ function sharedItems(included: string[], available: string[], propertyKeys: Set<
     const paid = /^paid parking(?: \(([\d,.]+) TZS\))?$/i.exec(parking);
     const label = includedParking
       ? `${parking.replace(/^free /i, "").replace(/, in the rent$/i, "").replace(/^./, (first) => first.toUpperCase())}, included in rent`
-      : paid ? `Parking, ${paid[1] ? `TZS ${paid[1]} a month` : "extra each month"}` : parking;
+      : paid ? `Parking, ${paid[1] ? `TSh ${paid[1]} a month` : "extra each month"}` : parking;
     items.push(label);
     propertyKeys.add("parking");
   }

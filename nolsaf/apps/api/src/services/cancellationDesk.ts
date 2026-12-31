@@ -34,12 +34,14 @@ export async function guestPayment(db: any, bookingId: number): Promise<GuestPay
 }
 export const refundFor = (paid: number, percent: number | null) => Math.round(paid * Math.max(0, Math.min(100, Number(percent ?? 0)))) / 100;
 
+/** The event a stay was booked for will not happen: the whole stay goes back. */
+export const EVENT_CALLED_OFF = "EVENT_CALLED_OFF";
 /** What will be taken off the refund for the way the money goes back. */
 export function refundCharges(input: { refund: number; provider: string | null; rule: string | null; bookedAt: Date | null; bankCharges?: number }) {
   return calculateRefundChannelCharges({
     grossRefundAmount: input.refund, channel: inferRefundChannel(input.provider), eligibilityCode: input.rule, actualBankCharges: input.bankCharges ?? 0,
     // The guest did nothing wrong, so nothing is taken off.
-    operatorCaused: input.rule === MOVE_FAILED,
+    operatorCaused: input.rule === MOVE_FAILED || input.rule === EVENT_CALLED_OFF,
     chargesAcceptedAtBooking: input.bookedAt ? input.bookedAt.toISOString().slice(0, 10) >= REFUND_CHANNEL_POLICY_VERSION : false,
   });
 }

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowUpRight, Banknote, CircleCheck, Clock3, KeyRound, PauseCircle, RotateCcw, Scale, ShieldCheck, Wallet, type LucideIcon } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import ClaimsBoard from "@/components/owner-payouts/ClaimsBoard";
+import Balances from "@/components/owner-payouts/Balances";
 import MoneyLine, { type Stop } from "@/components/owner-payouts/MoneyLine";
 import OwnerActivity, { Feed, withdrawalItems } from "@/components/owner-payouts/OwnerActivity";
 import { PayoutRow } from "@/components/owner-payouts/PayoutList";
@@ -46,6 +47,8 @@ export default function PayoutsOverviewPage() {
   const now = useNow();
   const account = useAccount();
   const [open, setOpen] = useState<StopKey | null>(null);
+  /** The account whose money is being withdrawn, when there is more than one. */
+  const [from, setFrom] = useState("");
   /** The withdrawal confirmed on this visit, followed to the end. */
   const [confirmed, setConfirmed] = useState<OwnerWithdrawal | null>(null);
 
@@ -60,6 +63,8 @@ export default function PayoutsOverviewPage() {
   if (!enabled) return <ClaimsBoard main />;
 
   const at = moneyFigures(payouts, now);
+  // The fullest balance first, until the owner chooses.
+  const { balances } = flow, chosen = balances.find((b) => b.key === from) ?? [...balances].sort((a, b) => b.ready - a.ready)[0];
   const moving = withdrawals.filter(isMoving);
   const latest = withdrawals[0];
   const trip = confirmed ? withdrawals.find((w) => w.reference === confirmed.reference) ?? confirmed : moving[0];
@@ -92,24 +97,28 @@ export default function PayoutsOverviewPage() {
   return (
     <>
       {flow.stale && <p className={css.stale} role="status">These figures may be a little old.<button type="button" onClick={() => void reload()}>Refresh</button></p>}
+      {chosen ? <Balances balances={balances} chosen={chosen.key} onChoose={setFrom} /> : null}
       <section id="withdraw" className={css.lead}>
         <div>
-          <p className={css.soft}>Ready to withdraw</p>
-          <p className={css.big}>{formatTzs(at.ready.amount)}</p>
+          <p className={css.soft}>{chosen ? `Ready for ${readableDestination(chosen.destination)}` : "Ready to withdraw"}</p>
+          <p className={css.big}>{formatTzs(chosen ? chosen.ready : at.ready.amount)}</p>
           {says.slice(0, 2).map(({ Icon, text, warm }) => <p key={text} className={css.say} data-warm={warm || undefined}><Icon aria-hidden /> {text}</p>)}
         </div>
-        {account.state === "none" ? (
+        {account.state === "none" && !chosen ? (
           <Link href="/owner/payouts/account" className={css.go}><ShieldCheck aria-hidden /> Add where to be paid</Link>
         ) : (
           <WithdrawPanel
-            readyTotal={at.ready.amount}
-            readyCount={at.ready.count}
+            key={chosen?.key}
+            balance={chosen?.key}
+            allReady={at.ready.amount}
+            readyTotal={chosen ? chosen.ready : at.ready.amount}
+            readyCount={chosen ? (chosen.ready > 0 ? at.ready.count : 0) : at.ready.count}
             recoveryDue={recoveryDue}
             dailyLimit={flow.dailyLimit}
             dailyRemaining={flow.dailyRemaining}
             dailyResetAt={flow.dailyResetAt}
             paused={flow.paused}
-            destination={account.state === "set" ? account.label : null}
+            destination={chosen ? readableDestination(chosen.destination) : account.state === "set" ? account.label : null}
             onDone={(made) => { if (made) setConfirmed(made); void reload(); }}
           />
         )}

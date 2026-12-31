@@ -17,6 +17,7 @@ import {
   type AccommodationCancellationStatus,
 } from "../lib/accommodationCancellationWorkflow.js";
 import { FINAL_REQUEST, stayWasUsed } from "../services/stayCancellation.js";
+import { returnEntriesWithStay } from "../lib/eventEntries.js";
 import { cancellationDesk, guestPayment, refundCharges, refundFor } from "../services/cancellationDesk.js";
 import { updateNoLsafBookingStatus } from "../lib/nolsafMarketplaceNrms.js";
 import { recordRefundRecovery } from "../services/payouts/recovery.js";
@@ -222,6 +223,7 @@ router.patch("/:id", blockImpersonated, financeForMoney, (async (req: AuthedRequ
       where: { id },
       select: {
         status: true,
+        createdAt: true,
         bookingId: true,
         userId: true,
         bookingCode: true,
@@ -370,6 +372,7 @@ router.patch("/:id", blockImpersonated, financeForMoney, (async (req: AuthedRequ
         }
         if (current.booking.status !== "CANCELED") {
           await updateNoLsafBookingStatus(tx, current.booking.id, "CANCELED");
+          await returnEntriesWithStay(tx, current.booking.id, current.createdAt);
         }
       }
 

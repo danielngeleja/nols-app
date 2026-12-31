@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion, MotionConfig } from "framer-motion";
+import { motion } from "framer-motion";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { LucideIcon } from "lucide-react";
 import {
+  CalendarDays,
+  Users,
   Search,
   ChevronLeft,
   ChevronRight,
@@ -13,6 +15,8 @@ import {
   X,
   LocateFixed,
   ChevronsUpDown,
+  ArrowUpNarrowWide,
+  ArrowDownWideNarrow,
   CreditCard,
   Smartphone,
   BadgeCheck,
@@ -59,13 +63,16 @@ import { REGIONS_FULL_DATA } from "@/lib/tzRegionsFull";
 import PublicApprovedPropertyCard, { type PublicApprovedPropertyCardData } from "../../../components/PublicApprovedPropertyCard";
 import HomeFinder, { HOME_EXTRAS } from "./HomeFinder";
 import { browseSeo } from "@/lib/browseSeo";
-import BrowseTabs from "./BrowseTabs";
+import BrowseTabs, { TABS } from "./BrowseTabs";
 import FurnishingFilter from "./FurnishingFilter";
 import { furnishingKind } from "@/lib/furnishingView";
 import TripPicker from "./TripPicker";
-import { readTrip, TRIP_KEYS, writeTrip } from "@/lib/stayTrip";
+import NameLine from "./NameLine";
+import finder from "./stay-finder.module.css";
+import { readTrip, TRIP_KEYS, tripDates, writeTrip } from "@/lib/stayTrip";
 import { homeSizeName, onlyHomes } from "@/lib/homeSizes";
 import RecentStays from "../../../components/RecentStays";
+import PlaceFinder from "@/components/near/PlaceFinder";
 import EventVenuesBrowse, { EventVenueSearchControls, matchingVenues, useEventVenues, writeEventVenueFilters } from "./EventVenuesBrowse";
 import { readEventVenueSearch } from "@/lib/publicEventVenue";
 
@@ -162,6 +169,9 @@ const PROPERTY_TYPES = [
   { key: "HOUSE", label: "House" },
   { key: "OTHER", label: "Other" },
 ] as const;
+
+/** The kinds on the line under the search. */
+const KIND_NAMES = ["HOTEL", "LODGE", "GUEST_HOUSE", "APARTMENT", "VILLA", "HOMESTAY"].map((key) => ({ key, label: PROPERTY_TYPES.find((type) => type.key === key)?.label ?? key }));
 
 const AMENITIES = [
   "Free parking",
@@ -937,6 +947,19 @@ export default function PropertiesPage() {
   const sortLabel = rental === "long-stay" && ["price_asc", "price_desc"].includes(sortNow)
     ? `${sortNow === "price_asc" ? "Lowest" : "Highest"} monthly rent by currency`
     : sortNow === "price_asc" ? "Lowest price first" : sortNow === "price_desc" ? "Highest price first" : "Newest first";
+  const priceOrder = sortNow === "price_asc" ? "Price: low to high" : sortNow === "price_desc" ? "Price: high to low" : "Sort by price";
+  const chosenTypes = parseTypesParam(qp) as string[], chosenExtras = parseAmenitiesParam(qp) as string[];
+  /** One more thing asked of the list: it starts again from its first page, without the screen jumping. */
+  const refine = (update: (next: URLSearchParams) => void) => {
+    const next = new URLSearchParams(qp.toString());
+    next.set("page", "1");
+    update(next);
+    router.push(propertiesUrl(next), { scroll: false });
+  };
+  // On a phone the dates and guests are said in the search box, and open under it when they are to be changed.
+  const [tripOpen, setTripOpen] = useState(false);
+  const guestWords = trip.guests ? `${trip.guests} ${trip.guests === 1 ? "guest" : "guests"}` : "any guests";
+  const tripWords = rental === "long-stay" ? (trip.guests ? guestWords : "Any guests") : `${trip.checkIn ? tripDates(trip.checkIn, trip.checkOut) : "Any dates"}, ${guestWords}`;
   const firstShown = (page - 1) * pageSize + 1;
   const lastShown = Math.min(page * pageSize, total);
   const resultsNote = browsingEvents || loading || !total ? undefined
@@ -946,231 +969,109 @@ export default function PropertiesPage() {
     <main className="relative min-h-screen bg-white text-slate-900 header-offset">
       <section className="py-5 sm:py-6">
         <div className="public-container">
-          <div className="flex flex-col gap-3">
-            <div className="w-full min-w-0">
-              {/* Search band: compact, one job (find a stay), with one-tap type picks */}
-              <motion.div
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.4, ease: [0.22, 0.8, 0.32, 1] }}
-                className="relative z-30 rounded-xl px-3.5 py-3 sm:px-5 sm:py-3.5"
-                style={{ background: 'linear-gradient(120deg, #012623 0%, #023a35 55%, #02574f 100%)' }}
-              >
-                  <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl" aria-hidden>
-                    <div className="absolute inset-0" style={{ background: 'radial-gradient(420px circle at 100% 0%, rgba(52,211,153,0.16), transparent 60%)' }} />
-                    <div
-                      className="absolute inset-0 opacity-[0.12]"
-                      style={{
-                        backgroundImage: 'radial-gradient(rgba(255,255,255,0.55) 1px, transparent 1px)',
-                        backgroundSize: '18px 18px',
-                        WebkitMaskImage: 'linear-gradient(90deg, transparent 30%, #000 85%)',
-                        maskImage: 'linear-gradient(90deg, transparent 30%, #000 85%)',
-                      }}
+          <div className={finder.card}>
+            <div className={finder.head}>
+              <div className={finder.name}>
+                <h1>{q ? <>Results for <em>&ldquo;{q}&rdquo;</em></> : browseSeo(Object.fromEntries(qp)).heading}</h1>
+                {!browsingEvents && <p><BadgeCheck aria-hidden />{loading ? "Loading stays"
+                  : <span><b>{total.toLocaleString("en-US")}</b>{trip.checkIn && rental !== "long-stay" ? ` ${total === 1 ? "stay" : "stays"} free on your dates` : ` verified ${total === 1 ? "stay" : "stays"} across Tanzania`}</span>}</p>}
+              </div>
+              <BrowseTabs
+                search={qp.toString()}
+                active={rental}
+                total={loading || error ? null : total}
+                venues={eventVenues && !eventVenues.failed ? matchingVenues(eventVenues.venues, q, eventSearch.filters).fits.length : null}
+                onChoose={(params) => router.push(propertiesUrl(params), { scroll: false })}
+              />
+            </div>
+
+            {/* Where, when and who on one line, then price order and filters. */}
+            <div className={finder.bar} data-trip={tripOpen ? "" : undefined}>
+              <label className={`${finder.box} ${finder.where}`}>
+                <i className={finder.mark} aria-hidden><Search /></i>
+                <span className={finder.q}>
+                  <small aria-hidden><span>Where</span><em>{browsingEvents ? "Where" : tripWords}</em></small>
+                  <input
+                    type="search"
+                    data-field-focus=""
+                    value={searchInput}
+                    onChange={(e) => onSearchChange(e.target.value)}
+                    aria-label={browsingEvents ? "Search event venues" : "Search properties"}
+                    placeholder={browsingEvents ? "Region, city or venue name" : "Region, city or name"}
+                    enterKeyHint="search"
+                  />
+                </span>
+              </label>
+              {!browsingEvents && (
+                <TripPicker trip={trip} showDates={rental !== "long-stay"} onChange={(chosen) => refine((next) => { writeTrip(next, chosen); })} />
+              )}
+              <div className={finder.tools}>
+                {browsingEvents ? (
+                  <EventVenueSearchControls
+                    data={eventVenues}
+                    {...eventSearch}
+                    onFilters={(filters) => updateEventSearch(params => writeEventVenueFilters(params, filters))}
+                    onSort={(sort) => updateEventSearch(params => setOrDelete(params, "eventSort", sort === "match" ? "" : sort))}
+                  />
+                ) : (<>
+                  <button type="button" className={finder.ask} data-on={hasTrip ? "" : undefined} aria-expanded={tripOpen} aria-label={`${tripWords}. ${tripOpen ? "Close" : "Change"}`} onClick={() => setTripOpen((now) => !now)}>
+                    {tripOpen ? <X aria-hidden /> : rental === "long-stay" ? <Users aria-hidden /> : <CalendarDays aria-hidden />}
+                  </button>
+                  <button type="button" className={`${finder.sort} ${finder.price}`} data-on={sortNow ? "" : undefined} aria-label={priceOrder} title={priceOrder} onClick={() => refine((next) => setOrDelete(next, "sort", nextSort(sortNow)))}>
+                    {sortNow === "price_asc" ? <ArrowUpNarrowWide aria-hidden /> : sortNow === "price_desc" ? <ArrowDownWideNarrow aria-hidden /> : <ChevronsUpDown aria-hidden />}<span>Price</span>
+                  </button>
+                  <button type="button" className={finder.filter} title="Filters" onClick={openFilters} aria-label={appliedChips.length > 0 ? `Filters, ${appliedChips.length} applied` : "Filters"}>
+                    <SlidersHorizontal aria-hidden /><span>Filters</span>{appliedChips.length > 0 && <b aria-hidden>{appliedChips.length}</b>}
+                  </button>
+                </>)}
+              </div>
+            </div>
+
+            {/* The kinds of stay on one line, and at its end the map for visitors who know the place they come for, not our regions. */}
+            {!browsingEvents && (
+              <div className={finder.street}>
+                <div className={finder.scroll}>
+                  {onlyHomes(chosenTypes) ? (
+                    <HomeFinder
+                      name={chosenTypes.map((key) => PROPERTY_TYPES.find((t) => t.key === key)?.label ?? key).join(" or ")}
+                      size={getParam(qp, "bedrooms")}
+                      sizes={data?.sizes}
+                      extras={chosenExtras}
+                      onSize={(bedrooms) => refine((next) => setOrDelete(next, "bedrooms", bedrooms))}
+                      onExtra={(tag) => refine((next) => {
+                        const chosen = chosenExtras.includes(tag) ? chosenExtras.filter((one) => one !== tag) : [...chosenExtras, tag];
+                        next.delete("services");
+                        setOrDelete(next, "amenities", chosen.join(","));
+                      })}
+                      onLeave={() => refine((next) => {
+                        // What was asked of a home does not follow the guest to the hotels.
+                        ["type", "types", "bedrooms", "services"].forEach((key) => next.delete(key));
+                        setOrDelete(next, "amenities", chosenExtras.filter((one) => !HOME_EXTRAS.some(({ tag }) => tag === one)).join(","));
+                      })}
                     />
-                  </div>
-
-                  <div className="relative z-10 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                    <h1 className="m-0 text-lg font-bold leading-6 tracking-tight text-white sm:text-xl">
-                      {q
-                        ? <>{`Results for `}<span className="text-emerald-300">&ldquo;{q}&rdquo;</span></>
-                        : browseSeo(Object.fromEntries(qp)).heading}
-                    </h1>
-                    {!browsingEvents && <p className="m-0 inline-flex items-center gap-1.5 text-[13px] text-white/60">
-                      <BadgeCheck className="h-3.5 w-3.5 text-emerald-300" aria-hidden />
-                      {loading
-                        ? 'Loading stays'
-                        : <><span className="font-semibold text-white/90">{total.toLocaleString()}</span>{trip.checkIn && rental !== "long-stay" ? ` ${total === 1 ? 'stay' : 'stays'} free on your dates` : ` verified ${total === 1 ? 'stay' : 'stays'} across Tanzania`}</>}
-                    </p>}
-                  </div>
-
-                  {/* One bar: where, when, who, then price order and filters. On phones when and who sit on a second line. */}
-                  <div className="relative z-20 mt-2 flex flex-wrap items-center rounded-lg has-[[data-days]]:rounded-b-none bg-white shadow-[0_8px_24px_-12px_rgba(0,0,0,0.55)] sm:mt-2.5">
-                    <label className="group/where order-1 flex h-11 min-w-0 flex-1 cursor-text items-center gap-2.5 pl-3.5 pr-2 lg:h-[50px]">
-                      <Search className={`h-[18px] w-[18px] flex-none transition-colors group-focus-within/where:text-[#02665e] ${searchInput ? "text-[#02665e]" : "text-slate-400"}`} aria-hidden />
-                      <span className="min-w-0 flex-1">
-                      <span aria-hidden className="hidden text-[12px] font-bold leading-4 text-[#02665e] lg:block">Where</span>
-                      <input
-                        type="search"
-                        value={searchInput}
-                        onChange={(e) => onSearchChange(e.target.value)}
-                        aria-label={browsingEvents ? "Search event venues" : "Search properties"}
-                        placeholder={browsingEvents ? "Region, city or venue name" : "Region, city or property name"}
-                        enterKeyHint="search"
-                        className="box-border h-10 w-full min-w-0 border-0 bg-transparent p-0 text-[14px] text-slate-900 outline-none [font-family:inherit] placeholder:text-slate-500 lg:h-5 lg:leading-5"
-                      />
-                      </span>
-                    </label>
-
-                    <div className={`flex flex-none items-center gap-1 p-1 lg:pr-2 ${browsingEvents ? "order-2" : "order-2 lg:order-4 lg:border-0 lg:border-l lg:border-solid lg:border-slate-200/80 lg:pl-2"}`}>
-                    {browsingEvents ? (
-                      <EventVenueSearchControls
-                        data={eventVenues}
-                        {...eventSearch}
-                        onFilters={(filters) => updateEventSearch(params => writeEventVenueFilters(params, filters))}
-                        onSort={(sort) => updateEventSearch(params => setOrDelete(params, "eventSort", sort === "match" ? "" : sort))}
-                      />
-                    ) : <>{(() => {
-                      const cur = getParam(qp, "sort");
-                      const setSort = (v: "" | "price_asc" | "price_desc") => {
-                        const next = new URLSearchParams(qp.toString());
-                        next.set("page", "1");
-                        setOrDelete(next, "sort", v);
-                        router.push(propertiesUrl(next));
-                      };
-                      const label =
-                        cur === "price_asc"
-                          ? "Price: low to high"
-                          : cur === "price_desc"
-                            ? "Price: high to low"
-                            : "Sort by price";
-                      const short = cur === "price_asc" ? "Price ↑" : cur === "price_desc" ? "Price ↓" : "Price";
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => setSort(nextSort(cur))}
-                          className={`flex h-9 flex-none items-center justify-center gap-1.5 rounded-md border-0 px-2.5 text-[13px] font-semibold [font-family:inherit] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/30 sm:px-3 ${
-                            cur ? "bg-[#02665e]/[0.08] text-[#02665e]" : "bg-transparent text-slate-600 hover:bg-slate-100"
-                          }`}
-                          aria-label={label}
-                          title={label}
-                        >
-                          <ChevronsUpDown className="h-4 w-4" aria-hidden />
-                          <span className="hidden sm:inline">{short}</span>
-                        </button>
-                      );
-                    })()}
-
-                    <span className="h-6 w-px flex-none bg-slate-200" aria-hidden />
-
-                    <button
-                      type="button"
-                      onClick={openFilters}
-                      aria-label={appliedChips.length > 0 ? `Filters, ${appliedChips.length} applied` : "Filters"}
-                      title="Filters"
-                      className="relative flex h-9 flex-none items-center justify-center gap-1.5 rounded-md border-0 bg-[#02665e] px-3 text-[13px] font-semibold text-white [font-family:inherit] transition-colors hover:bg-[#014e47] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02665e]/40 sm:px-4"
-                    >
-                      <SlidersHorizontal className="h-4 w-4" aria-hidden />
-                      <span className="hidden sm:inline">Filters</span>
-                      {appliedChips.length > 0 && (
-                        <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded bg-emerald-300 px-1 text-[11px] font-bold text-[#012e29]">
-                          {appliedChips.length}
-                        </span>
-                      )}
-                    </button>
-                    </>}
-                  </div>
-                  {!browsingEvents && (
-                    <TripPicker
-                      trip={trip}
-                      showDates={rental !== "long-stay"}
-                      onChange={(chosen) => {
-                        const next = writeTrip(new URLSearchParams(qp.toString()), chosen);
-                        next.set("page", "1");
-                        router.push(propertiesUrl(next), { scroll: false });
-                      }}
+                  ) : (
+                    <NameLine
+                      label="Kinds of stay"
+                      names={KIND_NAMES.map(({ key, label }) => ({ key, name: label, on: chosenTypes.includes(key), onPick: () => refine((next) => {
+                        const types: string[] = chosenTypes.includes(key) ? chosenTypes.filter((one) => one !== key) : [...chosenTypes, key];
+                        next.delete("type");
+                        setOrDelete(next, "types", types.join(","));
+                        if (!onlyHomes(types)) next.delete("bedrooms");
+                      }) }))}
                     />
                   )}
-                  </div>
-
-                  {/* Kinds of stay; once only homes are searched they give way to the home finder. */}
-                  {/* One-tap type picks: toggles the same `types` filter the Filters panel sets */}
-                  {!browsingEvents && (() => {
-                    const active = parseTypesParam(qp);
-                    const toggleType = (key: string) => {
-                      const next = new URLSearchParams(qp.toString());
-                      const set = new Set(active);
-                      if (set.has(key)) set.delete(key);
-                      else set.add(key);
-                      next.set("page", "1");
-                      next.delete("type");
-                      if (set.size) next.set("types", [...set].join(","));
-                      else next.delete("types");
-                      if (!onlyHomes([...set])) next.delete("bedrooms");
-                      router.push(propertiesUrl(next), { scroll: false });
-                    };
-                    const QUICK = ["HOTEL", "LODGE", "GUEST_HOUSE", "APARTMENT", "VILLA", "HOMESTAY"];
-                    const change = (update: (next: URLSearchParams) => void) => {
-                      const next = new URLSearchParams(qp.toString());
-                      next.set("page", "1");
-                      update(next);
-                      router.push(propertiesUrl(next), { scroll: false });
-                    };
-                    const homes = onlyHomes(active);
-                    const extras = parseAmenitiesParam(qp) as string[];
-                    return (
-                      <MotionConfig reducedMotion="user">
-                      <div className="relative z-10 grid pt-2.5 [&>*]:col-start-1 [&>*]:row-start-1">
-                      <AnimatePresence initial={false}>
-                      {homes ? (
-                      <motion.div key="home" exit={{ opacity: 0, transition: { duration: 0.12 } }} className="-mx-1 min-w-0 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                          <HomeFinder
-                            name={active.map((key) => PROPERTY_TYPES.find((t) => t.key === key)?.label ?? key).join(" or ")}
-                            layoutId={`kind-${active[0]}`}
-                            size={getParam(qp, "bedrooms")}
-                            sizes={data?.sizes}
-                            extras={extras}
-                            onSize={(bedrooms) => change((next) => setOrDelete(next, "bedrooms", bedrooms))}
-                            onExtra={(tag) => change((next) => {
-                              const chosen = extras.includes(tag) ? extras.filter((one) => one !== tag) : [...extras, tag];
-                              next.delete("services");
-                              setOrDelete(next, "amenities", chosen.join(","));
-                            })}
-                            onLeave={() => change((next) => {
-                              // What was asked of a home does not follow the guest to the hotels.
-                              ["type", "types", "bedrooms", "services"].forEach((key) => next.delete(key));
-                              setOrDelete(next, "amenities", extras.filter((one) => !HOME_EXTRAS.some(({ tag }) => tag === one)).join(","));
-                            })}
-                          />
-                      </motion.div>
-                      ) : (
-                      <motion.div key="kinds" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.14 } }} transition={{ duration: 0.25 }} className="min-w-0">
-                      <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Quick property types">
-                        {QUICK.map((key) => {
-                          const on = active.includes(key);
-                          const label = PROPERTY_TYPES.find((t) => t.key === key)?.label ?? key;
-                          return (
-                            <motion.button
-                              layoutId={`kind-${key}`}
-                              key={key}
-                              type="button"
-                              aria-pressed={on}
-                              onClick={() => toggleType(key)}
-                              className={`h-8 flex-none whitespace-nowrap rounded-md border border-solid px-3 text-[12.5px] font-semibold [font-family:inherit] transition-colors ${
-                                on
-                                  ? "border-white bg-white text-[#02665e]"
-                                  : "border-white/20 bg-white/[0.06] text-white/85 hover:border-white/40 hover:bg-white/10 hover:text-white"
-                              }`}
-                            >
-                              {label}
-                            </motion.button>
-                          );
-                        })}
-                      </div>
-                      </motion.div>
-                      )}
-                      </AnimatePresence>
-                      </div>
-                      </MotionConfig>
-                    );
-                  })()}
-              </motion.div>
-
-            </div>
+                </div>
+                <div className={finder.finder}><PlaceFinder brief={onlyHomes(chosenTypes)} trip={trip} resultsHref={resultsHref} monthly={rental === "long-stay"} /></div>
+              </div>
+            )}
           </div>
 
           {/* Stays opened before; the property page remembers them */}
           {appliedChips.length === 0 && !hasTrip && !q && <RecentStays systemCommission={systemCommission} resultsHref={resultsHref} />}
 
-          <div className="mb-2 mt-3">
-            <BrowseTabs
-              search={qp.toString()}
-              active={rental}
-              total={loading || error ? null : total}
-              venues={eventVenues && !eventVenues.failed ? matchingVenues(eventVenues.venues, q, eventSearch.filters).fits.length : null}
-              note={resultsNote}
-              onChoose={(params) => router.push(propertiesUrl(params), { scroll: false })}
-            />
-          </div>
+          {!browsingEvents && (
+            <div className={finder.listhead}><h2>{TABS.find((tab) => tab.key === rental)?.label ?? "Stays"}</h2>{resultsNote ? <p>{resultsNote}</p> : null}</div>
+          )}
 
           {/* Event venues are their own browse mode, not stays: own finder and venue cards. */}
           {browsingEvents ? <EventVenuesBrowse query={q} resultsHref={resultsHref} data={eventVenues} {...eventSearch} /> : (<>

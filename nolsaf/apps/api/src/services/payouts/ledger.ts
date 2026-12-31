@@ -33,6 +33,7 @@ import { azamPayDisburse } from "../azampay/disbursement/client.js";
 import { loadAzamPayDisbursementRequestConfig } from "../azampay/disbursement/config.js";
 import { AzamPayDisburseError } from "../azampay/disbursement/errors.js";
 import { azamPayBankNames } from "../azampay/disbursement/client.js";
+import { agreedAccount } from "./route.js";
 import { canonicalAzamPayProvider } from "../azampay/disbursement/providers.js";
 import { azamPayOperatorMatchesPayout } from "../azampay/disbursement/contract.js";
 import type { AzamPayDisburseCallback } from "../azampay/disbursement/types.js";
@@ -464,7 +465,8 @@ export async function requestDisbursement(params: {
   if (!payoutAccount.isVerified) {
     throw new PayoutStateError(`PayoutAccount ${params.payoutAccountId} is not verified (Name Lookup required first)`);
   }
-  if (!payoutAccount.isActive) {
+  // An account agreed for a sponsored event is kept beside the usual one, so it is not "active".
+  if (!payoutAccount.isActive && !(await agreedAccount(source.payeeUserId, payoutAccount.id))) {
     throw new PayoutStateError(`PayoutAccount ${params.payoutAccountId} is not active`);
   }
   if (payoutAccount.type === "BANK") {

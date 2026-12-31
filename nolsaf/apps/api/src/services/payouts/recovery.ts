@@ -18,6 +18,7 @@ import { prisma } from "@nolsaf/prisma";
 import { Prisma } from "@prisma/client";
 import { notifyAdmins, notifyOwner } from "../../lib/notifications.js";
 import { retentionFields } from "../../lib/auditRetention.js";
+import { entryMoney } from "../../lib/eventEntries.js";
 import { confirmedCustomerPaymentForBooking } from "./eligibility.js";
 import { lockOwnerWithdrawalDay } from "./ownerWithdrawalLimit.js";
 
@@ -117,7 +118,10 @@ export async function recordRecovery(input: {
   if (input.kind === "CHARGEBACK" && guestPaid > 0 && input.guestAmount > guestPaid + CENT) {
     throw new RecoveryError("TOO_MUCH", `The guest paid ${formatTzs(guestPaid)} for this stay, so ${formatTzs(input.guestAmount)} cannot have been charged back. Check the notice.`);
   }
-  const share = ownerShareOfGuestAmount({ guestAmount: input.guestAmount, ownerNet: claim.ownerNet, guestPaid, ownerPaid: claim.ownerPaid });
+  // Event entries came in the same payment, but the owner never had a part of them.
+  const stayPaid = guestPaid > 0 ? Math.max(0, round2(guestPaid - (await entryMoney(input.bookingId)))) : 0;
+  const guestAmount = stayPaid > 0 ? Math.min(input.guestAmount, stayPaid) : input.guestAmount;
+  const share = ownerShareOfGuestAmount({ guestAmount, ownerNet: claim.ownerNet, guestPaid: stayPaid, ownerPaid: claim.ownerPaid });
   if (!(share > 0)) throw new RecoveryError("NOTHING_TO_RECOVER", "The owner's share of this amount is zero.");
 
   let recovery;
@@ -142,7 +146,7 @@ export async function recordRecovery(input: {
           sourceInvoiceId: claim.invoiceId,
           kind: input.kind,
           reference: input.reference,
-          guestAmount: new Prisma.Decimal(round2(input.guestAmount)),
+          guestAmount: new Prisma.Decimal(round2(guestAmount)),
           amount: new Prisma.Decimal(amount),
           dueAt: addBusinessDays(now, DUE_BUSINESS_DAYS),
           createdById: input.createdById ?? null,

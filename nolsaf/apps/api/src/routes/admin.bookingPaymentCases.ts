@@ -10,6 +10,7 @@ import { maskPhone } from "../lib/guestCodeRequests.js";
 import { deliverBookingCaseConfirmation } from "../lib/bookingPaymentCaseDelivery.js";
 import { paidInvoiceForRepair, paymentCaseEvidenceState, verifiedSuccessForRepair } from "../lib/bookingPaymentCase.js";
 import { placeCase } from "../lib/codeQueue.js";
+import { entryMoney, entryMoneyOf } from "../lib/eventEntries.js";
 import { expectedInvoicePaymentAmount, isPaymentAmountWithinTolerance } from "../lib/paymentAmount.js";
 import { confirmNoLsafBooking, MARKETPLACE_CONNECT_TX_OPTIONS, NoLsafInventoryConflictError } from "../lib/nolsafMarketplaceNrms.js";
 import { generateBookingCodeForBooking } from "../lib/bookingCodeService.js";
@@ -61,7 +62,7 @@ export function describeCase(row: any, detail = false) {
       guestPhoneMasked: maskPhone(booking.guestPhone),
       checkIn: booking.checkIn,
       checkOut: booking.checkOut,
-      amount: Number(booking.totalAmount),
+      amount: Number(booking.totalAmount) + (booking.entryMoney ?? 0),
       codeStatus: booking.code?.status ?? null,
       codeIssuedAt: booking.code?.issuedAt ?? booking.code?.generatedAt ?? null,
     },
@@ -106,11 +107,16 @@ export function describeCase(row: any, detail = false) {
   };
 }
 
+/** Event entries were paid with the stay but are not on its invoice, so a payment is compared with both. */
+const noteEntries = <T extends { booking: any }>(row: T, entries: number): T => entries
+  ? { ...row, booking: { ...row.booking, entryMoney: entries, invoices: row.booking.invoices.map((invoice: any) => ({ ...invoice, entryMoney: entries })) } } : row;
+
 async function loadCase(id: number) {
-  return db.bookingPaymentCase.findUnique({
+  const row = await db.bookingPaymentCase.findUnique({
     where: { id },
     include: { booking: { include: bookingInclude }, events: { orderBy: { id: "asc" } } },
   });
+  return row ? noteEntries(row, await entryMoney(row.booking.id)) : row;
 }
 
 async function loadCaseByReference(reference: string) {
@@ -154,10 +160,11 @@ router.get("/", (async (req: AuthedRequest, res) => {
       prisma.bookingPaymentCase.count({ where }),
       prisma.bookingPaymentCase.groupBy({ by: ["status"], _count: { _all: true } }),
     ]);
+    const entries = await entryMoneyOf(items.map((row: any) => row.booking.id));
     const byStatus = Object.fromEntries(groups.map((group: any) => [group.status, group._count._all]));
     const resolved = Number(byStatus.RESOLVED || 0);
     const all = Object.values(byStatus).reduce((sum: number, count: any) => sum + Number(count), 0);
-    return res.json({ items: items.map((row: any) => describeCase(row)), total, page, pageSize, summary: {
+    return res.json({ items: items.map((row: any) => describeCase(noteEntries(row, entries.get(row.booking.id) ?? 0))), total, page, pageSize, summary: {
       needsAttention: all - resolved - Number(byStatus.UNVERIFIED_REPORT || 0),
       unverified: Number(byStatus.UNVERIFIED_REPORT || 0),
       awaitingProvider: Number(byStatus.AWAITING_PROVIDER || 0),

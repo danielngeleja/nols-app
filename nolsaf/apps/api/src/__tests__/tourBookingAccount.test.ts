@@ -41,4 +41,11 @@ describe("who a tour belongs to", () => {
       expect(res.body.booking).not.toHaveProperty("customerId");
     }
   });
+  it("shows the tour's photo and the operator's name, never how to reach the operator before paying", async () => {
+    db.tourBooking.findUnique.mockResolvedValue({ ...booking, createdAt: new Date(), packageSnapshot: { images: ["javascript:x", "https://cdn.test/a.jpg"] }, operatorSnapshot: { companyName: "Sample Tours", contactPhone: "0712000000", contactEmail: "a@b.test" } });
+    const { booking: shown } = (await request(app()).get("/7/payment-status").query({ accessToken: token() })).body;
+    expect(shown.photo).toBe("https://cdn.test/a.jpg");
+    expect(shown.operatorSnapshot).toEqual({ companyName: "Sample Tours" });
+    expect(shown).not.toHaveProperty("packageSnapshot");
+  });
 });

@@ -333,6 +333,16 @@ export const limitChatbotMessages = rateLimit({
   keyGenerator: (req) => `chatbot:${chatVisitorKey(req)}`,
 });
 
+/** "Find one for me" puts work on the team's desk: a few an hour is plenty for one visitor. */
+export const limitChatbotHomeRequests = rateLimit({
+  windowMs: 60 * 60_000,
+  limit: 8,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "You have sent several requests already. Please try again in an hour." },
+  keyGenerator: (req) => `chat-home:${chatVisitorKey(req)}`,
+});
+
 // Rate limiter for chatbot conversation history requests
 export const limitChatbotConversations = rateLimit({
   windowMs: 60_000, // 1 minute

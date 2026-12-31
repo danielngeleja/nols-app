@@ -3,7 +3,10 @@ import type { RefundMoney } from "@/components/account/RefundFlow";
 export type CancelStatus = "SUBMITTED" | "REVIEWING" | "NEED_INFO" | "APPROVED" | "REFUND_PENDING" | "REFUNDED" | "REJECTED" | "WITHDRAWN";
 export type StayToCancel = RefundMoney & {
   reference: string; title: string; place: string; bookedAt: string; checkIn: string; checkOut: string;
-  eligible: boolean; reason: string | null; moving: boolean; until: { full: string | null; half: string | null }; open: { reference: string; status: CancelStatus } | null;
+  eligible: boolean; reason: string | null; moving: boolean; until: { full: string | null; half: string | null };
+  /** Event entries bought with this stay, and whether they go back with it. */
+  entries?: { count: number; amount: number; back: boolean } | null; calledOff?: boolean;
+  open: { reference: string; status: CancelStatus } | null;
 };
 export type CancelRow = {
   id: number; reference: string; status: CancelStatus; bookingCode: string; policyRefundPercent: number | null; refundAmount: string | number | null; createdAt: string; updatedAt: string;

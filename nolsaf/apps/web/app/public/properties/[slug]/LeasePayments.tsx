@@ -10,7 +10,7 @@ import { leaseSummary, type LeasePrice } from "./leaseSummary";
 import css from "./request-card.module.css";
 
 export function money(value: number, currency: string) {
-  return `${currency} ${value.toLocaleString("en-US", { maximumFractionDigits: currency === "TZS" ? 0 : 2 })}`;
+  return `${currency === "TZS" ? "TSh" : currency} ${value.toLocaleString("en-US", { maximumFractionDigits: currency === "TZS" ? 0 : 2 })}`;
 }
 const many = (n: number) => `${n} month${n === 1 ? "" : "s"}`;
 

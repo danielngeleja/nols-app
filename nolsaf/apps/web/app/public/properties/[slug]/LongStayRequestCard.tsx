@@ -69,7 +69,7 @@ function eatInstant(day: string, time: string) {
   return new Date(`${day}T${time}:00+03:00`).toISOString();
 }
 
-export default function LongStayRequestCard({ propertySlug, propertyTitle, longStay, roomCode = null, home }: { /** The picked home, named again where the choice is far above. */ home?: string; propertySlug: string; propertyTitle: string; longStay: PublicLongStay; /** Monthly add-on: the unit type rented. */ roomCode?: string | null }) {
+export default function LongStayRequestCard({ propertySlug, propertyTitle, longStay, roomCode = null, home, homeAlways }: { /** The picked home, named again where the choice is far above. */ home?: string; /** Nothing above names it on a computer either. */ homeAlways?: boolean; propertySlug: string; propertyTitle: string; longStay: PublicLongStay; /** Monthly add-on: the unit type rented. */ roomCode?: string | null }) {
   const router = useRouter();
   const reviewId = useId();
   const review = useRef<HTMLDialogElement>(null);
@@ -207,7 +207,7 @@ export default function LongStayRequestCard({ propertySlug, propertyTitle, longS
   return (
     <section id="booking-card" aria-label="Long-stay terms and reservations" className={`stay-edge ${css.card}`}>
       <header>
-        {home ? <h3 className={`lg:hidden ${css.which}`}>{home}</h3> : null}
+        {home ? <h3 className={`${homeAlways ? "" : "lg:hidden"} ${css.which}`}>{home}</h3> : null}
         <p className={css.state} data-tone={state.tone || undefined}>{state.words}</p>
         <div className={css.rent}><h2>{money(rent, longStay.currency)}</h2><span>a month</span></div>
         {discount > 0 ? <p className={css.offer}><s>{money(longStay.monthlyRent, longStay.currency)}</s> <b>{discount}% off for {longStay.minTermMonths} months</b></p> : null}

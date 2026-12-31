@@ -1,5 +1,5 @@
 // apps/api/src/routes/owner.bookings.ts
-import { agreedStay, agreedStays } from "../lib/agreedStay.js";
+import { agreedStay, agreedStays, eventBookingIds, eventShareOf } from "../lib/agreedStay.js";
 import { auditOrThrow } from "../lib/audit.js";
 import { answerBy, OWNER_SAYS, ownerWords } from "../lib/moveGuards.js";
 import { Router } from "express";
@@ -807,6 +807,7 @@ const getOwnerBookingList: RequestHandler = async (req, res) => {
     const countAll = (base: Prisma.BookingWhereInput[]) =>
       Promise.all(segments.map((s) => prisma.booking.count({ where: { AND: [...base, s.where] } })));
     const inStage = segments.map((s) => stage === "all" || s.stage === stage);
+    const forEvents = stage === "cancelled" ? [] : await eventBookingIds(ownerId);
 
     const [counts, homes, sums, defaultCommissionPercent, movedHere] = await Promise.all([
       countAll(narrow),
@@ -821,9 +822,9 @@ const getOwnerBookingList: RequestHandler = async (req, res) => {
         _sum: { totalAmount: true, transportFare: true },
       }),
       getEffectiveCommissionPercent(null),
-      // Guests moved here by NoLSAF: their payout was agreed at the move.
+      // Guests moved here by NoLSAF, and stays for a sponsored event: their payout was agreed.
       stage === "cancelled" ? [] : prisma.booking.findMany({
-        where: { AND: [...narrow, { status: { notIn: CANCELLED }, relocations: { some: { status: "RELOCATED" } } }, { OR: segments.filter((_, i) => inStage[i]).map((s) => s.where) }] },
+        where: { AND: [...narrow, { status: { notIn: CANCELLED }, OR: [{ relocations: { some: { status: "RELOCATED" } } }, ...(forEvents.length ? [{ id: { in: forEvents } }] : [])] }, { OR: segments.filter((_, i) => inStage[i]).map((s) => s.where) }] },
         select: { id: true, propertyId: true, totalAmount: true, transportFare: true },
       }),
     ]);
@@ -1262,6 +1263,8 @@ const getBooking: RequestHandler = async (req, res) => {
     bookingReference: customerBookingReference(b.id),
     transportFare: (b as any).transportFare ?? null,
     ownerBaseAmount,
+    // Booked for a sponsored event: the price, what the owner gives, and what they receive.
+    event: moved?.worth == null ? await eventShareOf(b.id) : null,
   });
 };
 

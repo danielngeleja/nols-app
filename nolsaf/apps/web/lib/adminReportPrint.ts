@@ -34,6 +34,8 @@ type ReportFooterOptions = {
   qrDataUrl?: string | null;
   purpose: string;
   signatureLabel?: string;
+  /** Who may read it. NoLSAF's own management unless said. */
+  audience?: string;
 };
 
 export function adminReportPrintStyles(orientation: AdminReportPrintOrientation) {
@@ -224,7 +226,7 @@ export function buildAdminReportFooter(options: ReportFooterOptions) {
       <div class="sectionHead"><span class="sectionNumber">✓</span><div><h2>Verification and authorization</h2><p>Document authenticity, intended use, and management approval.</p></div></div>
       <div class="certificationGrid">
         ${options.qrDataUrl ? `<div class="verificationCard"><img src="${escapeAttr(options.qrDataUrl)}" alt="Scan to verify this report" /><strong>Scan to verify</strong><code>${escapeHtml(options.reportRef)}</code></div>` : `<div class="verificationCard"><strong>Reference</strong><code>${escapeHtml(options.reportRef)}</code></div>`}
-        <div class="certificationCopy"><strong>Authenticity and confidentiality</strong>${escapeHtml(options.purpose)} The verification reference identifies the sealed report figures. This document is confidential and intended only for authorized NoLSAF management, finance, operations, audit, and compliance use.</div>
+        <div class="certificationCopy"><strong>Authenticity and confidentiality</strong>${escapeHtml(options.purpose)} The verification reference identifies the sealed report figures. This document is confidential and intended only for ${escapeHtml(options.audience || "authorized NoLSAF management, finance, operations, audit, and compliance use")}.</div>
         <div class="signatureCard"><span>${escapeHtml(options.signatureLabel || "Authorized approval")}</span><div class="signatureSpace"></div><div class="signatureLine">Name, signature, and date</div></div>
       </div>
       <div class="documentFooter"><span>NoLSAF management reporting</span><span>${escapeHtml(options.reportRef)}</span></div>

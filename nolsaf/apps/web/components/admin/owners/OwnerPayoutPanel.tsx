@@ -14,6 +14,8 @@ type Overview = {
     recoveryDue: number;
   };
   nextRoute: { lane: "AUTO" | "MANUAL"; reason: string | null; amount: number } | null;
+  /** One line for each place that is paid through an event's sponsor. */
+  eventAccounts?: Array<{ provider: string; ending: string | null; property: string | null; event: string; sponsor: string; until: string; ready: number; resting: boolean; waitUntil: string | null }>;
   safety: {
     wallet: { provider: string; ending: string | null; holderName: string | null; nameMatchesOwner: boolean } | null;
     walletWaitUntil: string | null; contactWaitUntil: string | null; signInResetWaitUntil?: string | null;
@@ -324,6 +326,15 @@ export default function OwnerPayoutPanel({ ownerId }: { ownerId: number }) {
               </div>
             ) : <p className="m-0 mt-1 text-[13px] text-slate-700">Nothing is ready to withdraw right now.</p>}
           </div>
+
+          {data.eventAccounts?.length ? (
+            <div className="rounded-md border border-solid border-slate-200 px-3 py-2.5">
+              <p className="m-0 text-xs font-medium text-slate-600">Paid through an event sponsor</p>
+              <ul className="m-0 mt-1 grid list-none gap-1.5 p-0 text-[13px] text-slate-700">
+                {data.eventAccounts.map((a) => <li key={`${a.property}-${a.event}`}><strong className="font-semibold text-slate-950">{a.property ?? "A place"}</strong> to {a.provider} {a.ending ? `***${a.ending}` : ""} until {new Date(`${a.until}T00:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })}, for {a.event}. {a.resting ? <span className="text-amber-800">{a.sponsor} is not working, so the usual account is used.</span> : `${tzs(a.ready)} ready.`}{a.waitUntil ? ` First payout from ${eat(a.waitUntil)}.` : ""}</li>)}
+              </ul>
+            </div>
+          ) : null}
 
           <div className="grid gap-3 lg:grid-cols-2">
             {(() => {

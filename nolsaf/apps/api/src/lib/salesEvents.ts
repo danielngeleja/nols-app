@@ -124,13 +124,25 @@ const stayColumns = {
 /** `at`: the point guests are shown, already shifted for a private home. */
 export type EventStayRow = { property: any; at: { latitude: number; longitude: number }; km: number; approximate: boolean; choice: "FEATURED" | "HIDDEN" | null };
 
+/** An event that is a programme, for good. The event says so itself; nothing else is asked. */
+export const isProgramme = (event: { kind?: string | null } | null | undefined) => event?.kind === "PROGRAMME";
+/** The places that joined the programme of this event; null for an ordinary event. */
+async function placesInProgramme(db: any, eventId: unknown): Promise<number[] | null> {
+  if (eventId == null || !isProgramme(await db.salesEvent?.findUnique?.({ where: { id: eventId } }))) return null;
+  const programme = await db.eventProgramme.findUnique({ where: { eventId }, select: { id: true } });
+  const joined: any[] = programme ? await db.eventProgrammeProperty.findMany({ where: { programmeId: programme.id, state: "JOINED" }, select: { propertyId: true } }) : [];
+  return joined.map((j) => j.propertyId);
+}
+
 /**
  * Approved nightly stays in range of one place of an event: featured first,
  * then the nearest. None where NoLSAF is not open yet. Stays NoLSAF keeps out of partner collections, and ones guests rate
  * below the pick rating, stay out here too.
  */
-export async function staysNearPlace(db: any, place: any, options: { only?: number; withHidden?: boolean; count?: boolean } = {}): Promise<EventStayRow[]> {
+export async function staysNearPlace(db: any, place: any, options: { only?: number; withHidden?: boolean; count?: boolean; /** Also places that did not join: only for asking their owners. */ everyone?: boolean } = {}): Promise<EventStayRow[]> {
   if (place.latitude == null || place.longitude == null || !countryOpen(place.country)) return [];
+  const members = options.everyone ? null : await placesInProgramme(db, place.eventId);
+  if (members && (!members.length || (options.only && !members.includes(options.only)))) return [];
   const start = { latitude: Number(place.latitude), longitude: Number(place.longitude) };
   const radius = Number(place.radiusKm) || EVENT_RADIUS.default;
   // Half a kilometre more, because a private home is measured from its shifted point.
@@ -138,7 +150,7 @@ export async function staysNearPlace(db: any, place: any, options: { only?: numb
   const [rows, choices] = await Promise.all([
     db.property.findMany({
       where: {
-        status: "APPROVED", rentalMode: "NIGHTLY", ...(options.only ? { id: options.only } : {}),
+        status: "APPROVED", rentalMode: "NIGHTLY", ...(options.only ? { id: options.only } : members ? { id: { in: members } } : {}),
         latitude: { gte: start.latitude - lat, lte: start.latitude + lat },
         longitude: { gte: start.longitude - lng, lte: start.longitude + lng },
       },
@@ -151,7 +163,9 @@ export async function staysNearPlace(db: any, place: any, options: { only?: numb
   const choiceOf = new Map<number, any>(choices.map((c: any) => [c.propertyId, c.choice]));
   const near: EventStayRow[] = [];
   for (const property of rows) {
-    const choice = choiceOf.get(property.id) ?? null;
+    if (members && !members.includes(property.id)) continue;
+    // What was shown first or hidden while it was an ordinary event no longer counts.
+    const choice = members ? null : choiceOf.get(property.id) ?? null;
     if (choice === "HIDDEN" && !options.withHidden) continue;
     const exact = { latitude: Number(property.latitude), longitude: Number(property.longitude) };
     const approximate = !hasPublicExactLocation(property.type);
@@ -206,7 +220,7 @@ export function guestNightlyFrom(property: any, answer: StayAvailability, system
 }
 
 /** The owner's nightly price with NoLSAF's commission on it. */
-function asGuestPays(property: any, net: number, systemCommission: number): number {
+export function asGuestPays(property: any, net: number, systemCommission: number): number {
   const own = Number(readJson(property.services)?.commissionPercent);
   const percent = Number.isFinite(own) && own >= 0 && own <= 100 ? own : systemCommission;
   return Math.round(net * (1 + Math.max(0, Math.min(100, percent || 0)) / 100) * 100) / 100;
@@ -283,8 +297,8 @@ export async function eventStayPeek(db: any, place: any, dates: NonNullable<Retu
 }
 
 /** The public list for the chosen nights: only stays with a room free on all of them. */
-export async function eventStayCards(db: any, place: any, dates: NonNullable<ReturnType<typeof eventStayDates>>) {
-  const rows = (await staysNearPlace(db, place)).slice(0, MAX_EVENT_STAYS);
+export async function eventStayCards(db: any, place: any, dates: NonNullable<ReturnType<typeof eventStayDates>>, choose: (rows: EventStayRow[]) => EventStayRow[] = (rows) => rows.slice(0, MAX_EVENT_STAYS)) {
+  const rows = choose(await staysNearPlace(db, place));
   if (!rows.length) return [];
   const [free, settings] = await Promise.all([
     freeStays(rows.map((row) => row.property), dates.range),
@@ -325,8 +339,12 @@ export async function eventStayDrive(db: any, place: any, slug: string): Promise
   const key = extractPublicKeyFromSlug(slug);
   const property = key ? await db.property.findFirst({ where: { nrmsBookingKey: key, status: "APPROVED", rentalMode: "NIGHTLY" }, select: { id: true } }) : null;
   const [near] = property ? await staysNearPlace(db, place, { only: property.id }) : [];
-  if (!near) return null;
-  const from = onMap(near.at), to = onMap(place), pair = `${from}:${to}`;
+  return near ? driveBetween(onMap(near.at), onMap(place)) : null;
+}
+
+/** The road between two points, kept a day. Callers make sure one end is a stay of ours. */
+export async function driveBetween(from: [number, number], to: [number, number]): Promise<StayDrive | "none"> {
+  const pair = `${from}:${to}`;
   const known = knownDrives.get(pair);
   if (known && Date.now() - known.at < KEEP_DRIVE_MS) return known.drive;
   const answer = await getRouteWithTraffic({ from: { lng: from[0], lat: from[1] }, to: { lng: to[0], lat: to[1] }, profile: "driving", alternatives: false });
@@ -495,4 +513,11 @@ export async function eventFigures(db: any, eventIds: number[], partnerId?: numb
     else figures.earned.push({ currency: row.currency, amount: Number(row.commissionAmount) });
   }
   return out;
+}
+
+/** The live page of the same event on the same days, when one of the two is a programme. Guests must never find both. */
+export async function sameElsewhere(db: any, event: any, becoming = false): Promise<any | null> {
+  if (event.startsOn == null) return null;
+  const live: any[] = await db.salesEvent.findMany({ where: { status: "LIVE", id: { not: event.id }, startsOn: { lte: event.endsOn ?? event.startsOn }, endsOn: { gte: event.startsOn } }, take: 200 });
+  return live.find((e) => e.id !== event.id && sameEvent(e.name) === sameEvent(event.name) && (becoming || isProgramme(event) || isProgramme(e))) ?? null;
 }

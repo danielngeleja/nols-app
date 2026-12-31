@@ -25,6 +25,7 @@ import {
   coralPostJson64,
   parseCoralInitiateResponse,
 } from "../lib/coralcommerce.helpers.js";
+import { isReviewOnlyUrl } from "../lib/operatorPublicProfile.js";
 import { getPaymentMethodAvailability } from "../lib/serviceAvailability.js";
 import { verifyTourDocumentToken, type TourDocumentKind } from "../lib/tourDocumentToken.js";
 import { loadTourReceiptDocument, loadTourVoucherDocument } from "../lib/tourDocuments.js";
@@ -258,6 +259,13 @@ function asArray<T = unknown>(value: unknown): T[] {
 function num(value: unknown): number {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
+}
+
+/** The tour's own first photo, never an operator's document. */
+function tourPhoto(snapshot: unknown): string | null {
+  const pkg = safeObject(snapshot);
+  const all = [pkg.images, pkg.photos, pkg.coverImage, pkg.image].flat();
+  return all.find((url): url is string => typeof url === "string" && /^(https:\/\/|\/(?!\/))/.test(url) && !isReviewOnlyUrl(url)) ?? null;
 }
 
 function safeObject(value: unknown): Record<string, any> {
@@ -546,6 +554,8 @@ router.get(
         destination: true,
         category: true,
         startDate: true,
+        endDate: true,
+        packageSnapshot: true,
         travelerCount: true,
         status: true,
         paymentStatus: true,
@@ -590,7 +600,10 @@ router.get(
         guestPhone: booking.guestPhone,
         payerPhone: booking.payerPhone,
         paidAt: booking.paidAt,
-        operatorSnapshot: booking.operatorSnapshot,
+        endDate: booking.endDate,
+        photo: tourPhoto(booking.packageSnapshot),
+        // Only the name: the operator's phone and email open with the paid booking.
+        operatorSnapshot: { companyName: safeObject(booking.operatorSnapshot).companyName ?? null },
         // Booked signed out: the page asks for the account, because the voucher opens only from one.
         needsAccount: booking.customerId === null,
       },

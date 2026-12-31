@@ -4,13 +4,13 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { ArrowRight, CalendarDays, MapPin } from "lucide-react";
 import { kindOf } from "@/lib/eventScene";
-import { eventDays, inWords, placesLine, untilNext, type EventBasics } from "@/lib/eventStays";
+import { eventDays, inWords, placesLine, untilNext, type EventBasics, type ProgrammeShort } from "@/lib/eventStays";
 import EventScene from "./[slug]/EventScene";
 import scene from "./[slug]/story.module.css";
 import css from "./events.module.css";
 
 /** `stays`: how many are near it, once they have been counted. */
-export type RoadEvent = EventBasics & { stays?: number | null };
+export type RoadEvent = EventBasics & { stays?: number | null; programme?: ProgrammeShort | null };
 
 /** One event: the same picture its own page opens with, so the two feel like one place. */
 function EventCard({ event, today }: { event: RoadEvent; today: string }) {
@@ -42,9 +42,9 @@ function EventCard({ event, today }: { event: RoadEvent; today: string }) {
 }
 
 /** One road through the year: each event stands on it at its date, and the road says how long until the next. */
-export default function EventRoad({ events, today }: { events: RoadEvent[]; today: string }) {
+export default function EventRoad({ events, today, label }: { events: RoadEvent[]; today: string; label?: string }) {
   return (
-    <ol className={css.road}>
+    <ol className={css.road} aria-labelledby={label}>
       {events.map((event, i) => {
         const next = events[i + 1] ? untilNext(event, events[i + 1]) : null;
         return (

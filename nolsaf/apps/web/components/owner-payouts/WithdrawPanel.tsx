@@ -61,6 +61,8 @@ export default function WithdrawPanel({
   dailyResetAt,
   paused,
   destination,
+  balance,
+  allReady = readyTotal,
   onDone,
 }: {
   readyTotal: number;
@@ -73,6 +75,10 @@ export default function WithdrawPanel({
   paused?: string | null;
   /** "M-Pesa ***846", named on the button so the owner sees where money goes. */
   destination?: string | null;
+  /** Which account's money this is, when there are several. */
+  balance?: string;
+  /** Everything ready, over all accounts: an earlier refund is kept back from it once. */
+  allReady?: number;
   /** With the withdrawal when one was just confirmed, so the page can follow it. */
   onDone: (confirmed?: OwnerWithdrawal) => void;
 }) {
@@ -87,7 +93,7 @@ export default function WithdrawPanel({
   const [, setTick] = useState(0);
   const [amount, setAmount] = useState("");
 
-  const maxToday = Math.max(0, Math.floor(Math.min(dailyRemaining, readyTotal - recoveryDue)));
+  const maxToday = Math.max(0, Math.floor(Math.min(dailyRemaining, readyTotal, allReady - recoveryDue)));
   useEffect(() => {
     setAmount((previous) => previous === "" ? (maxToday > 0 ? String(maxToday) : "") :
       Number(previous) > maxToday ? (maxToday > 0 ? String(maxToday) : "") : previous);
@@ -105,7 +111,7 @@ export default function WithdrawPanel({
     setSupportLocked(false);
     setDone(null);
     try {
-      const res = await apiClient.post<Challenge>("/api/owner/payouts/withdraw/challenge", { amount: chosenAmount });
+      const res = await apiClient.post<Challenge>("/api/owner/payouts/withdraw/challenge", { amount: chosenAmount, ...(balance ? { balance } : {}) });
       setChallenge(res.data);
       setSentAt(Date.now());
       setCode("");
@@ -174,7 +180,7 @@ export default function WithdrawPanel({
       ? `You can withdraw up to ${formatTzs(dailyLimit)} a day`
       : maxToday > 0
         ? `${formatTzs(dailyRemaining)} left to withdraw today`
-        : recoveryDue >= readyTotal && readyTotal > 0
+        : recoveryDue >= allReady && readyTotal > 0
           ? "Held against an earlier refund"
           : `Daily limit reached${dailyResetAt ? `. Opens again ${formatEat(dailyResetAt)}` : ""}`;
 

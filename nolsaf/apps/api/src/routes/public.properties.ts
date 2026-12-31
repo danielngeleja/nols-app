@@ -215,11 +215,14 @@ function bboxFromKm(lat: number, lng: number, radiusKm: number) {
   const cos = Math.cos((lat * Math.PI) / 180);
   const kmPerDegLng = kmPerDegLat * Math.max(0.15, cos);
   const dLng = radiusKm / kmPerDegLng;
+  // The edges stand on a one-kilometre grid: with exact ones, moving the search
+  // a few metres at a time shows precisely where a private home is.
+  const down = (degrees: number) => Math.floor(degrees * 100) / 100, up = (degrees: number) => Math.ceil(degrees * 100) / 100;
   return {
-    minLat: lat - dLat,
-    maxLat: lat + dLat,
-    minLng: lng - dLng,
-    maxLng: lng + dLng,
+    minLat: down(lat - dLat),
+    maxLat: up(lat + dLat),
+    minLng: down(lng - dLng),
+    maxLng: up(lng + dLng),
   };
 }
 
@@ -2003,6 +2006,8 @@ router.get("/event-venues", (async (_req, res) => {
         slug: card.slug,
         title: card.title,
         location: card.location,
+        ward: card.ward,
+        district: card.district,
         regionName: row.property.regionName ?? null,
         image: eventPhoto ?? card.primaryImage,
         spaceType: view.spaceType,

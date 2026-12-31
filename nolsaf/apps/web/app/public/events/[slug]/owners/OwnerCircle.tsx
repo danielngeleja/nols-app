@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, CalendarCheck, HousePlus, Loader2, LocateFixed, ShieldCheck, Users, X } from "lucide-react";
 import { EDGE, MIDDLE, emptySpots, farAway, kmApart, spotOf, standing, touched, type OwnersPage, type Spot } from "@/lib/eventCircle";
-import { eventDays } from "@/lib/eventStays";
+import { behind, eventDays } from "@/lib/eventStays";
 import { noteOwnersPage } from "@/lib/salesPortfolioToken";
 import css from "./owners.module.css";
 
@@ -115,7 +115,7 @@ export default function OwnerCircle({ page, code = "" }: { page: OwnersPage; /**
           {others.length ? <p className={css.others}>Also wanted in{others.map((p) => <Link key={p.slug} href={`/public/events/${event.slug}/owners?${new URLSearchParams({ city: p.slug, ...sent })}`} replace scroll={false}>{p.region}</Link>)}</p> : null}
         </div>
       </div>
-      <footer className={css.end}>Your location never leaves your device. NoLSAF is not the organiser or an official partner of this event, and listing a place does not promise bookings.</footer>
+      <footer className={css.end}>Your location never leaves your device. {page.programme ? (page.programme.stage === "OFF" ? "" : behind(page.programme)) : "NoLSAF is not the organiser or an official partner of this event."} Listing a place does not promise bookings.</footer>
     </main>
   );
 }
