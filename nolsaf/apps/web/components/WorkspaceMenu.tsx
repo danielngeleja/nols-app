@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { isValidElement, type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronsLeft, ChevronsRight, LogOut } from "lucide-react";
 import BrandMark from "@/components/BrandMark";
@@ -23,14 +23,16 @@ export default function WorkspaceMenu({ name, note, sections, waitingAt, root, s
   top?: ReactNode;
   /** Only the menu beside the page can be made slim; the phone drawer cannot. */
   onToggle?: () => void;
-  exit: { label: string; href: string } | { label: string; onClick: () => void };
+  /** Or a button of its own, when leaving takes more than a link. */
+  exit: { label: string; href: string } | { label: string; onClick: () => void } | ReactElement;
 }) {
   const [floating, setFloating] = useState(false);
   const rest = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(rest.current), []);
 
   const narrow = slim && !floating;
-  const leave = <><LogOut aria-hidden /><span>{exit.label}</span></>, title = narrow ? exit.label : undefined;
+  const own = isValidElement(exit) ? exit : null, way = own ? null : (exit as Exclude<typeof exit, ReactElement>);
+  const leave = <><LogOut aria-hidden /><span>{way?.label}</span></>, title = narrow ? way?.label : undefined;
   const menu = (
     <aside
       className={css.side}
@@ -50,7 +52,7 @@ export default function WorkspaceMenu({ name, note, sections, waitingAt, root, s
       {top}
       <div className={css.menu}><SideMenu sections={sections} waitingAt={waitingAt} root={root} label={`${name} pages`} slim={narrow} floating={slim && floating} /></div>
       <div className={css.foot}>
-        {"href" in exit ? <Link href={exit.href} title={title}>{leave}</Link> : <button type="button" onClick={exit.onClick} title={title}>{leave}</button>}
+        {own ?? (way && ("href" in way ? <Link href={way.href} title={title}>{leave}</Link> : <button type="button" onClick={way.onClick} title={title}>{leave}</button>))}
         {onToggle && <button type="button" className={css.fold} onClick={() => { setFloating(false); onToggle(); }} aria-label={slim ? "Keep the menu open" : "Show icons only"} title={slim ? "Keep the menu open" : "Show icons only"}>{slim ? <ChevronsRight aria-hidden /> : <ChevronsLeft aria-hidden />}</button>}
       </div>
     </aside>

@@ -7,6 +7,8 @@ export type OwnPlace = HomePlace & { ref: string; offered: boolean };
 export type OpenHome = PartnerHome & { near: OwnPlace[] };
 export const MAX_OFFERED = 3;
 
+/** Still for the partner to answer. */
+export const waits = ({ stage, ended }: Pick<PartnerHome, "stage" | "ended">) => !ended && (stage === "GIVEN" || stage === "LOOKING");
 export const factOf = (ask: HomeAsk, name: string) => ask.facts.find((fact) => fact.name === name)?.value ?? "";
 /** "Apartment, 2 bedrooms, 4 months from 2 February 2027". The place itself stands above it. */
 export function needLine(ask: HomeAsk): string {

@@ -9,9 +9,10 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowRight, HousePlus, Loader2 } from "lucide-react";
 import PointMap from "@/components/near/PointMap";
 import SalesShell from "@/components/SalesShell";
+import { tellHomes } from "@/hooks/useSalesAccess";
 import apiClient from "@/lib/apiClient";
 import { readHomeRequest } from "@/lib/homeRequest";
-import { arrival, factOf, lengthOf, stageWords, timeLeft, whereWords, type PartnerHome } from "@/lib/partnerHomes";
+import { arrival, factOf, lengthOf, stageWords, timeLeft, waits, whereWords, type PartnerHome } from "@/lib/partnerHomes";
 import HomeToFind from "./HomeToFind";
 import css from "./home-requests.module.css";
 
@@ -21,13 +22,12 @@ export default function HomeRequestsPage() {
   const [homes, setHomes] = useState<PartnerHome[] | null>(null), [error, setError] = useState(""), [open, setOpen] = useState<string | null>(null);
   const load = useCallback(async () => {
     setError("");
-    try { setHomes((await apiClient.get<{ items: PartnerHome[] }>("/api/sales/home-requests")).data.items); }
+    try { const { items } = (await apiClient.get<{ items: PartnerHome[] }>("/api/sales/home-requests")).data; setHomes(items); tellHomes(items.filter(waits).length); }
     catch (cause: any) { setError(cause?.response?.data?.error || "Your requests could not be read. Please try again."); }
   }, []);
   // A notification leads straight to its request.
   useEffect(() => { setOpen(new URLSearchParams(window.location.search).get("open")); void load(); }, [load]);
   const close = () => { setOpen(null); if (window.location.search) window.history.replaceState(null, "", window.location.pathname); };
-  const waits = ({ stage, ended }: PartnerHome) => !ended && (stage === "GIVEN" || stage === "LOOKING");
   // Who must be answered first stands first.
   const rows = [...(homes ?? [])].sort((a, b) => Number(waits(b)) - Number(waits(a)) || (a.replyBy ?? "").localeCompare(b.replyBy ?? ""));
   const waiting = rows.filter(waits).length, next = rows[0] && timeLeft(rows[0]);

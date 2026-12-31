@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePathname } from "next/navigation";
-import { ArrowLeftRight, BadgeDollarSign, Loader2, Store } from "lucide-react";
+import { ArrowLeftRight, BadgeDollarSign, Loader2, LogOut, Store } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 
 type Workspace = "NORMAL" | "SALES";
@@ -18,7 +18,6 @@ type WorkspaceOption = {
 type WorkspaceSwitcherProps = {
   currentWorkspace: Workspace;
   variant?: "account-menu" | "menu-dark" | "sales-sidebar" | "mobile-dark" | "standalone";
-  collapsed?: boolean;
   onSwitchStart?: (workspace: Workspace, destination: string) => void;
   onSwitchError?: () => void;
 };
@@ -54,7 +53,6 @@ function announceSwitchError(): void {
 export default function WorkspaceSwitcher({
   currentWorkspace,
   variant = "account-menu",
-  collapsed = false,
   onSwitchStart,
   onSwitchError,
 }: WorkspaceSwitcherProps) {
@@ -117,6 +115,11 @@ export default function WorkspaceSwitcher({
     }
   }, [onSwitchError, onSwitchStart, switching, target]);
 
+  // The way out in the sales menu, which gives it its look. It keeps its place while it loads.
+  if (variant === "sales-sidebar") {
+    if (!loading && !target) return null;
+    return <button type="button" onClick={switchWorkspace} disabled={loading || switching} title="Exit to NoLSAF">{switching ? <Loader2 className="animate-spin" aria-hidden /> : <LogOut aria-hidden />}<span>Exit to NoLSAF</span></button>;
+  }
   if (loading || !target) return null;
 
   const targetIsSales = target.workspace === "SALES";
@@ -132,23 +135,6 @@ export default function WorkspaceSwitcher({
       ? "Sales agreement"
       : "Sales workspace"
     : "NoLSAF Dashboard";
-
-  if (variant === "sales-sidebar") {
-    return (
-      <button
-        type="button"
-        onClick={switchWorkspace}
-        disabled={switching}
-        title={collapsed ? label : undefined}
-        className={`flex h-9 w-full items-center rounded-md border border-solid border-white/10 bg-white/[0.04] text-[12px] font-semibold text-white/80 [font-family:inherit] transition hover:bg-white/[0.08] hover:text-white disabled:opacity-60 ${
-          collapsed ? "justify-center" : "gap-2.5 px-2.5"
-        }`}
-      >
-        {switching ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />}
-        {!collapsed ? label : null}
-      </button>
-    );
-  }
 
   if (variant === "mobile-dark") {
     return (
