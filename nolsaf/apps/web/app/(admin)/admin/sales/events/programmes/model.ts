@@ -7,7 +7,7 @@ export type Settings = {
   ranks: Record<"PLATINUM" | "GOLD" | "SILVER" | "BRONZE", number>; communityPercent: number;
 };
 export type Role = "TITLE" | "BANK" | "WALLET";
-export type Sponsor = { name: string; role: Role; provider: string | null; signedOn: string | null; endsOn: string | null; hasFile: boolean };
+export type Sponsor = { name: string; role: Role; provider: string | null; signedOn: string | null; endsOn: string | null; /** Its number. One recorded with a PDF has none. */ contract: string | null; hasFile: boolean };
 export type State = "INVITED" | "INTERESTED" | "DECLINED" | "GONE" | "JOINED" | "REMOVED";
 export type Host = { ref: string; title: string; type: string; area: string | null; city: string | null; owner: string | null; state: State; rooms: number | null; percent: number | null; price: number | null; partner: string | null; askedAt?: string | null; answeredAt: string | null; photo?: string | null; paidTo: string | null; until: string | null; oldDates: boolean };
 export type Status = "PREPARING" | "INVITING" | "JOINING" | "SELLING" | "CLOSED";

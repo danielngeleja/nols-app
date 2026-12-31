@@ -10,7 +10,7 @@ export const RANK: Record<Rank, { label: string; gets: string }> = {
 };
 export type Step = { ref: string; label: string; amount: number; dueOn: string; receivedOn: string | null; reference: string | null; late: boolean };
 export type Deal = {
-  ref: string; role: Role | null; name: string; provider: string | null; cash: number; goods: number; goodsWhat: string | null; logo: string | null; rank: Rank; signedOn: string | null; hasFile: boolean; ended: string | null;
+  ref: string; role: Role | null; name: string; provider: string | null; cash: number; goods: number; goodsWhat: string | null; logo: string | null; rank: Rank; signedOn: string | null; contract: string | null; hasFile: boolean; ended: string | null;
   /** The bank or wallet of this event that this company works against. */
   rival: string | null; steps: Step[]; received: number; late: number;
 };

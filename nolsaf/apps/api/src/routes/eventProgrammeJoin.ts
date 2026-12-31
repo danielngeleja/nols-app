@@ -2,8 +2,8 @@
  * Joining a sponsored programme, phase 2 (docs/SPONSORED_EVENTS_STRATEGY.md).
  *
  * Admin, under /api/admin/sales/programmes, all with the finance code:
- *   POST   /:key/sponsors/:role/contract        signedOn, endsOn, file (PDF): the sponsor has signed
- *   GET    /:key/sponsors/:role/contract        a short-lived link to the file
+ *   POST   /:key/sponsors/:role/contract        { number, signedOn, endsOn }: the sponsor has signed
+ *   GET    /:key/sponsors/:role/contract        a short-lived link to a PDF kept before numbers were asked for
  *   DELETE /:key/sponsors/:role/contract        recorded by mistake; only before joining opens
  *   POST   /:key/owners/:ref/remove             { reason }
  *
@@ -21,13 +21,12 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { Router, type RequestHandler } from "express";
-import multer from "multer";
 import { z } from "zod";
 import { prisma } from "@nolsaf/prisma";
 import { type AuthedRequest, blockImpersonated, requireAuth, requireRole } from "../middleware/auth.js";
 import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
 import { limitSalesAdminWrite } from "../middleware/rateLimit.js";
-import { dealsOf } from "../lib/eventDeals.js";
+import { contractNumber, dealsOf, keptNumber, numberOf, pdfOf } from "../lib/eventDeals.js";
 import { audit, auditOrThrow } from "../lib/audit.js";
 import { proEmail, proNoteCard, proReferenceCard } from "../lib/emailBase.js";
 import { SPONSOR_ROLES, hostsAmong, invitingProgrammes, roomTotals, roomsAsked, settingsOf } from "../lib/eventProgramme.js";
@@ -39,7 +38,7 @@ import { generate6, hashCode } from "../lib/otp.js";
 import { requireOwnerStrongSession } from "../lib/ownerMfaPolicy.js";
 import { passkeyConfirmOptions, verifyPasskeyConfirmation } from "../lib/passkeyAssertion.js";
 import { consumePayoutVerificationChallenge, contactSecurityVersion, recentContactChange } from "../lib/payoutVerification.js";
-import { hasSalesContractObjectStorage, programmeContractUrl, storeProgrammeContract } from "../lib/salesContractStorage.js";
+import { programmeContractUrl } from "../lib/salesContractStorage.js";
 import { eventTablesMissing } from "../lib/salesEventCredit.js";
 import { eventEnded, todayEat } from "../lib/salesEvents.js";
 import { payoutAccountRef, resolveAmong } from "../lib/salesReference.js";
@@ -67,8 +66,6 @@ const ready = (handler: (req: any, res: any) => Promise<unknown>) => whenReady(n
 const adminRouter = Router();
 adminRouter.use("/programmes", requireAuth as RequestHandler, requireRole("ADMIN") as RequestHandler, blockImpersonated as RequestHandler);
 const money = [limitSalesAdminWrite as unknown as RequestHandler, requireAdminFinanceGrant as unknown as RequestHandler];
-const pdf = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 4 } }).single("file");
-const readPdf: RequestHandler = (req, res, next) => pdf(req, res, (error: any) => (error ? res.status(error.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({ error: "Attach one PDF, up to 10 MB." }) : next()));
 
 async function sponsorAt(req: any) {
   const role = String(req.params.role).toUpperCase(), found = (SPONSOR_ROLES as readonly string[]).includes(role) ? await load(req.params.key) : null;
@@ -78,29 +75,25 @@ async function sponsorAt(req: any) {
 }
 
 const isDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((v) => { const at = new Date(`${v}T00:00:00Z`); return Number.isFinite(at.getTime()) && dayOf(at) === v; });
-const contractSchema = z.object({ signedOn: isDay, endsOn: isDay }).strict();
+const contractSchema = z.object({ number: contractNumber, signedOn: isDay, endsOn: isDay }).strict();
 
-adminRouter.post("/programmes/:key/sponsors/:role/contract", ...money, readPdf, ready(async (req, res) => {
+adminRouter.post("/programmes/:key/sponsors/:role/contract", ...money, ready(async (req, res) => {
   const body = contractSchema.safeParse(req.body ?? {});
-  if (!body.success) throw refuse(400, "Give the day it was signed and the day it ends.");
-  const { signedOn, endsOn } = body.data, file: Buffer | undefined = req.file?.buffer;
+  if (!body.success) throw refuse(400, body.error.issues[0]?.path[0] === "number" ? "Write the contract number as it stands on the contract." : "Give the day it was signed and the day it ends.");
+  const { number, signedOn, endsOn } = body.data;
   if (signedOn > todayEat()) throw refuse(400, "The signing day cannot be in the future.");
   if (endsOn <= signedOn || endsOn < todayEat()) throw refuse(400, "The contract must end after today.");
-  if (!file || file.subarray(0, 5).toString("latin1") !== "%PDF-") throw refuse(400, "Attach the signed contract as a PDF.");
   const { programme, sponsor } = await sponsorAt(req);
   if (sponsor.signedOn) throw refuse(409, "This contract is recorded already.");
   if (sponsor.role !== "TITLE" && !sponsor.provider) throw refuse(409, `Choose the ${sponsor.role === "BANK" ? "bank" : "wallet"} owners are paid into first.`);
-  if (!hasSalesContractObjectStorage() && process.env.NODE_ENV === "production") throw refuse(503, "The private file store is not set up, so the contract cannot be kept.");
-  const sha = createHash("sha256").update(file).digest("hex");
-  const stored = await storeProgrammeContract({ programmeKey: programme.publicKey, sha256: sha, pdf: file });
-  const saved = await db.eventProgrammeSponsor.updateMany({ where: { id: sponsor.id, signedOn: null }, data: { signedOn: dateOf(signedOn), contractEndsOn: dateOf(endsOn), contractFile: stored, contractSha256: sha, signedById: req.user!.id } });
+  const saved = await db.eventProgrammeSponsor.updateMany({ where: { id: sponsor.id, signedOn: null }, data: { signedOn: dateOf(signedOn), contractEndsOn: dateOf(endsOn), contractFile: keptNumber(number), contractSha256: null, signedById: req.user!.id } });
   if (!saved.count) throw refuse(409, CHANGED);
-  await audit(req, "EVENT_PROGRAMME_CONTRACT", "EVENT_PROGRAMME", null, { sponsor: sponsor.name, role: sponsor.role, signedOn, endsOn, sha256: sha }, programme.id);
+  await audit(req, "EVENT_PROGRAMME_CONTRACT", "EVENT_PROGRAMME", null, { sponsor: sponsor.name, role: sponsor.role, number, signedOn, endsOn }, programme.id);
   return res.json({ ok: true });
 }));
 
 adminRouter.get("/programmes/:key/sponsors/:role/contract", ...money, ready(async (req, res) => {
-  const { programme, sponsor } = await sponsorAt(req), url = sponsor.contractFile ? await programmeContractUrl(sponsor.contractFile) : null;
+  const { programme, sponsor } = await sponsorAt(req), file = pdfOf(sponsor.contractFile), url = file ? await programmeContractUrl(file) : null;
   if (!url) throw refuse(404, "No file is kept for this contract.");
   await audit(req, "EVENT_PROGRAMME_CONTRACT_READ", "EVENT_PROGRAMME", null, { sponsor: sponsor.name, role: sponsor.role }, programme.id);
   res.setHeader("Cache-Control", "no-store");
@@ -115,7 +108,7 @@ adminRouter.delete("/programmes/:key/sponsors/:role/contract", ...money, ready(a
   await db.eventProgrammeSponsor.updateMany({ where: { id: sponsor.id }, data: { signedOn: null, contractEndsOn: null, contractFile: null, contractSha256: null, signedById: null } });
   // Owners read the programme while it is open, so it goes back to getting ready.
   if (programme.status === "INVITING") await db.eventProgramme.updateMany({ where: { id: programme.id, status: "INVITING" }, data: { status: "PREPARING", updatedById: req.user!.id } });
-  await audit(req, "EVENT_PROGRAMME_CONTRACT_UNDO", "EVENT_PROGRAMME", { sponsor: sponsor.name, signedOn: dayOf(sponsor.signedOn), sha256: sponsor.contractSha256 }, null, programme.id);
+  await audit(req, "EVENT_PROGRAMME_CONTRACT_UNDO", "EVENT_PROGRAMME", { sponsor: sponsor.name, signedOn: dayOf(sponsor.signedOn), number: numberOf(sponsor.contractFile), sha256: sponsor.contractSha256 }, null, programme.id);
   return res.json({ ok: true });
 }));
 

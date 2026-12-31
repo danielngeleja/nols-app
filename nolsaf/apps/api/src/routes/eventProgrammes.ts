@@ -24,7 +24,7 @@ import { asyncHandler } from "../middleware/errorHandler.js";
 import { type AuthedRequest, blockImpersonated, requireAuth, requireRole } from "../middleware/auth.js";
 import { limitSalesAdminRead, limitSalesAdminWrite } from "../middleware/rateLimit.js";
 import { partnerIdFor, requireActivePartnerContract, requireWorkspaceAccess, type SalesAuthedRequest } from "../middleware/salesWorkspace.js";
-import { type Deal, dealMoney, dealsOf } from "../lib/eventDeals.js";
+import { type Deal, dealMoney, dealsOf, numberOf, pdfOf } from "../lib/eventDeals.js";
 import { sellChecks } from "../lib/eventProgrammeSell.js";
 import { audit, auditOrThrow } from "../lib/audit.js";
 import { rateLimitWithRedis } from "../lib/redisRateLimitStore.js";
@@ -185,7 +185,7 @@ adminRouter.get("/programmes/:key", adminRead, whenReady(null, async (req, res) 
     programme: { key: programme.publicKey, title: programme.title, status: programme.status, settings, invitedAt: programme.invitedAt, sellingAt: programme.sellingAt ?? null, joinBy: dayOf(programme.joinBy) },
     event: { key: event.publicKey, name: event.name, dates: eventDaysInWords(event), where: placesInWords(places), over: eventEnded(event) },
     cities: cities.map((p) => ({ slug: p.slug, region: p.region, venue: p.venue ?? null, radiusKm: p.radiusKm })),
-    sponsors: sponsors.map((s) => ({ name: s.name, role: s.role, provider: s.provider, signedOn: dayOf(s.signedOn), endsOn: dayOf(s.contractEndsOn), hasFile: Boolean(s.contractFile) })),
+    sponsors: sponsors.map((s) => ({ name: s.name, role: s.role, provider: s.provider, signedOn: dayOf(s.signedOn), endsOn: dayOf(s.contractEndsOn), contract: numberOf(s.contractFile), hasFile: Boolean(pdfOf(s.contractFile)) })),
     firstDay: dayOf(event.startsOn), lastDay: dayOf(event.endsOn),
     checks: joinChecks({ event, title: programme.title, settings, joinBy: programme.joinBy, sponsors: sponsors as SignedSponsor[] }),
     joining: joinOpen(programme),

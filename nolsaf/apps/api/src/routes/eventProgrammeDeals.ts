@@ -7,7 +7,7 @@
  *   POST   /programmes/:key/deals                      { role?, name?, cash, goods, goodsWhat, logo, steps, anyway? }
  *   PUT    /programmes/:key/deals/:ref                 the same, with { reason } once it is signed
  *   DELETE /programmes/:key/deals/:ref                 one that never signed
- *   POST   /programmes/:key/deals/:ref/contract        a sponsor without duties signed: { signedOn } and the PDF
+ *   POST   /programmes/:key/deals/:ref/contract        a sponsor without duties signed: { number, signedOn }
  *   GET    /programmes/:key/deals/:ref/contract        DELETE: recorded by mistake
  *   POST   /programmes/:key/deals/:ref/end             { reason } it left
  *   GET    /programmes/:key/deals/:ref/report          what it paid and what it got, with a ticket to seal it
@@ -30,7 +30,7 @@ import { blockImpersonated, requireAuth, requireRole } from "../middleware/auth.
 import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
 import { limitSalesAdminRead, limitSalesAdminWrite } from "../middleware/rateLimit.js";
 import { audit, auditOrThrow } from "../lib/audit.js";
-import { type Deal, communityOf, dealMoney, dealsOf, isSponsorLogo, referenceKeyOf } from "../lib/eventDeals.js";
+import { type Deal, communityOf, contractNumber, dealMoney, dealsOf, isSponsorLogo, keptNumber, pdfOf, referenceKeyOf } from "../lib/eventDeals.js";
 import { RANKS, SPONSOR_ROLES, rivalOf, settingsOf } from "../lib/eventProgramme.js";
 import { dateOf, dayOf } from "../lib/eventProgrammeJoin.js";
 import { sponsorReport } from "../lib/eventProgrammeResult.js";
@@ -174,20 +174,20 @@ router.delete("/programmes/:key/deals/:ref", ...money, ready(async (req, res) =>
   return res.json({ ok: true });
 }));
 
-router.post("/programmes/:key/deals/:ref/contract", ...money, readPdf, ready(async (req, res) => {
-  const body = z.object({ signedOn: isDay }).strict().safeParse(req.body ?? {});
+router.post("/programmes/:key/deals/:ref/contract", ...money, ready(async (req, res) => {
+  const body = z.object({ number: contractNumber, signedOn: isDay }).strict().safeParse(req.body ?? {});
+  if (!body.success && body.error.issues[0]?.path[0] === "number") throw refuse(400, "Write the contract number as it stands on the contract.");
   if (!body.success || body.data.signedOn > todayEat()) throw refuse(400, "Give the day it was signed. It cannot be in the future.");
-  const { file, sha } = paper(req.file?.buffer, "the signed contract"), { programme, deal } = await dealAt(req);
+  const { programme, deal } = await dealAt(req);
   if (deal.role) throw refuse(409, "Record a partner's contract on the partner.");
   if (deal.signedOn || deal.ended) throw refuse(409, CHANGED);
-  const stored = await storeProgrammeContract({ programmeKey: programme.publicKey, sha256: sha, pdf: file });
-  const saved = await db.eventProgrammeDeal.updateMany({ where: { id: deal.id, signedOn: null, endedAt: null }, data: { signedOn: dateOf(body.data.signedOn), contractFile: stored, contractSha256: sha, signedById: req.user!.id } });
+  const saved = await db.eventProgrammeDeal.updateMany({ where: { id: deal.id, signedOn: null, endedAt: null }, data: { signedOn: dateOf(body.data.signedOn), contractFile: keptNumber(body.data.number), contractSha256: null, signedById: req.user!.id } });
   if (!saved.count) throw refuse(409, CHANGED);
-  await audit(req, "EVENT_PROGRAMME_CONTRACT", "EVENT_PROGRAMME", null, { sponsor: deal.name, signedOn: body.data.signedOn, sha256: sha }, programme.id);
+  await audit(req, "EVENT_PROGRAMME_CONTRACT", "EVENT_PROGRAMME", null, { sponsor: deal.name, number: body.data.number, signedOn: body.data.signedOn }, programme.id);
   return res.json({ ok: true });
 }));
 router.get("/programmes/:key/deals/:ref/contract", ...money, ready(async (req, res) => {
-  const { programme, deal } = await dealAt(req), row = deal.role ? null : await db.eventProgrammeDeal.findUnique({ where: { id: deal.id } }), url = row?.contractFile ? await programmeContractUrl(row.contractFile) : null;
+  const { programme, deal } = await dealAt(req), row = deal.role ? null : await db.eventProgrammeDeal.findUnique({ where: { id: deal.id } }), file = pdfOf(row?.contractFile), url = file ? await programmeContractUrl(file) : null;
   if (!url) throw refuse(404, "No file is kept for this contract.");
   await audit(req, "EVENT_PROGRAMME_CONTRACT_READ", "EVENT_PROGRAMME", null, { sponsor: deal.name }, programme.id);
   return res.json({ url });
@@ -199,7 +199,7 @@ router.delete("/programmes/:key/deals/:ref/contract", ...money, ready(async (req
     if (deal.role || !deal.signedOn || deal.ended) throw refuse(409, CHANGED);
     if (deal.received) throw refuse(409, "This sponsor has paid on the contract. It can no longer be taken back.");
     await tx.eventProgrammeDeal.update({ where: { id: deal.id }, data: { signedOn: null, contractFile: null, contractSha256: null, signedById: null } });
-    await auditOrThrow(tx, req, "EVENT_PROGRAMME_CONTRACT_UNDO", "EVENT_PROGRAMME", { sponsor: deal.name, signedOn: deal.signedOn }, null, programme.id);
+    await auditOrThrow(tx, req, "EVENT_PROGRAMME_CONTRACT_UNDO", "EVENT_PROGRAMME", { sponsor: deal.name, signedOn: deal.signedOn, number: deal.contract }, null, programme.id);
   });
   return res.json({ ok: true });
 }));

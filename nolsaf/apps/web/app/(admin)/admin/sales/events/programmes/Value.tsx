@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
-import { Award, Check, CircleAlert, FileSignature, FileText, Gift, ImagePlus, Loader2, LogOut, PencilLine, Plus, Printer, Trash2, Undo2, Upload, X } from "lucide-react";
+import { Award, Check, CircleAlert, FileSignature, FileText, Gift, ImagePlus, Loader2, LogOut, PencilLine, Plus, Printer, Trash2, Undo2, X } from "lucide-react";
 import DatePickerField from "@/components/DatePickerField";
 import { Note, Waiting } from "@/components/admin/sales/SalesCard";
 import SalesDialog, { dialogField, dialogLabel, dialogPrimary, dialogSecondary } from "@/components/sales/SalesDialog";
@@ -15,7 +15,6 @@ import { useFinanceRetry } from "@/lib/useFinanceRetry";
 import { sealAndPrint } from "../results/printEventReport";
 import { RANK, RANKS, rankOf, type Deal, type Deals, type Rank, type Step } from "./deals";
 import { ROLE, addDays, eatDay, inWords, n, sameWords, tsh, type Programme, type Role } from "./model";
-import shared from "./programmes.module.css";
 import css from "./value.module.css";
 
 const message = (cause: any) => cause?.response?.data?.error || "That did not work. Please try again.";
@@ -96,8 +95,8 @@ export function DealForm({ data, url, ranks, role, partner, deal, onClose, onDon
 type Doing = { what: "arrived" | "undo"; step: Step } | { what: "sign" } | { what: "left" } | { what: "off" } | { what: "unsign" } | null;
 /** One sponsor opened: its payments on one line, and what can be done now. */
 function DealPopup({ deal, url, ranks, onEdit, onClose, onChanged }: { deal: Deal; url: string; ranks: Deals["ranks"]; onEdit: () => void; onClose: () => void; onChanged: (close?: boolean) => Promise<void> }) {
-  const [doing, setDoing] = useState<Doing>(null), [day, setDay] = useState(today()), [text, setText] = useState(""), [file, setFile] = useState<File | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), layer = useRef<HTMLDivElement>(null), { keep } = useFinanceRetry();
-  const start = (next: Doing) => { setDoing(next); setDay(today()); setText(""); setFile(null); setError(""); }, base = `${url}/deals/${deal.ref}`;
+  const [doing, setDoing] = useState<Doing>(null), [day, setDay] = useState(today()), [text, setText] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), layer = useRef<HTMLDivElement>(null), { keep } = useFinanceRetry();
+  const start = (next: Doing) => { setDoing(next); setDay(today()); setText(""); setError(""); }, base = `${url}/deals/${deal.ref}`;
   const run = async (work: () => Promise<unknown>, close = false) => { setBusy(true); setError(""); try { await work(); setDoing(null); await onChanged(close); } catch (cause) { if (!keep(cause, () => void run(work, close))) setError(message(cause)); } setBusy(false); };
   const print = () => run(async () => {
     const { data } = await apiClient.get<OneSponsor>(`${base}/report`);
@@ -126,12 +125,12 @@ function DealPopup({ deal, url, ranks, onEdit, onClose, onChanged }: { deal: Dea
       {deal.ended ? <p className={css.warn}><LogOut aria-hidden />Left on {inWords(deal.ended)}. Nothing more is expected.</p> : deal.rival ? <p className={css.warn}><CircleAlert aria-hidden />Works against {deal.rival}, a partner of this event.</p> : null}
 
       <section className={css.sign} data-signed={deal.signedOn ? "" : undefined}>
-        <div><i aria-hidden>{deal.signedOn ? <Check /> : <FileSignature />}</i><p><b>{deal.signedOn ? `Signed ${inWords(deal.signedOn)}` : "Not signed yet"}</b><small>{deal.signedOn ? (deal.ended ? "Guests no longer see the name" : "Guests can see the name") : deal.role ? "Record the contract on the partner" : "Guests do not see the name"}</small></p>
+        <div><i aria-hidden>{deal.signedOn ? <Check /> : <FileSignature />}</i><p><b>{deal.signedOn ? `Signed ${inWords(deal.signedOn)}` : "Not signed yet"}</b><small>{deal.signedOn && deal.contract ? `Contract ${deal.contract}. ` : ""}{deal.signedOn ? (deal.ended ? "Guests no longer see the name" : "Guests can see the name") : deal.role ? "Record the contract on the partner" : "Guests do not see the name"}</small></p>
           {doing || deal.role ? null : deal.signedOn ? <span className={css.acts}>{deal.hasFile ? <button type="button" onClick={() => void open()}><FileText aria-hidden />Contract</button> : null}{live && !deal.received ? <button type="button" data-bad="" onClick={() => start({ what: "unsign" })}><Undo2 aria-hidden />Mistake</button> : null}</span>
             : live ? <button type="button" className={dialogPrimary} onClick={() => start({ what: "sign" })}>They have signed</button> : null}</div>
         {doing?.what === "sign" ? <div className={css.ask}><div className={dialogLabel}>Signed on{picker}</div>
-          <label className={shared.file} data-has={file ? "" : undefined}><input type="file" accept="application/pdf" onChange={(e) => { const picked = e.target.files?.[0]; if (picked) { if (picked.type !== "application/pdf" || picked.size > 10_485_760) setError("Attach one PDF, up to 10 MB."); else { setFile(picked); setError(""); } } e.target.value = ""; }} />{file ? <FileText aria-hidden /> : <Upload aria-hidden />}<span><b>{file?.name ?? "Add the signed contract"}</b><small>PDF, up to 10 MB. Kept private</small></span></label>
-          {go("Record the contract", Boolean(file && day), () => { const body = new FormData(); body.append("signedOn", day); body.append("file", file!); return apiClient.post(`${base}/contract`, body); })}</div> : null}
+          <label className={`${dialogLabel} mt-3`}>Contract number<input data-field-focus="" value={text} maxLength={60} placeholder="As written on the contract" autoComplete="off" onChange={(e) => setText(e.target.value)} className={`${dialogField} h-10 uppercase placeholder:normal-case`} /></label>
+          {go("Record the contract", Boolean(text.trim().length > 2 && day), () => apiClient.post(`${base}/contract`, { number: text, signedOn: day }))}</div> : null}
         {doing?.what === "unsign" ? <div className={css.ask}><p>The name goes back to admins only.</p>{go("Take it back", true, () => apiClient.delete(`${base}/contract`))}</div> : null}
       </section>
 

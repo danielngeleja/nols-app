@@ -201,14 +201,16 @@ describe("a new account for the event", () => {
 
 describe("admin", () => {
   beforeEach(() => { h.user = ADMIN; });
-  const contract = (fields: any = {}, file = Buffer.from("%PDF-1.7 signed")) => { const r = request(app).post(`${BASE}/sponsors/BANK/contract`); for (const [k, v] of Object.entries({ signedOn: addDays(todayEat(), -2), endsOn: addDays(todayEat(), 600), ...fields })) r.field(k, v as string); return r.attach("file", file, "c.pdf"); };
+  const contract = (fields: any = {}) => request(app).post(`${BASE}/sponsors/BANK/contract`).send({ number: " crdb/2027/014 ", signedOn: addDays(todayEat(), -2), endsOn: addDays(todayEat(), 600), ...fields });
 
-  it("records a contract only with the finance code, a real PDF and sensible days", async () => {
+  it("records a contract only with the finance code, its number and sensible days", async () => {
     Object.assign(h.t.eventProgrammeSponsor[0], { signedOn: null, contractEndsOn: null }); h.t.eventProgramme[0].status = "INVITING";
     h.grant = false; expect((await contract()).status).toBe(403); h.grant = true;
-    expect((await contract({}, Buffer.from("hello"))).status).toBe(400);
+    expect((await contract({ number: "" })).body.error).toMatch(/contract number/); expect((await contract({ number: "s3://b/x" })).status).toBe(400);
     expect((await contract({ signedOn: addDays(todayEat(), 1) })).status).toBe(400);
-    expect((await contract()).status).toBe(200); expect(h.t.eventProgrammeSponsor[0].contractSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect((await contract()).status).toBe(200); expect(h.t.eventProgrammeSponsor[0].contractFile).toBe("no:CRDB/2027/014");
+    // A number is not a file: there is nothing to open.
+    expect((await request(app).get(`${BASE}/sponsors/BANK/contract`)).status).toBe(404);
     expect((await contract()).status).toBe(409);
     h.user = OWNER; expect((await contract()).status).toBe(403);
   });

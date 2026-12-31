@@ -4,6 +4,7 @@
  * finance recorded it with its bank reference. Goods are shown apart and are
  * never added to money. Nothing here names a sponsor before it has signed.
  */
+import { z } from "zod";
 import { RANKS, type ProgrammeSettings, type Rank, rivalOf, settingsOf } from "./eventProgramme.js";
 import { dayOf } from "./eventProgrammeJoin.js";
 import { salesFigures } from "./eventProgrammeSell.js";
@@ -32,9 +33,17 @@ export function isSponsorLogo(value: string, cloudName = process.env.CLOUDINARY_
   try { const url = new URL(value); return Boolean(cloudName) && url.protocol === "https:" && url.hostname === "res.cloudinary.com" && url.pathname.startsWith(`/${cloudName}/image/upload/`) && url.pathname.includes("/event-sponsors/"); } catch { return false; }
 }
 
+const NUMBER = "no:";
+/** What a contract is called on its first page: "CRDB/2027/014". The paper itself stays in NoLSAF's own files. */
+export const contractNumber = z.string().transform((v) => v.trim().replace(/\s+/g, " ").toUpperCase()).pipe(z.string().regex(/^[A-Z0-9][A-Z0-9 ./_-]{2,59}$/));
+/** Kept in contractFile. Contracts recorded before the number was asked for have the address of their PDF there. */
+export const keptNumber = (number: string) => `${NUMBER}${number}`;
+export const numberOf = (kept: string | null | undefined): string | null => (kept?.startsWith(NUMBER) ? kept.slice(NUMBER.length) : null);
+export const pdfOf = (kept: string | null | undefined): string | null => (kept && !numberOf(kept) ? kept : null);
+
 export type Step = { id: number; label: string; amount: number; dueOn: string; receivedOn: string | null; reference: string | null; late: boolean };
 export type Deal = {
-  id: number; role: string | null; name: string; provider: string | null; cash: number; goods: number; goodsWhat: string | null; logo: string | null; rank: Rank; signedOn: string | null; hasFile: boolean; ended: string | null;
+  id: number; role: string | null; name: string; provider: string | null; cash: number; goods: number; goodsWhat: string | null; logo: string | null; rank: Rank; signedOn: string | null; contract: string | null; hasFile: boolean; ended: string | null;
   rival: string | null; steps: Step[]; received: number; late: number;
 };
 
@@ -57,7 +66,7 @@ export async function dealsOf(db: Db, programmes: any[], today = todayEat()): Pr
         const lines = steps.filter((s) => s.dealId === d.id).map((s): Step => ({ id: s.id, label: s.label, amount: Number(s.amount), dueOn: dayOf(s.dueOn)!, receivedOn: dayOf(s.receivedOn), reference: s.reference, late: Boolean(signedOn && !ended && !s.receivedOn && dayOf(s.dueOn)! < today) }));
         const sum = (of: Step[]) => roundMoney(of.reduce((all, s) => all + s.amount, 0));
         return [{
-          id: d.id, role: d.role, name: partner?.name ?? d.name, provider: partner?.provider ?? null, cash, goods: Number(d.goods), goodsWhat: d.goodsWhat, logo: d.logoUrl, rank: rankOf(cash, ranks), signedOn, hasFile: Boolean(d.role ? partner?.contractFile : d.contractFile), ended,
+          id: d.id, role: d.role, name: partner?.name ?? d.name, provider: partner?.provider ?? null, cash, goods: Number(d.goods), goodsWhat: d.goodsWhat, logo: d.logoUrl, rank: rankOf(cash, ranks), signedOn, contract: numberOf(d.role ? partner?.contractFile : d.contractFile), hasFile: Boolean(pdfOf(d.role ? partner?.contractFile : d.contractFile)), ended,
           rival: d.role || ended ? null : rivalOf(d.name, signers), steps: lines, received: sum(lines.filter((s) => s.receivedOn)), late: sum(lines.filter((s) => s.late)),
         }];
       });

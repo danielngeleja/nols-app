@@ -51,7 +51,7 @@ const deal = (more = {}) => ({ name: "Azania Water", cash: 20_000_000, goods: 0,
 const add = (more = {}) => request(app).post(`${BASE}/deals`).send(deal(more));
 const list = async () => (await request(app).get(`${BASE}/deals`)).body;
 const file = (r: any) => r.attach("file", Buffer.from("%PDF-1.7 x"), { filename: "a.pdf", contentType: "application/pdf" });
-const sign = (ref: string) => file(request(app).post(`${BASE}/deals/${ref}/contract`).field("signedOn", today));
+const sign = (ref: string) => request(app).post(`${BASE}/deals/${ref}/contract`).send({ number: "AZ-14", signedOn: today });
 const paid = (ref: string, reference = "CRDB 7781") => request(app).post(`${BASE}/steps/${ref}/received`).send({ receivedOn: today, reference });
 const give = (more = {}) => { const r = request(app).post(`${BASE}/community/gifts`); for (const [k, v] of Object.entries({ source: "SHARE", organisation: "Dodoma Hospital", purpose: "Wheelchairs", amount: 500_000, givenOn: today, reference: "GV-1001", ...more })) r.field(k, v as any); return file(r); };
 
@@ -79,7 +79,8 @@ describe("what a sponsor pays", () => {
     const { ref } = (await add()).body; let page = await list();
     expect(page.money).toMatchObject({ promised: 0, talking: 20_000_000, received: 0, late: 0 });
     expect((await paid(page.deals[0].steps[0].ref)).body.error).toMatch(/contract/);
-    expect((await sign(ref)).status).toBe(200); page = await list();
+    expect((await request(app).post(`${BASE}/deals/${ref}/contract`).send({ signedOn: today })).body.error).toMatch(/contract number/);
+    expect((await sign(ref)).status).toBe(200); page = await list(); expect(page.deals[0]).toMatchObject({ contract: "AZ-14", hasFile: false });
     // The step that was due two days ago is late now that it is signed.
     expect(page.money).toMatchObject({ promised: 20_000_000, talking: 0, late: 10_000_000 }); expect(page.deals[0].rank).toBe("GOLD");
     const [late, next] = page.deals[0].steps;

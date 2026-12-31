@@ -51,7 +51,7 @@ export default function Sponsors({ data, onSave, onChanged }: { data: Programme;
 
   /** Saves the names. Asked from "They have signed", it goes on to the contract. */
   const save = async (role: Role, thenSign: boolean) => {
-    const mine = draft[role], s = saved(role), sponsor: Sponsor = { role, name: mine.name.trim(), provider: mine.provider || null, signedOn: null, endsOn: null, hasFile: false };
+    const mine = draft[role], s = saved(role), sponsor: Sponsor = { role, name: mine.name.trim(), provider: mine.provider || null, signedOn: null, endsOn: null, contract: null, hasFile: false };
     if (!s || s.name !== sponsor.name || (s.provider ?? null) !== sponsor.provider) {
       setBusy(`save${role}${thenSign}`);
       // Every other sponsor goes back exactly as it is kept, so a half-written name elsewhere is not saved with this one.
@@ -91,7 +91,7 @@ export default function Sponsors({ data, onSave, onChanged }: { data: Programme;
                   <Reach sponsor={s!} event={data.firstDay} until={needed(role)} />
                   {pays(role)}
                   <div className={css.acts}>
-                    {s!.hasFile ? <button type="button" disabled={Boolean(busy)} onClick={() => void read(role)}>{busy === `read${role}` ? <Loader2 className={pay.spin} aria-hidden /> : <FileText aria-hidden />}Open the contract</button> : <span><FileWarning aria-hidden />No file kept</span>}
+                    {s!.hasFile ? <button type="button" disabled={Boolean(busy)} onClick={() => void read(role)}>{busy === `read${role}` ? <Loader2 className={pay.spin} aria-hidden /> : <FileText aria-hidden />}Open the contract</button> : s!.contract ? <span><FileText aria-hidden />Contract {s!.contract}</span> : <span><FileWarning aria-hidden />No number</span>}
                     {canUndo ? <button type="button" data-bad="" onClick={() => setUndo(s!)}><Undo2 aria-hidden />Recorded by mistake</button> : null}
                   </div>
                 </>
