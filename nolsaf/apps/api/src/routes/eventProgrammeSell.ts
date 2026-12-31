@@ -30,6 +30,7 @@ import { audit, auditOrThrow } from "../lib/audit.js";
 import { EntryRefused, askedDay, ORDER_KEY, SHIRTS, callOff, entryDays, eventStayFor, newTicketCode, programmeOfStay, recordEntryRefund, returnEntry, runnerSchema, tellCalledOff } from "../lib/eventEntries.js";
 import { programmesOpen, settingsOf } from "../lib/eventProgramme.js";
 import { inWords } from "../lib/eventProgrammeJoin.js";
+import { eventStayDays } from "../lib/eventProgrammeMoney.js";
 import { backersOf } from "../lib/eventDeals.js";
 import { programmeForGuests, salesFigures, sellChecks } from "../lib/eventProgrammeSell.js";
 import { referenceUsed, USED_REFERENCE } from "../lib/moveGuards.js";
@@ -230,8 +231,8 @@ function validDates(stay: { checkIn: string; checkOut: string }) { const dates =
 const markAsk = z.object({ property: some(1, 2_147_483_647) });
 publicRouter.get("/mark", offerLimit, ready(async (req, res) => {
   const ask = markAsk.safeParse(req.query), found = ask.success ? await programmeOfStay(db, ask.data.property, { checkIn: todayEat(), checkOut: addDays(todayEat(), 730) }) : null;
-  const { slug, dates, title, fee, soldOut } = found ? { ...programmeForGuests({ ...found, sponsors: [] }, found.event), slug: found.event.slug, dates: eventDaysInWords(found.event) } : ({} as any);
-  return res.json({ event: found ? { slug, title, dates, fee, soldOut } : null });
+  const { slug, dates, title, fee, soldOut, nights } = found ? { ...programmeForGuests({ ...found, sponsors: [] }, found.event), slug: found.event.slug, dates: eventDaysInWords(found.event), nights: eventStayDays({ first: plainDay(found.row.firstNight)!, last: plainDay(found.row.lastNight)! }, todayEat()) } : ({} as any);
+  return res.json({ event: found ? { slug, title, dates, fee, soldOut, ...nights } : null });
 }, { event: null }));
 
 const plainDay = (at: Date | null) => (at ? new Date(at).toISOString().slice(0, 10) : null);

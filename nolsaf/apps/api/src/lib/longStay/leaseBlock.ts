@@ -137,6 +137,13 @@ export function termsForLine<T extends { monthlyRent: number; residencyRules?: {
   };
 }
 
+/** The lowest monthly rent among the unit types let by the month, or the home's one rent. */
+export function lowestMonthlyRent(listing: AddonLinesSource & { monthlyRent?: unknown }): number | null {
+  const base = Number(listing?.monthlyRent);
+  const rents = (addonLines(listing) ?? [{ monthlyRent: null }]).map((line) => line.monthlyRent ?? base).filter((rent) => Number.isFinite(rent) && rent > 0);
+  return rents.length ? Math.min(...rents) : null;
+}
+
 /** The room type a monthly add-on lets, as the lease names it (falls back to its code). */
 export function addonRoomLabel(roomsSpec: unknown, roomCode: string): string {
   const entry = roomsSpecEntries(roomsSpec).find((e: any) => effectiveRoomSelectionCode(e) === roomCode);

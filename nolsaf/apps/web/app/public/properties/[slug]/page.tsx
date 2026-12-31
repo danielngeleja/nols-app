@@ -36,6 +36,8 @@ import { useParams, useRouter } from "next/navigation";
 import { fetchAccountSession } from "@/lib/accountSession";
 import { captureShareToken, createShareLink } from "@/lib/propertyShareToken";
 import EventMark from "./EventMark";
+import { BookingDates, RoomChoices, StayTotal } from "./BookingCardParts";
+import bookingCss from "./booking-card.module.css";
 import { eventReturn, goBackFromProperty, propertyShareFallbackUrl } from "@/lib/propertyNavigation";
 import { readTrip } from "@/lib/stayTrip";
 import { rememberStay, toRecentStay } from "@/lib/recentStays";
@@ -90,7 +92,6 @@ import {
   Facebook,
   Twitter,
   Home,
-  ArrowUpDown,
   DoorOpen,
   Calendar,
   LogIn,
@@ -119,6 +120,7 @@ import DatePicker from "../../../../components/ui/DatePicker";
 
 import { PropertyVisualizationPreview } from "@/app/(owner)/owner/properties/add/_components/PropertyVisualizationPreview";
 import { discountedNightlyNet, roomDiscountPercent } from "@/lib/roomDiscount";
+import { tenantGallery } from "@/lib/monthlyPhotos";
 import { photoAreaLabel, photoAreaOrder, readPhotoAreas } from "@/lib/photoAreas";
 import "@/styles/photo-tour.css";
 import { parseFloorUses } from "@/app/(owner)/owner/properties/add/_components/floorUses";
@@ -1045,39 +1047,9 @@ function PropertyAvailabilityChecker({
     const canSortByPrice = pricedFree.length > 1;
     return (
       <div>
-        {/* One bordered date pair, split down the middle */}
-        <div className="relative grid grid-cols-2 rounded-xl border border-solid border-slate-300 bg-white">
-          <button
-            type="button"
-            onClick={() => {
-              setCheckInPickerOpen(true);
-              setCheckOutPickerOpen(false);
-            }}
-            className={`box-border min-w-0 rounded-l-xl border-0 px-3.5 py-2.5 text-left transition-colors hover:bg-slate-50 ${checkInPickerOpen ? "bg-slate-50 ring-2 ring-inset ring-[#02665e]" : "bg-transparent"}`}
-          >
-            <span className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500">Check-in</span>
-            <span className={`mt-0.5 block truncate text-[14px] ${checkIn ? "font-semibold text-slate-900" : "text-slate-400"}`}>
-              {checkIn ? shortDate(checkIn) : "Add date"}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (!checkIn) {
-                setCheckInPickerOpen(true);
-                return;
-              }
-              setCheckOutPickerOpen(true);
-              setCheckInPickerOpen(false);
-            }}
-            className={`box-border min-w-0 rounded-r-xl border-0 border-l border-solid border-slate-300 px-3.5 py-2.5 text-left transition-colors hover:bg-slate-50 ${checkOutPickerOpen ? "bg-slate-50 ring-2 ring-inset ring-[#02665e]" : "bg-transparent"}`}
-          >
-            <span className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-slate-500">Check-out</span>
-            <span className={`mt-0.5 block truncate text-[14px] ${checkOut ? "font-semibold text-slate-900" : "text-slate-400"}`}>
-              {checkOut ? shortDate(checkOut) : "Add date"}
-            </span>
-          </button>
-
+        <BookingDates checkIn={checkIn ? shortDate(checkIn) : ""} checkOut={checkOut ? shortDate(checkOut) : ""} nights={nights}
+          open={checkInPickerOpen ? "in" : checkOutPickerOpen ? "out" : null}
+          onOpen={(which) => { const out = which === "out" && Boolean(checkIn); setCheckInPickerOpen(!out); setCheckOutPickerOpen(out); }}>
           {checkInPickerOpen && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setCheckInPickerOpen(false)} />
@@ -1128,10 +1100,10 @@ function PropertyAvailabilityChecker({
               </div>
             </>
           )}
-        </div>
+        </BookingDates>
 
         {/* Live availability: skeleton while checking, then the room choice itself */}
-        <div className="mt-3" aria-live="polite">
+        <div className={bookingCss.answer} aria-live="polite">
           {error ? (
             <div className="flex items-start gap-2 rounded-xl border border-solid border-rose-200 bg-rose-50 px-3 py-2.5 text-[13px] text-rose-700">
               <AlertCircle className="mt-px h-4 w-4 flex-none" aria-hidden />
@@ -1169,7 +1141,6 @@ function PropertyAvailabilityChecker({
                       <Check className="h-3 w-3 text-emerald-700" strokeWidth={3} />
                     </span>
                     {rooms > 0 ? (entireUnit ? "Entire place available" : unitsListing ? `${rooms} unit${rooms === 1 ? "" : "s"} available` : `${rooms} room${rooms === 1 ? "" : "s"} available`) : "Available"}
-                    {nights > 0 && <span className="font-normal text-slate-500">· {nights} night{nights === 1 ? "" : "s"}</span>}
                   </p>
                   {loading && (
                     <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#02665e]">
@@ -1180,86 +1151,8 @@ function PropertyAvailabilityChecker({
                 </div>
 
                 {roomOptions.length > 0 && (
-                  <fieldset className="m-0 mt-3 min-w-0 border-0 p-0">
-                    <legend className="sr-only">{entireUnit ? "Choose the entire place" : unitsListing ? "Choose your unit" : "Choose your room"}</legend>
-                    <div className="mb-2 flex items-center justify-between gap-3">
-                      <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500" aria-hidden>{entireUnit ? "Choose the entire place" : unitsListing ? "Choose your unit" : "Choose your room"}</span>
-                      {canSortByPrice && (
-                        <button
-                          type="button"
-                          onClick={() => setPriceSort((s) => (s === "asc" ? "desc" : "asc"))}
-                          aria-label={priceSort === "asc" ? "Sorted by price, lowest first. Switch to highest first" : "Sorted by price, highest first. Switch to lowest first"}
-                          className="inline-flex items-center gap-1 rounded-md border-0 bg-transparent px-1.5 py-1 text-[12px] font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 [font-family:inherit]"
-                        >
-                          <ArrowUpDown className="h-3.5 w-3.5" aria-hidden />
-                          {priceSort === "asc" ? "Price: low to high" : "Price: high to low"}
-                        </button>
-                      )}
-                    </div>
-                    <div className="space-y-2" role="radiogroup">
-                      {roomOptions.map(({ code, label, detail, free, price }) => {
-                        const selected = selectedRoomCode === code;
-                        const soldOutType = free <= 0;
-                        const isLowest = !soldOutType && price != null && lowestPrice != null && price === lowestPrice;
-                        return (
-                          <button
-                            key={code}
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            disabled={soldOutType}
-                            onClick={() => onRoomTypeSelect?.(selected ? null : code)}
-                            className={`group box-border flex w-full items-center gap-3 rounded-xl border border-solid px-3.5 py-3 text-left transition [font-family:inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 ${
-                              selected
-                                ? "border-brand bg-brand-50 shadow-[inset_0_0_0_1px_#02665e]"
-                                : soldOutType
-                                  ? "cursor-not-allowed border-slate-100 bg-slate-50"
-                                  : "border-slate-200 bg-white hover:border-brand/40 hover:shadow-sm"
-                            }`}
-                          >
-                            <span
-                              className={`inline-flex h-5 w-5 flex-none items-center justify-center rounded-full border-2 border-solid transition ${
-                                selected ? "border-brand bg-brand" : soldOutType ? "border-slate-200 bg-slate-100" : "border-slate-300 bg-white group-hover:border-brand/60"
-                              }`}
-                              aria-hidden
-                            >
-                              {selected && <span className="h-2 w-2 rounded-full bg-white" />}
-                            </span>
-
-                            <span className="min-w-0 flex-1">
-                              <span className="flex min-w-0 items-center gap-2">
-                                <span className={`truncate text-[14px] font-semibold ${soldOutType ? "text-slate-400" : "text-slate-900"}`}>{label}</span>
-                                {isLowest && (
-                                  <span className="flex-none rounded-md bg-emerald-50 px-1.5 py-px text-[10.5px] font-bold uppercase tracking-[0.04em] text-emerald-700">
-                                    Lowest price
-                                  </span>
-                                )}
-                              </span>
-                              <span className="mt-0.5 block truncate text-[12px]">
-                                {detail ? <span className={soldOutType ? "text-slate-400" : "text-slate-500"}>{detail} · </span> : null}
-                                {soldOutType ? (
-                                  <span className="text-slate-400">Sold out for these dates</span>
-                                ) : free <= 3 ? (
-                                  <span className="font-semibold text-amber-700">{entireUnit ? "Available" : `Only ${free} left`}</span>
-                                ) : (
-                                  <span className="text-slate-500">{free} available</span>
-                                )}
-                              </span>
-                            </span>
-
-                            {price != null && (
-                              <span className="flex-none text-right leading-tight">
-                                <span className={`block text-[15px] font-bold tabular-nums ${soldOutType ? "text-slate-400" : selected ? "text-brand" : "text-slate-900"}`}>
-                                  <PriceDisplay amountTzs={price} showNote={false} />
-                                </span>
-                                <span className="block text-[11px] text-slate-500">per night</span>
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </fieldset>
+                  <RoomChoices title={entireUnit ? "Choose the entire place" : unitsListing ? "Choose your unit" : "Choose your room"} rooms={roomOptions} picked={selectedRoomCode} lowest={lowestPrice} entire={entireUnit}
+                    sort={canSortByPrice ? priceSort : null} onSort={() => setPriceSort((s) => (s === "asc" ? "desc" : "asc"))} onPick={(code) => onRoomTypeSelect?.(code)} />
                 )}
               </>
             ) : (
@@ -1278,12 +1171,7 @@ function PropertyAvailabilityChecker({
                 </button>
               </div>
             )
-          ) : (
-            <p className="m-0 flex items-center gap-2 text-[13px] text-slate-500">
-              <Calendar className="h-4 w-4 text-slate-400" aria-hidden />
-              Add your dates to see live availability.
-            </p>
-          )}
+          ) : null}
         </div>
       </div>
     );
@@ -2399,7 +2287,7 @@ export default function PublicPropertyDetailPage() {
     const collapsed = hasMore ? (boundary > 0 && !/\s/.test(raw[limit]) ? preview.slice(0, boundary) : preview.trimEnd()) + "…" : text;
     return { raw, text, hasMore, collapsed };
   }, [property?.description]);
-  const images = useMemo(() => {
+  const listingImages = useMemo(() => {
     const rawImages = Array.isArray(property?.images) ? property.images : [];
     const seen = new Set<string>();
     return rawImages
@@ -2413,6 +2301,14 @@ export default function PublicPropertyDetailPage() {
         return true;
       });
   }, [property?.images]);
+  // By the month, the photos of the home itself come first and the other homes' stay out.
+  const tenantPhotos = useMemo(() => {
+    if (!monthlyAddon) return { images: listingImages, areas: null };
+    const code = monthlyAddon.room?.code ?? null, spec: any[] = Array.isArray(property?.roomsSpec) ? property.roomsSpec : [];
+    const others = code ? spec.filter((room) => (room?.code ?? room?.roomCode ?? code) !== code).flatMap((room) => (Array.isArray(room?.roomImages) ? room.roomImages.map(String) : [])) : [];
+    return tenantGallery(listingImages, (monthlyAddon.residencyRules as any)?.monthlyPhotos, code, others);
+  }, [listingImages, monthlyAddon, property?.roomsSpec]);
+  const images = tenantPhotos.images;
   const hero = images[0] ?? null;
   const gallery = images.slice(0, 48);
   const hasMorePhotos = images.length > 3;
@@ -2529,7 +2425,7 @@ export default function PublicPropertyDetailPage() {
   }, [property, servicesObj]);
   // Default payment methods that should always be displayed
   const servicesByCategory = useMemo(() => {
-    const DEFAULT_PAYMENT_METHODS = ["Mobile money", "Cash", "Card", "Bank transfer"];
+    const DEFAULT_PAYMENT_METHODS = ["Mobile money", "Card", "Bank transfer"];
     const paymentModes = servicesArray
       .filter((s) => /^payment:\s*/i.test(s))
       .map((s) => s.replace(/^payment:\s*/i, "").trim())
@@ -2543,9 +2439,11 @@ export default function PublicPropertyDetailPage() {
     const freeCancellation = servicesArray.some((s) => s.toLowerCase() === "free cancellation");
     const groupStay = servicesArray.some((s) => s.toLowerCase() === "group stay");
     const nearby = servicesArray.filter((s) => /^near\s+/i.test(s));
-    const { amenities, included, available } = normalizeOwnerDeclaredServices(servicesObj, servicesArray, isLongStay);
-    return { paymentModes: finalPaymentModes, freeCancellation, groupStay, nearby, amenities, included, available };
-  }, [servicesArray, servicesObj, isLongStay]);
+    const { amenities, included, available } = normalizeOwnerDeclaredServices(servicesObj, servicesArray, property?.rentalMode === "LONG_STAY");
+    // Breakfast belongs to the price of a night, not to a tenant's rent.
+    const fits = (items: string[]) => (monthlyAddon ? items.filter((item) => !/^breakfast\b/i.test(item)) : items);
+    return { paymentModes: finalPaymentModes, freeCancellation, groupStay, nearby, amenities: fits(amenities), included: fits(included), available: fits(available) };
+  }, [servicesArray, servicesObj, property?.rentalMode, monthlyAddon]);
   /** Where the photo tour starts, or null while it is closed. It waits on a photo the guest chose. */
   const [tourStart, setTourStart] = useState<{ at: number; chosen: boolean } | null>(null);
   const [photoPortalReady, setPhotoPortalReady] = useState(false);
@@ -2569,14 +2467,14 @@ export default function PublicPropertyDetailPage() {
       const label = r?.bookingMode === "ENTIRE_UNIT" || /\broom$/i.test(type) ? type : `${type} room`;
       for (const u of imgs) {
         const i = indexOf.get(String(u || ""));
-        if (i === undefined || claimed.has(i)) continue;
+        if (i === undefined || claimed.has(i) || tenantPhotos.areas?.[String(u || "")]) continue;
         claimed.add(i);
         rooms.set(label, [...(rooms.get(label) || []), i]);
       }
     }
     // Areas the owner labelled (kitchen, bedroom, ...), in a fixed walk-through
     // order. Photos without an area stay together under "The property".
-    const areaOf = readPhotoAreas((property as any)?.photoAreas);
+    const areaOf = { ...readPhotoAreas((property as any)?.photoAreas), ...tenantPhotos.areas };
     const areas = new Map<string, number[]>();
     const propertyIdx: number[] = [];
     lightboxImages.forEach((u, i) => {
@@ -2592,7 +2490,7 @@ export default function PublicPropertyDetailPage() {
       ...(areaSections.length ? [...areaSections, unlabelled] : [unlabelled]),
       ...Array.from(rooms, ([label, idxs], n) => ({ key: `room-${n}`, label, idxs })),
     ].filter((sec) => sec.idxs.length > 0);
-  }, [lightboxImages, property]);
+  }, [lightboxImages, property, tenantPhotos.areas]);
   /** What each stop of the photo tour can say: the room's beds and price, or how many photos. */
   const photoChapters = photoSections.map((section) => {
     const room = section.key.startsWith("room-") && !isLongStay
@@ -2768,7 +2666,10 @@ export default function PublicPropertyDetailPage() {
                 </div>
               );
             })()}
-            {isLongStay ? null : <EventMark propertyId={property.id} />}
+            {isLongStay ? null : <EventMark propertyId={property.id} stay={selectedDates} onNights={(checkIn, checkOut) => {
+              handleBookingDatesChange(checkIn, checkOut);
+              document.getElementById("booking-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+            }} />}
           </header>
           <div className="z-10 col-start-1 row-start-2 mr-1 mt-3 flex flex-none items-center gap-2 self-start justify-self-end sm:col-start-auto sm:row-start-auto sm:m-0 sm:self-center">
             <button
@@ -3284,16 +3185,14 @@ export default function PublicPropertyDetailPage() {
               const selectedNightly = roomNightlyPrice(selectedRoomCode);
               const nightly = selectedNightly ?? finalBasePrice;
               return (
-                <div id="booking-card" className="stay-edge box-border scroll-mt-24 rounded-2xl border border-solid border-slate-200 bg-white px-4 py-5 sm:px-5 shadow-[0_18px_40px_-24px_rgba(2,40,36,0.35)]">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="text-[13px] text-slate-500">From</span>
-                    <span className="text-[24px] font-bold leading-none tracking-tight text-slate-900">
-                      <PriceDisplay amountTzs={finalBasePrice} noteClassName="text-xs font-normal text-slate-500 mt-0.5" />
-                    </span>
-                    <span className="text-[13px] text-slate-500">/ night</span>
-                  </div>
+                <div id="booking-card" className={`stay-edge scroll-mt-24 ${bookingCss.card}`}>
+                  <p className={bookingCss.price}>
+                    {selectedNightly == null ? <span>From</span> : null}
+                    <strong><PriceDisplay amountTzs={nightly} noteClassName="text-xs font-normal text-slate-500 mt-0.5" /></strong>
+                    <span>a night</span>
+                  </p>
 
-                  <div className="mt-4">
+                  <div>
                     <PropertyAvailabilityChecker
                       compact
                       propertyId={property.id}
@@ -3313,6 +3212,8 @@ export default function PublicPropertyDetailPage() {
                     />
                   </div>
 
+                  {hasDates && nights > 0 && selectedNightly != null ? <StayTotal nightly={selectedNightly} nights={nights} /> : null}
+
                   <button
                     type="button"
                     disabled={hasDates && !canRequestBooking && !checkFailed}
@@ -3326,26 +3227,14 @@ export default function PublicPropertyDetailPage() {
                       const params = bookingParams({ property: property.slug, checkIn: ci, checkOut: co, roomCode: selectedRoomCode });
                       router.push(`/public/booking/confirm?${params.toString()}`);
                     }}
-                    className={`${BUTTON_SOLID} mt-3 !h-11 w-full !text-[14.5px] ${checkingAvailability ? BUTTON_CHECKING : ""}`}
+                    className={`${BUTTON_SOLID} ${bookingCss.go} ${checkingAvailability ? BUTTON_CHECKING : ""}`}
                   >
                     {checkingAvailability ? <CheckingSpinner /> : null}
                     {bookingActionLabel}
                     {(!hasDates || canRequestBooking) && <ChevronRight className="h-4 w-4" aria-hidden />}
                   </button>
 
-                  {hasDates && nights > 0 && selectedNightly != null && (
-                    <div className="mt-4 border-0 border-t border-solid border-slate-100 pt-3 text-[13px]">
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="min-w-0"><span className="font-semibold text-slate-900">Base stay price</span><span className="mt-0.5 block text-[11.5px] text-slate-500"><PriceDisplay amountTzs={selectedNightly} showNote={false} /> × {nights} night{nights === 1 ? "" : "s"}</span></div>
-                        <span className="flex-none font-bold tabular-nums text-slate-900"><PriceDisplay amountTzs={selectedNightly * nights} showNote={false} /></span>
-                      </div>
-                    </div>
-                  )}
-
-                  <p className="m-0 mt-3 flex items-center justify-center gap-1.5 text-[12px] text-slate-500">
-                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
-                    Secure payment with NoLSAF-supported methods
-                  </p>
+                  <p className={bookingCss.safe}><ShieldCheck aria-hidden />Paid safely on NoLSAF</p>
 
                   {/* Phones and tablets: the booking card sits far down, so keep price and the next step one tap away */}
                   {typeof document !== "undefined" &&

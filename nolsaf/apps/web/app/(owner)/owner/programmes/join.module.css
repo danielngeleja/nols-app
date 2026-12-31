@@ -19,6 +19,5 @@
 .proof { max-width: 430px; margin-top: 14px; padding: 14px; border: 1px solid #cfe2dc; border-radius: 8px; background: #f7fbf9; } .proof p { margin: 0; color: #40564f; } .proof p b { color: #063f3a; font-weight: 600; }
 .end { padding-left: 44px; } .error { margin: 8px 0 0 44px; }
 .moved { display: flex; align-items: flex-start; gap: 9px; margin: 12px 0 0; padding: 10px 13px; border-radius: 7px; background: #fdf2ea; color: #8a4526; } .moved svg { flex: none; width: 17px; height: 17px; margin-top: 1px; } .moved b { font-weight: 600; }
-.leave { padding: 8px 6px; border: 0; background: none; color: #a03a26; font: inherit; font-weight: 600; cursor: pointer; } .leave:hover { text-decoration: underline; }
 .stop { display: inline-flex; min-height: 40px; align-items: center; justify-content: center; gap: 8px; padding: 8px 16px; border: 1px solid #a03a26; border-radius: 7px; background: #a03a26; color: #fff; font: inherit; font-weight: 600; cursor: pointer; } .stop:disabled { opacity: .6; cursor: default; } .stop svg { width: 16px; height: 16px; } .say { margin: 0; color: #40564f; line-height: 1.6; }
 @media (max-width: 640px) { .steps > li { gap: 0 11px; } .accounts label { flex: 1 1 100%; } .end { padding-left: 0; } .error { margin-left: 0; } .add, .proof { max-width: none; } }

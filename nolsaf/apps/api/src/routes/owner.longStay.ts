@@ -39,6 +39,8 @@ import { sanitizeText } from "../lib/sanitize.js";
 import { deleteVisitPhoto, uploadVisitPhoto } from "../lib/salesVisitPhotos.js";
 import { inspectionHistory } from "../lib/longStay/inspectionHistory.js";
 import { InspectionError, inspectionCurrent, isInspectionRef, inheritedAmenities, publicInspectionReport, requestInspection } from "../lib/longStay/inspection.js";
+import { isLongStayPropertyType } from "../lib/longStay/fees.js";
+import { listingPhotos } from "../lib/longStay/monthlyPhotos.js";
 import { addonEligibilityRefusal, addonRoomOptions, addonSaveSchema, addonSettingsSchema, addonView, saveAddon, submitAddon, turnOffAddon, updateAddonSettings, withdrawAddon } from "../lib/longStay/addon.js";
 import { ownerMonthlyHomes } from "../lib/longStay/ownerHomes.js";
 import { homeTermsSchema, saveHomeTerms } from "../lib/longStay/homeTerms.js";
@@ -46,7 +48,7 @@ import { cacheKeys, invalidateCache } from "../lib/performance.js";
 import { audit as writeAudit } from "../lib/audit.js";
 import { notifyAdmins, notifyOwner, notifyUser } from "../lib/notifications.js";
 import { LEASE_VERSION } from "../lib/longStay/lease.js";
-import { suppliedItems } from "../lib/longStay/furnishing.js";
+import { furnitureFacts, suppliedItems } from "../lib/longStay/furnishing.js";
 import { sampleLeaseText } from "../lib/longStay/leasePreview.js";
 import { rawLivingRulesFor } from "../lib/longStay/offerService.js";
 import { requireOwnerStrongSession } from "../lib/ownerMfaPolicy.js";
@@ -140,7 +142,7 @@ async function ownListing(req: AuthedRequest, res: Response) {
   }
   const property = await prisma.property.findFirst({
     where: { nrmsBookingKey: key, ownerId: req.user!.id },
-    select: { id: true, ownerId: true, type: true, status: true, rentalMode: true, roomsSpec: true, title: true, services: true, longStayListing: true },
+    select: { id: true, ownerId: true, type: true, status: true, rentalMode: true, roomsSpec: true, title: true, services: true, photos: true, photoAreas: true, longStayListing: true },
   });
   if (!property) res.status(404).json({ error: "Not found" });
   return property;
@@ -151,7 +153,7 @@ function changeAddon<T>(id: number, ownerId: number, apply: (tx: any, current: a
   return prisma.$transaction(async tx => {
     await lockPropertyCalendar(tx, id);
     const current = await tx.property.findFirst({ where: { id, ownerId },
-      select: { id: true, ownerId: true, type: true, status: true, rentalMode: true, roomsSpec: true, title: true, services: true, longStayListing: true } });
+      select: { id: true, ownerId: true, type: true, status: true, rentalMode: true, roomsSpec: true, title: true, services: true, photos: true, photoAreas: true, longStayListing: true } });
     if (!current) throw new LongStayListingError("Not found", 404);
     return apply(tx, current);
   });
@@ -303,13 +305,17 @@ router.get("/addon/:key", asyncHandler(async (req: AuthedRequest, res: Response)
   const property = await ownListing(req, res);
   if (!property) return;
   res.setHeader("Cache-Control", "no-store");
+  const pictures = listingPhotos(property);
   return res.json({
     eligibility: await addonEligibilityRefusal(prisma, property, req.user!.id),
     ...(req.query.inspection === "1" ? {
       inspection: (await publicInspectionReport(prisma, property.id, todayInEat())).report,
     } : {}),
+    homeType: isLongStayPropertyType(property.type),
     amenityGroups: MONTHLY_AMENITIES,
-    rooms: addonRoomOptions(property.roomsSpec).map(room => ({ ...room, inherited: inheritedAmenities(property, room.code), supplied: suppliedItems(property.roomsSpec, "FURNISHED", room.code) })),
+    rooms: addonRoomOptions(property.roomsSpec).map(room => ({ ...room, furniture: furnitureFacts(property.roomsSpec, room.code), inherited: inheritedAmenities(property, room.code), supplied: suppliedItems(property.roomsSpec, "FURNISHED", room.code), photos: pictures.rooms.find(item => item.code === room.code)?.photos ?? [] })),
+    // The listing's other photos, to show a tenant what the homes share.
+    sharedPhotos: pictures.shared,
     addon: addonView(property.longStayListing),
     // The add-on's own living rules (never the nightly guests' house rules), as the lease uses them.
     houseRules: rawLivingRulesFor({ kind: "ADDON", residencyRules: property.longStayListing?.residencyRules }, property.services),

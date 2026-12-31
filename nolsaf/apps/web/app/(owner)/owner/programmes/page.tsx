@@ -8,21 +8,28 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Image from "next/image";
-import { BedDouble, CalendarClock, Check, FileText, HandHeart, Hotel, Loader2, MapPin, PartyPopper, Pencil, X } from "lucide-react";
+import { FileText, HandHeart, Hotel, Loader2, MapPin, PartyPopper, Pencil, X } from "lucide-react";
 import PageProblem from "@/components/ui/PageProblem";
 import pay from "@/components/owner-payouts/owner-payouts.module.css";
 import apiClient from "@/lib/apiClient";
-import { dayWords, howFar, keeps, roomWords, shillings, type HostPlace, type OwnerProgramme } from "@/lib/programmes";
-import Agreed from "./Agreed";
+import { dayWords, howFar, type HostPlace, type OwnerProgramme } from "@/lib/programmes";
 import Asks from "./Asks";
 import Benefits from "./Benefits";
 import { Percents, Receive, Rooms } from "./Give";
+import Hosted from "./Hosted";
 import Join from "./Join";
 import Joined from "./Joined";
+import pass from "./hosted.module.css";
 import css from "./programmes.module.css";
 
 const changed = () => window.dispatchEvent(new Event("nols:programmes-changed"));
 const Named = ({ place, children }: { place: HostPlace; children: ReactNode }) => <section className={css.place} aria-label={place.title}><div className={css.name}><i aria-hidden>{place.photo ? <Image src={place.photo} alt="" fill sizes="96px" unoptimized /> : <Hotel />}</i><div><h2>{place.title}</h2><p><MapPin aria-hidden />{howFar(place)}</p></div></div><div className={css.body}>{children}</div></section>;
+
+/** The day of the event, as a leaf of the calendar. */
+function Leaf({ dates }: { dates: string }) {
+  const day = dates.match(/\d{1,2}/)?.[0], month = dates.match(/[A-Z][a-z]{2,}/)?.[0];
+  return <i className={css.leaf} aria-hidden>{day && month ? <><span>{month.slice(0, 3)}</span><b>{day}</b></> : <PartyPopper />}</i>;
+}
 
 /** A place whose terms are ready: read them, join, or say no. */
 function ReadyPlace({ programme, place, onSaved }: { programme: OwnerProgramme; place: HostPlace; onSaved: () => Promise<void> }) {
@@ -32,19 +39,27 @@ function ReadyPlace({ programme, place, onSaved }: { programme: OwnerProgramme; 
     setBusy(true); setError("");
     try { await apiClient.put(url, { answer: "DECLINED" }); await done(); } catch (cause: any) { setError(cause?.response?.data?.error || "Your answer was not saved. Try again."); } finally { setBusy(false); }
   };
+  const answer = (
+    <div className={css.act}>
+      <button type="button" className={pay.go} onClick={() => setOpen(true)}><FileText aria-hidden />Read the terms and join</button>
+      <button type="button" className={pay.ghost} disabled={busy} onClick={() => void decline()}>{busy ? <Loader2 className={pay.spin} aria-hidden /> : null}Not this time</button>
+      {error ? <p role="alert" className={css.bad}>{error}</p> : null}
+    </div>
+  );
+  if (!open && place.stage === "JOINED" && place.joined) return <Joined programme={programme} place={place} joined={place.joined} onChange={programme.joinBy ? () => setOpen(true) : undefined} onLeft={done} />;
+  if (!open && place.stage === "JOIN" && place.answer?.state === "INTERESTED") return (
+    <Hosted place={place} state="Waiting for your answer" ask rooms={place.answer.rooms ?? place.asked} percent={place.answer.percent} trail={[
+      { title: "You said yes", note: "It does not bind you", at: "done" },
+      { title: "The terms are ready", note: programme.joinBy ? `Accept by ${dayWords(programme.joinBy)}` : "Accept or refuse them", at: "now" },
+      { title: "Guests come", note: programme.dates, at: "next" },
+    ]}>{answer}</Hosted>
+  );
   return (
     <Named place={place}>
       {open ? <Join programme={programme} place={place} onClose={() => setOpen(false)} onDone={done} />
-        : place.stage === "JOINED" && place.joined ? <Joined programme={programme} place={place} joined={place.joined} onChange={programme.joinBy ? () => setOpen(true) : undefined} onLeft={done} />
         : place.stage === "REMOVED" ? <div className={css.said} data-no><i aria-hidden><X /></i><p><b>NoLSAF took this place out of the event.</b> The reason is in your notifications. This place is paid to your usual account.</p></div>
         : no ? <div className={css.said} data-no><i aria-hidden><X /></i><p><b>Not this time</b></p><button type="button" className={pay.ghost} onClick={() => setOpen(true)}>Join after all</button></div>
-        : (
-          <div className={css.act}>
-            <button type="button" className={pay.go} onClick={() => setOpen(true)}><FileText aria-hidden />Read the terms and join</button>
-            <button type="button" className={pay.ghost} disabled={busy} onClick={() => void decline()}>{busy ? <Loader2 className={pay.spin} aria-hidden /> : null}Not this time</button>
-            {error ? <p role="alert" className={css.bad}>{error}</p> : null}
-          </div>
-        )}
+        : answer}
     </Named>
   );
 }
@@ -62,19 +77,17 @@ function Place({ programme, place, onSaved }: { programme: OwnerProgramme; place
       await onSaved(); setReview(false); setOpen(false); changed();
     } catch (cause: any) { setError(cause?.response?.data?.error || "Your answer was not saved. Try again."); } finally { setBusy(""); }
   };
+  if (!open && answer?.state === "INTERESTED") return (
+    <Hosted place={place} state="You want to host" rooms={answer.rooms ?? least} percent={answer.percent} trail={[
+      { title: "You said yes", note: "It does not bind you", at: "done" },
+      { title: "We send the terms", note: "You accept or refuse", at: "now" },
+      { title: "Guests come", note: programme.dates, at: "next" },
+    ]}><div className={css.act}><button type="button" className={answer.percent == null ? pay.go : pass.link} onClick={() => setOpen(true)}>{answer.percent == null ? "Choose your percent" : "Change"}</button></div></Hosted>
+  );
   return (
     <Named place={place}>
       {!open && answer ? (
-        answer.state === "DECLINED" ? (
           <div className={css.said} data-no role="status"><i aria-hidden><X /></i><p><b>Not this time</b><small>You can still change your mind.</small></p><button type="button" className={pay.ghost} onClick={() => setOpen(true)}><Pencil aria-hidden />Change</button></div>
-        ) : (
-          <Agreed points={[
-            { mark: <Check />, title: "You want to host", note: "Not final yet" },
-            { mark: <BedDouble />, title: roomWords(answer.rooms ?? 0), note: place.rooms ? `kept, of ${place.rooms}` : "kept for guests" },
-            answer.percent == null ? { mark: "%", title: "Percent not chosen", note: "Press Change to choose it", open: true } : { mark: `${answer.percent}%`, title: place.price ? `${shillings(keeps(place.price, answer.percent))} a night` : "What you give", note: place.price ? "is what you receive" : "from event stays" },
-            { mark: <FileText />, title: "Terms come next", note: "You read them, then decide", next: true },
-          ]}><button type="button" className={pay.ghost} onClick={() => setOpen(true)}><Pencil aria-hidden />Change</button></Agreed>
-        )
       ) : (
         <div className={css.ask}>
           <div><span>Rooms you could keep</span><Rooms value={rooms} least={least} most={most} all={place.rooms} onChange={setRooms} /></div>
@@ -107,16 +120,26 @@ export default function HostAnEventPage() {
     <div className="w-full pb-6"><div className={css.stack}>
       {!programmes ? <div className={pay.card}><div className={pay.wait} role="status" aria-label="Loading"><i /><i /><i /></div></div>
         : !programmes.length ? <div className={pay.card}><div className={css.none}><i aria-hidden><PartyPopper size={21} /></i><b>No event near your places now</b><span>We tell you here when one needs hosts.</span></div></div>
-        : programmes.map((programme) => { const terms = programme.places.some((p) => p.stage !== "ASK"), all = programme.places.every((p) => p.stage === "JOINED"), count = programme.places.length, told = programme.places.filter((p) => p.answer).length; return (
+        : programmes.map((programme) => {
+          const { places, joinBy } = programme, terms = places.some((p) => p.stage !== "ASK"), open = joinBy && places.some((p) => p.stage !== "JOINED"), told = places.filter((p) => p.answer).length;
+          // A sponsor can be both the bank and the wallet; its name is said once.
+          const with_ = [...new Set(programme.sponsors.map((s) => s.name))], where = [...new Set(places.map((p) => p.region))].join(", ");
+          return (
           <article key={programme.key} className={pay.card}>
-            <header className={css.head}><div><h1>Host {programme.title}</h1><p>{[...new Set(programme.places.map((p) => p.region))].join(", ")}, {programme.dates}{programme.sponsors.length ? `, with ${programme.sponsors.map((s) => s.name).join(" and ")}` : ""}</p></div>{terms ? null : <p className={css.told} data-all={told === count || undefined}><b>{told} of {count}</b>{count === 1 ? "place" : "places"} answered</p>}</header>
-            <ol className={css.way} aria-label="What happens after your answer">
-              <li data-done={terms || undefined} data-now={!terms || undefined}><i aria-hidden>{terms ? <Check /> : <HandHeart />}</i><b>You say yes</b>It does not bind you</li>
-              <li data-done={all || undefined} data-now={(terms && !all) || undefined}><i aria-hidden>{all ? <Check /> : <FileText />}</i><b>{terms ? "You accept the terms" : "We send the terms"}</b>{all ? "All your places are in" : terms ? "Or refuse them" : "You accept or refuse"}</li>
-              <li data-now={all || undefined}><i aria-hidden><PartyPopper /></i><b>Guests come</b>Stay and entry together</li>
-            </ol>
-            {programme.joinBy && !all ? <p className={css.until}><CalendarClock aria-hidden />You can join until <b>{dayWords(programme.joinBy)}</b></p> : null}
-            {programme.places.map((place) => place.stage === "ASK" ? <Place key={place.ref} programme={programme} place={place} onSaved={load} /> : <ReadyPlace key={place.ref} programme={programme} place={place} onSaved={load} />)}
+            <header className={css.head}>
+              <Leaf dates={programme.dates} />
+              <div><h1>Host {programme.title}</h1><p>{where}, {programme.dates}{with_.length ? `, with ${with_.join(" and ")}` : ""}</p></div>
+              {open ? <p className={css.until}>You can join until<b>{dayWords(joinBy)}</b></p> : terms ? null : <p className={css.told} data-all={told === places.length || undefined}><b>{told} of {places.length}</b>{places.length === 1 ? "place" : "places"} answered</p>}
+            </header>
+            {/* Once a place has said yes, it carries its own line. */}
+            {places.every((p) => p.stage === "ASK" && p.answer?.state !== "INTERESTED") ? (
+              <ol className={css.way} aria-label="What happens after your answer">
+                <li data-now><i aria-hidden><HandHeart /></i><b>You say yes</b>It does not bind you</li>
+                <li><i aria-hidden><FileText /></i><b>We send the terms</b>You accept or refuse</li>
+                <li><i aria-hidden><PartyPopper /></i><b>Guests come</b>Stay and entry together</li>
+              </ol>
+            ) : null}
+            <div className={css.places}>{programme.places.map((place) => place.stage === "ASK" ? <Place key={place.ref} programme={programme} place={place} onSaved={load} /> : <ReadyPlace key={place.ref} programme={programme} place={place} onSaved={load} />)}</div>
             {terms ? null : <section className={css.terms}><h2>What we ask from you</h2><Asks programme={programme} />{programme.levels.length > 1 ? <p>Places that give the highest percent are shown first, if guests rate them well.</p> : null}</section>}
           </article>
         ); })}

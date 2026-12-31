@@ -18,6 +18,11 @@ export function eventNightsIn(stay: { checkIn: string; checkOut: string }, event
   return Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000));
 }
 
+/** The stay to offer for the event: every night of it that is still to come, leaving the morning after the last. */
+export function eventStayDays(event: { first: string; last: string }, today: string): { checkIn: string; checkOut: string } {
+  return { checkIn: event.first > today ? event.first : today, checkOut: addDays(event.last, 1) };
+}
+
 /** The price the owner promised for this room, or null when the room was not in the terms. Named as roomPrices() names it. */
 export function promisedPrice(prices: unknown, room: any | null, index = -1): number | null {
   const list = Array.isArray(prices) ? prices : typeof prices === "string" ? (() => { try { return JSON.parse(prices); } catch { return []; } })() : [];

@@ -13,7 +13,7 @@ import { effectiveRoomSelectionCode, roomsSpecEntries, roomTypeNameFor } from ".
 import { furnishingInventoryRefusal } from "./furnishing.js";
 export { furnishingInventoryRefusal };
 import { AVAILABILITY_BLOCKING_BOOKING_STATUSES } from "../bookingStatus.js";
-import { longStayUnitPhotoRefusal } from "../photoAreas.js";
+import { PHOTO_AREAS, longStayUnitPhotoRefusal } from "../photoAreas.js";
 import { z } from "zod";
 import {
   computeLongStayQuote,
@@ -99,7 +99,7 @@ export async function assistedLongStayDraftRefusal(db: any, propertyId: number |
 export const MONTHLY_AMENITIES = {
   "Water and power": ["Running water", "Water tank", "Borehole", "Own water meter", "Own LUKU meter", "Backup generator", "Solar power", "Fibre internet ready"],
   "Kitchen and dining": ["Private kitchen", "Kitchenette", "Stove", "Oven", "Refrigerator", "Freezer", "Microwave", "Kitchen cupboards", "Sink and worktop", "Dining table"],
-  "Living and storage": ["Sitting room", "Dining area", "Balcony", "Store room", "Laundry area", "Servant quarter (DSQ)", "Private entrance", "Garden or courtyard", "Beds and mattresses", "Sofa set", "Wardrobes", "Curtains", "Washing machine", "TV", "Air conditioning", "Ceiling fans", "Water heater", "Mosquito nets"],
+  "Living and storage": ["Sitting room", "Dining area", "Balcony", "Store room", "Laundry area", "Servant quarter (DSQ)", "Private entrance", "Garden or courtyard", "Beds and mattresses", "Sofa set", "Chairs", "Wardrobes", "Curtains", "Washing machine", "TV", "Air conditioning", "Ceiling fans", "Water heater", "Mosquito nets"],
   "Security": ["Gated compound", "CCTV", "Burglar bars", "Electric fence", "Alarm system"],
   "Access and services": ["All-weather road", "Near public transport", "Near shops", "Rubbish collection"],
 };
@@ -151,6 +151,12 @@ export const longStayTermsSchema = z.object({
       roomCode: z.string().trim().min(1).max(60).nullable(),
       items: z.array(z.string().refine(item => monthlyItems.has(item), "Choose a listed monthly amenity."))
         .min(1).max(monthlyItems.size).refine(items => new Set(items).size === items.length, "Choose each amenity once."),
+    }).strict()).max(20).optional(),
+    // Photos of the home let by the month, by what each shows (monthlyPhotos.ts).
+    monthlyPhotos: z.array(z.object({
+      roomCode: z.string().trim().min(1).max(60).nullable(),
+      photos: z.array(z.object({ url: z.string().url().max(2048), area: z.enum(PHOTO_AREAS) }).strict())
+        .min(1).max(20, "Add up to 20 photos for each home.").refine(photos => new Set(photos.map(photo => photo.url)).size === photos.length, "Add each photo once."),
     }).strict()).max(20).optional(),
     smokingPolicy: z.enum(["outside", "none", "allowed"]).nullable().optional(),
     overnightGuests: z.enum(["allowed", "limited", "none"]).nullable().optional(),

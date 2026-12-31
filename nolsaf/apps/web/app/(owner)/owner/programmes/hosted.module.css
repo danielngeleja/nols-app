@@ -1,0 +1,30 @@
+/* A host pass. Two parts, one dashed tear between them with a notch at each end; no other lines or boxes. */
+.pass { --edge: #c3dbd3; --stub: 270px; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) var(--stub); border: 1px solid var(--edge); border-radius: 12px; background: linear-gradient(90deg, #fff calc(100% - var(--stub)), #f1f8f5 0); }
+.pass::before, .pass::after { position: absolute; z-index: 1; right: calc(var(--stub) - 9px); width: 18px; height: 9px; border: 1px solid var(--edge); background: #fff; content: ""; } .pass::before { top: -1px; border-top: 0; border-radius: 0 0 9px 9px; } .pass::after { bottom: -1px; border-bottom: 0; border-radius: 9px 9px 0 0; }
+.main { display: grid; min-width: 0; align-content: space-between; gap: 22px; padding: 22px 28px 18px 22px; }
+
+.main header { display: flex; align-items: center; gap: 14px; min-width: 0; } .main header > div { flex: 1; min-width: 0; } .main h2 { margin: 0; color: #063f3a; font-size: 18px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; } .main header p { margin: 1px 0 0; color: #566b65; }
+.photo { position: relative; display: grid; width: 56px; height: 56px; flex: none; overflow: hidden; place-items: center; border-radius: 10px; background: #e6f1ed; color: #02665e; } .photo img { object-fit: cover; } .photo svg { width: 22px; height: 22px; }
+.main header .state { flex: none; align-self: flex-start; margin: 3px 0 0; color: #40564f; font-weight: 600; } .main header .state[data-sure] { color: #02665e; } .main header .state[data-ask] { color: #8a4526; }
+
+/* What happens, on one line: solid behind, dashed ahead. */
+.trail { display: flex; margin: 0; padding: 0; list-style: none; } .trail li { position: relative; display: grid; flex: 1 1 0; min-width: 0; align-content: start; padding: 25px 14px 0 0; color: #566b65; line-height: 1.45; } .trail li:last-child { flex: 0 1 auto; padding-right: 0; } .trail b { color: #063f3a; font-size: 14px; font-weight: 600; } .trail [data-at="next"] b { color: #40564f; }
+.trail i { position: absolute; z-index: 1; top: 0; left: 0; display: grid; box-sizing: border-box; width: 16px; height: 16px; place-items: center; border: 2px solid #9fc4b9; border-radius: 50%; background: #fff; } .trail svg { width: 10px; height: 10px; color: #fff; stroke-width: 4; } .trail [data-at="done"] i { border-color: #02665e; background: #02665e; } .trail [data-at="now"] i { border: 5px solid #02665e; box-shadow: 0 0 0 4px #dff2ec; }
+.trail li:not(:last-child)::before { position: absolute; top: 7px; right: 0; left: 16px; border-top: 2px dashed #b9d2ca; content: ""; } .trail li[data-at="done"]:not(:last-child)::before { border-top: 2px solid #02665e; }
+
+.acts > div { margin: 0; gap: 8px 22px; } .link { padding: 6px 0; border: 0; background: none; color: #02665e; font: inherit; font-weight: 600; cursor: pointer; } .link:hover { text-decoration: underline; } .link:disabled { opacity: .55; cursor: default; } .link[data-off] { margin-left: auto; color: #6b7f79; } .link[data-off]:hover { color: #a03a26; }
+
+.stub { display: grid; align-content: center; min-width: 0; padding: 22px 24px; border-left: 2px dashed #b9d2ca; } .stub p { margin: 0; color: #40564f; } .stub strong { display: block; color: #02564f; font-size: 27px; font-weight: 600; line-height: 1.3; letter-spacing: -.02em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.stub dl { display: flex; gap: 28px; margin: 16px 0 0; } .stub dt { color: #566b65; font-size: 12.5px; } .stub dd { margin: 0; color: #063f3a; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; } .stub dd small { color: #566b65; font-size: 13px; font-weight: 400; } .stub [data-open] dd { color: #8a4526; }
+
+/* On a phone the pass stands up: the tear runs across. */
+@media (max-width: 820px) {
+  .pass { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; background: #fff; } .pass::before, .pass::after { display: none; }
+  .main { gap: 18px; padding: 16px 16px 14px; } .main header { flex-wrap: wrap; } .main header .state { flex: 1 0 100%; margin: -4px 0 0; }
+  .stub { position: relative; grid-row: 2; padding: 16px; border-top: 2px dashed #b9d2ca; border-left: 0; border-radius: 0 0 11px 11px; background: #f1f8f5; } .stub::before, .stub::after { position: absolute; top: -10px; width: 9px; height: 18px; border: 1px solid var(--edge); background: #fff; content: ""; } .stub::before { left: -1px; border-left: 0; border-radius: 0 9px 9px 0; } .stub::after { right: -1px; border-right: 0; border-radius: 9px 0 0 9px; } .stub dl { margin-top: 10px; }
+}
+@media (max-width: 560px) {
+  .acts .link { flex: none; } .acts > div { gap: 6px 18px; }
+  .trail { display: grid; } .trail li { padding: 0 0 14px 28px; } .trail li:last-child { padding-bottom: 0; } .trail i { top: 2px; }
+  .trail li:not(:last-child)::before, .trail li[data-at="done"]:not(:last-child)::before { top: 18px; right: auto; bottom: -2px; left: 7px; border-top: 0; border-left: 2px dashed #b9d2ca; } .trail li[data-at="done"]:not(:last-child)::before { border-left-style: solid; border-left-color: #02665e; }
+}

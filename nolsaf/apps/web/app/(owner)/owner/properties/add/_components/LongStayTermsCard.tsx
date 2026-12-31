@@ -394,11 +394,13 @@ export type UnitRent = { code: string; label: string; rent: Num };
 const TOPICS = ["Rent", "Lease", "Discount", "Bills", "Deposit", "Home and rules", "You receive"];
 const RESULT = TOPICS.length - 1;
 
-export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle, units, live, occupancy, furnishingFromSetup = false }: {
+export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle, units, live, occupancy, furnishingFromSetup = false, nightlyToo = false }: {
   open: boolean; value: LongStayTermsDraft; onClose: () => void; onSave: (next: LongStayTermsDraft, rents: Record<string, number>) => void; subtitle?: string;
   units?: UnitRent[];
   occupancy?: ListingOccupancy;
   furnishingFromSetup?: boolean;
+  /** Nightly guests stay here too, so the home is never let empty. */
+  nightlyToo?: boolean;
   /** Editing terms that are already saved: Save waits for a real, complete change and reports back here. */
   live?: { saving: boolean; error: string; note: string; saveLabel: string; more?: React.ReactNode; occupancyChanged?: boolean };
 }) {
@@ -706,9 +708,9 @@ export function LongStayTermsDialog({ open, value, onClose, onSave, subtitle, un
                 info={<InfoList items={[
                   ["Furnished", "Ready to live in: a bed in every bedroom, seating, and a stove if there is a kitchen."],
                   ["Semi", "Only the beds and items you list are supplied."],
-                  ["Unfurnished", "Fixed fittings only. The tenant brings the rest."],
+                  nightlyToo ? ["Unfurnished", "Not possible: nightly guests stay here too."] : ["Unfurnished", "Fixed fittings only. The tenant brings the rest."],
                 ]} />}>
-                <Seg label="Furnishing" value={draft.furnished ?? ""} options={[["FURNISHED", "Furnished"], ["SEMI", "Semi"], ["UNFURNISHED", "Unfurnished"]]} onChange={(x) => set("furnished", x as LongStayTermsDraft["furnished"])} />
+                <Seg label="Furnishing" value={draft.furnished ?? ""} options={[["FURNISHED", "Furnished"], ["SEMI", "Semi"], ...(nightlyToo ? [] : [["UNFURNISHED", "Unfurnished"] as [string, string]])]} onChange={(x) => set("furnished", x as LongStayTermsDraft["furnished"])} />
               </Row>
             )}
             <Row label="Most people" missing={!occupancyDone} hint={occupancyHint}>

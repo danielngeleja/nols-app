@@ -122,6 +122,17 @@ export function furnishingInventoryRefusal(spec: unknown, furnishing: Furnishing
   return null;
 }
 
+/** What one room of the listing already has, so the owner's monthly window can say what is still missing. */
+export function furnitureFacts(spec: unknown, roomCode: string) {
+  const room = selectedRooms(spec, [roomCode])[0], items = room ? itemsOf(room, null) : [], bedrooms = bedroomsOf(room);
+  return {
+    whole: room?.bookingMode === "ENTIRE_UNIT",
+    kitchen: items.some(item => OWN_KITCHEN.has(item.toLowerCase())),
+    beds: bedrooms.every(hasBed) ? "ALL" as const : [room, ...bedrooms].some(hasBed) ? "SOME" as const : "NONE" as const,
+    has: Object.entries(MAIN_ITEMS).filter(([, match]) => items.some(item => match.test(item))).map(([key]) => key),
+  };
+}
+
 /** The beds, furniture and appliances one tenant receives, for the lease. */
 export function suppliedItems(spec: unknown, furnishing: string, roomCode?: string | null, extras?: MonthlyExtras): string[] {
   if (furnishing === "UNFURNISHED") return [];

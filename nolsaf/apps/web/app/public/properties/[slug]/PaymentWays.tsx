@@ -4,7 +4,7 @@
  * ways the lease allows (api lib/longStay/listing.ts). Which of the two stays private until the lease.
  */
 import Image from "next/image";
-import { Banknote, KeyRound, Landmark, PenLine, Wallet, type LucideIcon } from "lucide-react";
+import { KeyRound, Landmark, PenLine, Wallet, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import css from "./payment-ways.module.css";
 
@@ -17,7 +17,8 @@ function waysOf(mode: string): Way[] {
   const key = mode.toLowerCase().replace(/[^a-z]/g, "");
   if (key === "mobilemoney" || key === "momo") return MOBILE;
   if (key === "card" || key === "cards") return CARDS;
-  if (key === "cash") return [{ name: "Cash", Icon: Banknote }];
+  // Every booking is paid on NoLSAF, so cash is never offered, even where an owner once ticked it.
+  if (key.includes("cash")) return [];
   if (key === "banktransfer" || key === "bank") return BANKS;
   return [{ name: mode, Icon: Wallet }];
 }
@@ -31,7 +32,8 @@ function Ways({ ways, label }: { ways: Way[]; label?: string }) {
 }
 
 export default function PaymentWays({ modes, longStay = false, className = "", children }: { modes: string[]; longStay?: boolean; className?: string; children?: ReactNode }) {
-  const ways = [...new Map(modes.flatMap(waysOf).map((way) => [way.name, way])).values()];
+  const named = modes.flatMap(waysOf);
+  const ways = [...new Map((named.length ? named : [...MOBILE, ...CARDS, ...BANKS]).map((way) => [way.name, way])).values()];
   return (
     <section aria-label="How you pay" className={`stay-edge ${css.card} ${className}`}>
       <h2>How you pay</h2>

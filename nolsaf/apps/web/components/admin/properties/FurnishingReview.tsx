@@ -49,7 +49,7 @@ const GROUP_ICONS: Record<FeatureGroup, LucideIcon> = {
   Kitchen: CookingPot, "Rooms and spaces": DoorOpen, Fittings: Lamp, Bathroom: Bath, "Water, power and internet": Zap, Security: ShieldCheck, "Outside and around": MapPin, Other: Shapes,
 };
 /** Fixed fittings, sorted by what they are for. */
-function Features({ title, list }: { title: string; list: FeatureList }) {
+export function Features({ title, list }: { title: string; list: FeatureList }) {
   const total = list.reduce((sum, { items }) => sum + items.length, 0);
   return (
     <section className={css.features}>

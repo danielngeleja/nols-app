@@ -65,3 +65,11 @@ describe("the order of joined places", () => {
     expect(eventRooms(12, 12, 5)).toEqual({ left: 5, of: null });
   });
 });
+
+describe("the stay offered with the event", () => {
+  it("covers every night still to come and leaves the morning after", async () => {
+    const { eventStayDays } = await import("../lib/eventProgrammeMoney.js");
+    expect(eventStayDays({ first: "2027-02-06", last: "2027-02-07" }, "2027-01-01")).toEqual({ checkIn: "2027-02-06", checkOut: "2027-02-08" });
+    expect(eventStayDays({ first: "2027-02-05", last: "2027-02-07" }, "2027-02-06")).toEqual({ checkIn: "2027-02-06", checkOut: "2027-02-08" });
+  });
+});

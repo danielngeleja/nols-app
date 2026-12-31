@@ -12,6 +12,7 @@ import { plural } from "@/components/owner/lineDays";
 import shared from "@/components/owner/owner-stay.module.css";
 import board from "@/components/owner/room-board.module.css";
 import css from "@/components/owner/owner-properties.module.css";
+import { canRentMonthly } from "@/lib/monthlyHomeTypes";
 import MonthlyAddonDialog from "@/components/longStay/MonthlyAddonDialog";
 
 // Use same-origin calls + secure httpOnly cookie session.
@@ -313,7 +314,7 @@ export default function ApprovedProps() {
                     {property.slug && <Link href={`/public/properties/${property.slug}`} target="_blank" rel="noopener noreferrer"><ArrowUpRight aria-hidden />Public page</Link>}
                     <Link href={`/owner/properties/${ref}/sticker`}><QrCode aria-hidden />Booking sticker</Link>
                     {!isLongStay && <Link href={`/owner/properties/${ref}/events`}><PartyPopper aria-hidden />Hire for events</Link>}
-                    {!isLongStay && <button type="button" onClick={() => { setMoreFor(null); setMonthlyFor(property); }}><CalendarRange aria-hidden />{property.monthlyStatus ? `Monthly, ${property.monthlyStatus.toLowerCase().replace(/_/g, " ")}` : "Also rent monthly"}</button>}
+                    {!isLongStay && (property.monthlyStatus || canRentMonthly(property.type)) && <button type="button" onClick={() => { setMoreFor(null); setMonthlyFor(property); }}><CalendarRange aria-hidden />{property.monthlyStatus ? `Monthly, ${property.monthlyStatus.toLowerCase().replace(/_/g, " ")}` : "Also rent monthly"}</button>}
                   </div>
                 )}
               </li>

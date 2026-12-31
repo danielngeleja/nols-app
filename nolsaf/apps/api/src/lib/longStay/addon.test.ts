@@ -3,7 +3,7 @@ import { addonLivingRulesRefusal, addonRoomRefusal, reviewAddon, saveAddon, subm
 import { monthlyChecks } from "./inspection.js";
 import { livingRulesFor } from "./offerService.js";
 import { furnishingInventoryRefusal, termsToRow, validateRentalMode } from "./listing.js";
-import { furnishingReview, suppliedItems, tenantItems } from "./furnishing.js";
+import { furnishingReview, furnitureFacts, suppliedItems, tenantItems } from "./furnishing.js";
 import { addonContext, addonLineFor, addonLines, monthlyPriorityRefusal, termsForLine } from "./leaseBlock.js";
 
 // The terms below say "furnished", so every sample home supplies its beds.
@@ -21,6 +21,12 @@ const TERMS = {
 };
 
 import { addonInventoryRefusal } from "./addon.js";
+import { listingPhotos } from "./monthlyPhotos.js";
+
+const PHOTO = "https://res.cloudinary.com/nolsaf/image/upload/v1/properties/monthly/";
+const album = (roomCode: string | null) => ({ roomCode, photos: ["BEDROOM", "BATHROOM", "KITCHEN"].map(area => ({ url: `${PHOTO}${roomCode}-${area}.jpg`, area })) });
+/** The sample terms with the photos every home let by the month must show. */
+const shown = (...codes: string[]) => ({ ...TERMS, residencyRules: { ...TERMS.residencyRules, monthlyPhotos: codes.map(album) } });
 
 it("protects the monthly room on ordinary nightly edits", () => {
   const addon = { kind: "ADDON", roomCode: "Studio", maxLeases: 1 };
@@ -55,7 +61,7 @@ function fakeDb(existing: any = null, held: any[] = []) {
   return { db, current: () => row };
 }
 
-beforeEach(() => { vi.stubEnv("LONG_STAY_OPEN", "1"); });
+beforeEach(() => { vi.stubEnv("LONG_STAY_OPEN", "1"); vi.stubEnv("CLOUDINARY_CLOUD_NAME", "nolsaf"); });
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("addonRoomRefusal on a listing of identical units", () => {
@@ -80,7 +86,7 @@ describe("addonRoomRefusal", () => {
 });
 
 describe("saveAddon", () => {
-  const input = { terms: TERMS, roomCode: "Studio", maxLeases: 2, turnoverDays: 2, monthlyPriority: false };
+  const input = { terms: shown("Studio"), roomCode: "Studio", maxLeases: 2, turnoverDays: 2, monthlyPriority: false };
 
   it("saves a draft add-on on a live nightly listing without touching the listing", async () => {
     const { db, current } = fakeDb();
@@ -96,21 +102,21 @@ describe("saveAddon", () => {
   });
 
   it("sends an approved add-on back to review when the money changes, not when only the turnover does", async () => {
-    const approved = { ...termsToRow(TERMS as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "Studio", maxLeases: 2, turnoverDays: 2, monthlyPriority: false };
+    const approved = { ...termsToRow(shown("Studio") as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "Studio", maxLeases: 2, turnoverDays: 2, monthlyPriority: false };
     const same = fakeDb({ ...approved });
     await saveAddon(same.db, property, 3, { ...input, turnoverDays: 4 });
     expect(same.current().addonStatus).toBe("APPROVED");
 
     const changed = fakeDb({ ...approved });
-    const { resubmitted } = await saveAddon(changed.db, property, 3, { ...input, terms: { ...TERMS, monthlyRent: 1_500_000 } });
+    const { resubmitted } = await saveAddon(changed.db, property, 3, { ...input, terms: { ...shown("Studio"), monthlyRent: 1_500_000 } });
     expect(changed.current().addonStatus).toBe("PENDING");
     expect(resubmitted).toBe(true);
   });
 
   it("keeps the room while a lease runs on it", async () => {
-    const approved = { ...termsToRow(TERMS as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "Studio", maxLeases: 2, turnoverDays: 2 };
+    const approved = { ...termsToRow(shown("Studio") as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "Studio", maxLeases: 2, turnoverDays: 2 };
     const { db } = fakeDb(approved, [{ id: 1, roomCode: "Studio" }]);
-    await expect(saveAddon(db, property, 3, { ...input, roomCode: "Penthouse", maxLeases: 1 })).rejects.toThrow(/lease is running/);
+    await expect(saveAddon(db, property, 3, { ...input, terms: shown("Penthouse"), roomCode: "Penthouse", maxLeases: 1 })).rejects.toThrow(/lease is running/);
   });
 });
 
@@ -211,10 +217,18 @@ describe("what furnished, semi-furnished and unfurnished promise", () => {
     await expect(reviewAddon(pending.db, 9, "APPROVE", null)).rejects.toThrow(/every bedroom/);
     expect(pending.current().addonStatus).toBe("PENDING");
   });
-  it("stops a furnished add-on with no beds before anything is saved", async () => {
-    const { db, current } = fakeDb(), empty = { ...property, roomsSpec: ROOMS.map(({ beds: _beds, ...room }) => room) };
-    await expect(saveAddon(db, empty, 3, { terms: TERMS, roomCode: "Studio", maxLeases: 1, turnoverDays: 2, monthlyPriority: false })).rejects.toThrow(/every bedroom/);
-    expect(current()).toBeNull();
+  it("keeps an unfinished draft, but never takes the furniture away from an approved add-on", async () => {
+    const empty = { ...property, roomsSpec: ROOMS.map(({ beds: _beds, ...room }) => room) };
+    const input = { terms: shown("Studio"), roomCode: "Studio", maxLeases: 1, turnoverDays: 2, monthlyPriority: false };
+    const draft = fakeDb();
+    await saveAddon(draft.db, empty, 3, input);
+    await expect(submitAddon(draft.db, empty, 3)).rejects.toThrow(/every bedroom/);
+    const live = fakeDb({ ...termsToRow(shown("Studio") as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "Studio", maxLeases: 1, turnoverDays: 2 });
+    await expect(saveAddon(live.db, empty, 3, input)).rejects.toThrow(/every bedroom/);
+  });
+  it("tells the owner's window what a home already has", () => {
+    expect(furnitureFacts([{ ...home(bed, bare)[0], otherAmenities: ["Private kitchen", "Dining table"] }], "A")).toEqual({ whole: true, kitchen: true, beds: "SOME", has: ["TABLE"] });
+    expect(furnitureFacts(ROOMS, "Studio")).toEqual({ whole: false, kitchen: false, beds: "ALL", has: [] });
   });
 });
 
@@ -224,12 +238,12 @@ describe("several unit types let by the month", () => {
     { code: "TwoBed", roomType: "2-bedroom apartment", rooms: 2, bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT", bedrooms: [{ beds: { king: 1 } }, { beds: { twin: 2 } }], otherAmenities: ["Sofa set"] },
   ];
   const listing = { ...property, roomsSpec: TYPES };
-  const both = { terms: TERMS, rooms: [{ roomCode: "ThreeBed", maxLeases: 4, monthlyRent: 1_500_000 }, { roomCode: "TwoBed", maxLeases: 2, monthlyRent: null }], roomCode: null, maxLeases: 1, turnoverDays: 2, monthlyPriority: false };
+  const both = { terms: shown("ThreeBed", "TwoBed"), rooms: [{ roomCode: "ThreeBed", maxLeases: 4, monthlyRent: 1_500_000 }, { roomCode: "TwoBed", maxLeases: 2, monthlyRent: null }], roomCode: null, maxLeases: 1, turnoverDays: 2, monthlyPriority: false };
 
   it("reviews monthly-only amenities per type and rejects invalid selections", async () => {
-    const approved = { ...termsToRow(TERMS as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "ThreeBed", maxLeases: 4, addonRooms: both.rooms, turnoverDays: 2 };
+    const approved = { ...termsToRow(shown("ThreeBed", "TwoBed") as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "ThreeBed", maxLeases: 4, addonRooms: both.rooms, turnoverDays: 2 };
     const request = (roomCode: string, items: string[]) => ({ ...both, terms: { ...TERMS, residencyRules: {
-      ...TERMS.residencyRules, monthlyAmenities: [{ roomCode, items }],
+      ...shown("ThreeBed", "TwoBed").residencyRules, monthlyAmenities: [{ roomCode, items }],
     } } });
     const { db, current } = fakeDb(approved);
     await saveAddon(db, listing, 3, request("TwoBed", ["Own LUKU meter", "CCTV"]));
@@ -270,15 +284,15 @@ describe("several unit types let by the month", () => {
   });
 
   it("keeps a type, and room for its leases, while leases run on it", async () => {
-    const approved = { ...termsToRow(TERMS as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "ThreeBed", maxLeases: 4, addonRooms: both.rooms, turnoverDays: 2 };
+    const approved = { ...termsToRow(shown("ThreeBed", "TwoBed") as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "ThreeBed", maxLeases: 4, addonRooms: both.rooms, turnoverDays: 2 };
     const held = [{ id: 1, roomCode: "TwoBed" }, { id: 2, roomCode: "TwoBed" }];
-    await expect(saveAddon(fakeDb(approved, held).db, listing, 3, { ...both, rooms: [both.rooms[0]] })).rejects.toThrow(/2-bedroom apartment/);
+    await expect(saveAddon(fakeDb(approved, held).db, listing, 3, { ...both, terms: shown("ThreeBed"), rooms: [both.rooms[0]] })).rejects.toThrow(/2-bedroom apartment/);
     await expect(saveAddon(fakeDb(approved, held).db, listing, 3, { ...both, rooms: [both.rooms[0], { roomCode: "TwoBed", maxLeases: 1 }] })).rejects.toThrow(/below the leases already running/);
     await expect(saveAddon(fakeDb(approved, held).db, listing, 3, { ...both, rooms: [{ roomCode: "ThreeBed", maxLeases: 1 }, both.rooms[1]] })).resolves.toBeTruthy();
   });
 
   it("sends a live add-on back to review when a type's rent changes", async () => {
-    const approved = { ...termsToRow(TERMS as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "ThreeBed", maxLeases: 4, addonRooms: both.rooms, turnoverDays: 2, monthlyPriority: false };
+    const approved = { ...termsToRow(shown("ThreeBed", "TwoBed") as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "ThreeBed", maxLeases: 4, addonRooms: both.rooms, turnoverDays: 2, monthlyPriority: false };
     const same = fakeDb({ ...approved });
     await saveAddon(same.db, listing, 3, both);
     expect(same.current().addonStatus).toBe("APPROVED");
@@ -307,7 +321,7 @@ describe("living rules of an add-on", () => {
     const { db, current } = fakeDb();
     await saveAddon(db, property, 3, { terms: { ...TERMS, residencyRules: { petsAllowed: false, maxOccupants: 2 } }, roomCode: "Studio", maxLeases: 1, turnoverDays: 2, monthlyPriority: false });
     await expect(submitAddon(db, property, 3)).rejects.toThrow(/living rules/);
-    await saveAddon(db, property, 3, { terms: TERMS, roomCode: "Studio", maxLeases: 1, turnoverDays: 2, monthlyPriority: false });
+    await saveAddon(db, property, 3, { terms: shown("Studio"), roomCode: "Studio", maxLeases: 1, turnoverDays: 2, monthlyPriority: false });
     await submitAddon(db, property, 3);
     expect(current().addonStatus).toBe("PENDING");
   });
@@ -326,12 +340,12 @@ describe("living rules of an add-on", () => {
 });
 
 describe("while NoLSAF reviews it", () => {
-  const pending = () => ({ ...termsToRow(TERMS as any), kind: "ADDON", addonStatus: "PENDING", roomCode: "Studio", maxLeases: 2, turnoverDays: 2, monthlyPriority: false });
-  const input = { terms: TERMS, roomCode: "Studio", maxLeases: 2, turnoverDays: 2, monthlyPriority: false };
+  const pending = () => ({ ...termsToRow(shown("Studio") as any), kind: "ADDON", addonStatus: "PENDING", roomCode: "Studio", maxLeases: 2, turnoverDays: 2, monthlyPriority: false });
+  const input = { terms: shown("Studio"), roomCode: "Studio", maxLeases: 2, turnoverDays: 2, monthlyPriority: false };
 
   it("is locked: no edits to terms or settings", async () => {
     const { db } = fakeDb(pending());
-    await expect(saveAddon(db, property, 3, { ...input, terms: { ...TERMS, monthlyRent: 2_000_000 } })).rejects.toMatchObject({ status: 409 });
+    await expect(saveAddon(db, property, 3, { ...input, terms: { ...shown("Studio"), monthlyRent: 2_000_000 } })).rejects.toMatchObject({ status: 409 });
     await expect(updateAddonSettings(db, property, 3, { monthlyPriority: true })).rejects.toThrow(/Withdraw it from review/);
     expect(db.longStayListing.update).not.toHaveBeenCalled();
   });
@@ -340,7 +354,7 @@ describe("while NoLSAF reviews it", () => {
     const { db, current } = fakeDb(pending());
     await withdrawAddon(db, property, 3);
     expect(current().addonStatus).toBe("DRAFT");
-    await saveAddon(db, property, 3, { ...input, terms: { ...TERMS, monthlyRent: 2_000_000 } });
+    await saveAddon(db, property, 3, { ...input, terms: { ...shown("Studio"), monthlyRent: 2_000_000 } });
     expect(current()).toMatchObject({ addonStatus: "DRAFT", monthlyRent: 2_000_000 });
   });
 
@@ -380,7 +394,7 @@ describe("reviewAddon", () => {
   it.each(["APPROVE", "RESUME"] as const)("requires current unit evidence for %s even with optional inspections", async action => {
     vi.stubEnv("LONG_STAY_REQUIRE_INSPECTION", "0");
     const row = { kind: "ADDON", addonStatus: action === "APPROVE" ? "PENDING" : "PAUSED", roomCode: "Studio", maxLeases: 1, currency: "TZS",
-      residencyRules: { monthlyAmenities: [{ roomCode: "Studio", items: ["Borehole"] }] } };
+      residencyRules: { monthlyPhotos: [album("Studio")], monthlyAmenities: [{ roomCode: "Studio", items: ["Borehole"] }] } };
     const { db } = fakeDb(row);
     const checks = monthlyChecks({ ...property, longStayListing: row });
     const now = new Date("2027-01-01");
@@ -396,7 +410,7 @@ describe("reviewAddon", () => {
   });
 
   it("approves a pending add-on, needs a reason to reject, and refuses while long stays are closed", async () => {
-    const pending = fakeDb({ kind: "ADDON", addonStatus: "PENDING", roomCode: "Studio", maxLeases: 1, currency: "TZS" });
+    const pending = fakeDb({ kind: "ADDON", addonStatus: "PENDING", roomCode: "Studio", maxLeases: 1, currency: "TZS", residencyRules: { monthlyPhotos: [album("Studio")] } });
     await expect(reviewAddon(pending.db, 9, "REJECT", null)).rejects.toThrow(/reason/);
     expect(await reviewAddon(pending.db, 9, "APPROVE", null)).toEqual({ from: "PENDING", to: "APPROVED" });
 
@@ -420,5 +434,59 @@ describe("saving the nightly listing keeps its add-on", () => {
     const { db } = fakeDb({ kind: "HOME" });
     db.tenancy.findMany = vi.fn(async () => [{ status: "ACTIVE" }]);
     await expect(validateRentalMode(db, { ...base, rentalMode: "NIGHTLY" })).rejects.toThrow(/open tenancy/);
+  });
+});
+
+describe("the home a tenant signs for", () => {
+  const input = { roomCode: "Studio", maxLeases: 1, turnoverDays: 2, monthlyPriority: false };
+  const only = (...photos: Array<{ url: string; area: string }>) => ({ ...TERMS, residencyRules: { ...TERMS.residencyRules, monthlyPhotos: [{ roomCode: "Studio", photos }] } });
+
+  it("shows its bedroom, bathroom and kitchen before it goes to NoLSAF, and before it is approved", async () => {
+    const { db, current } = fakeDb();
+    await saveAddon(db, property, 3, { ...input, terms: only({ url: `${PHOTO}bed.jpg`, area: "BEDROOM" }) });
+    await expect(submitAddon(db, property, 3)).rejects.toThrow(/Add kitchen, bathroom photos for Studio/);
+    await saveAddon(db, property, 3, { ...input, terms: shown("Studio") });
+    await submitAddon(db, property, 3);
+    expect(current().addonStatus).toBe("PENDING");
+    const bare = fakeDb({ kind: "ADDON", addonStatus: "PENDING", roomCode: "Studio", maxLeases: 1, currency: "TZS" });
+    await expect(reviewAddon(bare.db, 9, "APPROVE", null)).rejects.toThrow(/Send it back/);
+    const paused = fakeDb({ kind: "ADDON", addonStatus: "PAUSED", roomCode: "Studio", maxLeases: 1, currency: "TZS" });
+    expect((await reviewAddon(paused.db, 9, "RESUME", null)).to).toBe("APPROVED");
+  });
+
+  it("takes photos of this listing or stored by NoLSAF, never another link", async () => {
+    const own = "https://images.example.com/studio.jpg";
+    const listing = { ...property, photos: [own], roomsSpec: ROOMS };
+    await expect(saveAddon(fakeDb().db, listing, 3, { ...input, terms: only({ url: own, area: "BEDROOM" }) })).resolves.toBeTruthy();
+    await expect(saveAddon(fakeDb().db, property, 3, { ...input, terms: only({ url: own, area: "BEDROOM" }) })).rejects.toThrow(/not uploaded here/);
+    await expect(saveAddon(fakeDb().db, property, 3, { ...input, terms: shown("Penthouse") })).rejects.toThrow(/not let by the month/);
+    await expect(saveAddon(fakeDb().db, property, 3, { ...input, terms: shown("Studio", "Studio") })).rejects.toThrow(/once per monthly home/);
+  });
+
+  it("does not review again when the database only returns the same photos in another key order", async () => {
+    const row = { ...termsToRow(shown("Studio") as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "Studio", maxLeases: 1, turnoverDays: 2 } as any;
+    row.residencyRules = Object.fromEntries(Object.entries(row.residencyRules).reverse());
+    const { db, current } = fakeDb(row);
+    await saveAddon(db, property, 3, { ...input, terms: shown("Studio"), turnoverDays: 5 });
+    expect(current().addonStatus).toBe("APPROVED");
+  });
+
+  it("goes back to review when an approved home changes its photos", async () => {
+    const { db, current } = fakeDb({ ...termsToRow(shown("Studio") as any), kind: "ADDON", addonStatus: "APPROVED", roomCode: "Studio", maxLeases: 1, turnoverDays: 2 });
+    const more = shown("Studio");
+    more.residencyRules.monthlyPhotos[0].photos.push({ url: `${PHOTO}view.jpg`, area: "BALCONY" });
+    await saveAddon(db, property, 3, { ...input, terms: more });
+    expect(current().addonStatus).toBe("PENDING");
+  });
+
+  it("keeps each room's photos apart from the shared ones", () => {
+    const listing = { photos: ["https://a/front.jpg", "https://a/bed.jpg"], photoAreas: { "https://a/front.jpg": "OUTSIDE" }, roomsSpec: [{ code: "Studio", roomImages: ["https://a/bed.jpg"] }] };
+    expect(listingPhotos(listing)).toEqual({ rooms: [{ code: "Studio", photos: [{ url: "https://a/bed.jpg", area: null }] }], shared: [{ url: "https://a/front.jpg", area: "OUTSIDE" }] });
+  });
+
+  it("is never unfurnished, because nightly guests stay there too", async () => {
+    const bare = [{ code: "Studio", roomType: "Studio", rooms: 3, bookingMode: "ROOM" }];
+    await expect(saveAddon(fakeDb().db, { ...property, roomsSpec: bare }, 3, { ...input, terms: { ...shown("Studio"), furnished: "UNFURNISHED" } })).rejects.toThrow(/cannot be unfurnished/);
+    await expect(submitAddon(fakeDb({ ...termsToRow({ ...shown("Studio"), furnished: "UNFURNISHED" } as any), kind: "ADDON", addonStatus: "DRAFT", roomCode: "Studio", maxLeases: 1 }).db, { ...property, roomsSpec: bare }, 3)).rejects.toThrow(/cannot be unfurnished/);
   });
 });
