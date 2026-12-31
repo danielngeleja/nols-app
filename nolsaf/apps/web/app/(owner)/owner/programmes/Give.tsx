@@ -2,7 +2,7 @@
 
 import type { CSSProperties } from "react";
 import { Clock, Minus, Plus } from "lucide-react";
-import { keeps, roomWords, shillings } from "@/lib/programmes";
+import { hostRank, keeps, roomWords, shillings } from "@/lib/programmes";
 import css from "./give.module.css";
 
 /** How many rooms. Where there is nothing to choose, it says so instead of showing dead buttons. */
@@ -13,16 +13,17 @@ export function Rooms({ value, least, most, all, onChange }: { value: number; le
 
 /** The percents on one line that fills up to the one chosen, each with what the owner receives a night. */
 export function Percents({ levels, value, price, later, onChange }: { levels: number[]; value: number | null; price: number | null; later?: boolean; onChange: (percent: number | null) => void }) {
-  const stops = [...(later ? [null] : []), ...levels], at = stops.indexOf(value), top = levels.length > 1 ? levels[levels.length - 1] : null;
+  const stops = [...(later ? [null] : []), ...levels], at = stops.indexOf(value);
   return (
     <div className={css.line} role="group" aria-label="Percent" style={{ "--stops": stops.length } as CSSProperties}>
       {stops.map((level, i) => (
         <button key={level ?? "later"} type="button" aria-pressed={level === value} data-in={(level != null && i <= at) || undefined} onClick={() => onChange(level)}>
           <i>{level == null ? <Clock aria-hidden /> : `${level}%`}</i>
           <span>{level == null ? "Decide later" : price ? shillings(keeps(price, level)) : "of the price"}</span>
-          {level != null && level === top ? <small>shown first</small> : null}
+          {level != null && levels.length > 1 ? <small>{hostRank(level, levels).name}</small> : null}
         </button>
       ))}
+      {value != null && levels.length > 1 ? <p aria-live="polite">{hostRank(value, levels).brings}</p> : null}
     </div>
   );
 }

@@ -19,6 +19,12 @@ export const howFar = ({ km, venue, region }: Pick<HostPlace, "km" | "venue" | "
 };
 /** What reaches the owner from one night at this price. */
 export const keeps = (price: number, percent: number) => Math.round((price * (100 - percent)) / 100);
+/** What each percent makes a place in the event, and what that brings it. The same order the event page uses. */
+export function hostRank(level: number, levels: number[]): { name: string; brings: string } {
+  if (levels.length > 1 && level >= levels[levels.length - 1]) return { name: "Lead host", brings: "Shown first, with the lead mark" };
+  if (levels.length > 2 && level >= levels[1]) return { name: "Key host", brings: "Before others just as near, with a mark" };
+  return { name: "Host", brings: "On the event page, by distance" };
+}
 export const dayWords = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });
 export const nightWords = (count: number) => `${count} ${count === 1 ? "night" : "nights"}`;
 export const roomWords = (count: number) => `${count} ${count === 1 ? "room" : "rooms"}`;

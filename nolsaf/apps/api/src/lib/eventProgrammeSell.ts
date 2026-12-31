@@ -53,7 +53,7 @@ export async function programmeOnPage(db: any, event: any): Promise<OnPage | nul
     const settings = settingsOf(programme.settings), sponsors = await db.eventProgrammeSponsor.findMany({ where: { programmeId: programme.id, signedOn: { not: null } }, orderBy: { id: "asc" } });
     const stage = stageOf(programme, event, settings, sponsors.length > 0);
     if (stage === "OFF") return { stage, programme, settings, sponsors: [], joined: [] };
-    const joined: any[] = await db.eventProgrammeProperty.findMany({ where: { programmeId: programme.id, state: "JOINED" }, select: { id: true, propertyId: true, percent: true } });
+    const joined: any[] = await db.eventProgrammeProperty.findMany({ where: { programmeId: programme.id, state: "JOINED" }, select: { id: true, propertyId: true, percent: true, rooms: true } });
     // A place that no longer keeps its rooms is still listed, but never put first.
     const short: any[] = joined.length && db.eventProgrammeWatch ? await db.eventProgrammeWatch.findMany({ where: { joinId: { in: joined.map((j: any) => j.id) }, roomsShort: { gt: 0 } }, select: { joinId: true } }).catch((error: unknown) => { if (eventTablesMissing(error)) return []; throw error; }) : [];
     return { stage, programme, settings, sponsors, joined: joined.map((j: any) => ({ ...j, percent: short.some((s) => s.joinId === j.id) ? 0 : j.percent })) };
@@ -98,16 +98,32 @@ export function programmeForGuests(selling: { stage?: Stage; joined?: any[]; pro
 }
 
 const RING_KM = 3;
+/** What an owner's percent makes their place in the event. Guests read the rank, never the percent. */
+export type HostRank = "LEAD" | "KEY" | "HOST";
+export const hostRank = (percent: number, levels: number[]): HostRank => (levels.length > 1 && percent >= levels[levels.length - 1] ? "LEAD" : levels.length > 2 && percent >= levels[1] ? "KEY" : "HOST");
+
+/** Rooms sold for the event at each place: paid, or held while somebody pays. */
+export async function eventRoomsSold(db: any, programmeId: number, now = new Date()): Promise<Map<number, number>> {
+  const orders: any[] = await db.eventOrder.findMany({ where: { programmeId, OR: [{ state: { in: ["PAID", "FULL"] } }, { state: "HELD", heldUntil: { gt: now } }] }, select: { bookingId: true } });
+  const stays: any[] = orders.length ? await db.booking.findMany({ where: { id: { in: orders.map((o) => o.bookingId) }, status: { not: "CANCELED" } }, select: { propertyId: true, roomsQty: true } }) : [], sold = new Map<number, number>();
+  for (const s of stays) sold.set(s.propertyId, (sold.get(s.propertyId) ?? 0) + Number(s.roomsQty ?? 1));
+  return sold;
+}
+/** Rooms of the event still to book: never more than are free on the nights asked. Once the promised ones are gone, what else is free is said without a total. */
+export function eventRooms(kept: number, sold: number, free: number): { left: number; of: number | null } {
+  return kept > sold ? { left: Math.min(kept - sold, free), of: kept } : { left: free, of: null };
+}
+
 /**
  * The order of the joined places. The highest percent stands first and is labelled,
  * unless its guests rate it below the pick rating; a middle percent comes before a
  * lower one at about the same distance; everything else is by distance.
  */
-export function rankJoined<R extends { property: { id: number }; km: number }>(rows: R[], joined: Array<{ propertyId: number; percent: unknown }>, levels: number[], lowRated: Set<number>): Array<{ row: R; supports: boolean }> {
-  const percent = new Map(joined.map((j) => [j.propertyId, Number(j.percent)])), top = levels.length > 1 ? levels[levels.length - 1] : Infinity;
+export function rankJoined<R extends { property: { id: number }; km: number }>(rows: R[], joined: Array<{ propertyId: number; percent: unknown }>, levels: number[], lowRated: Set<number>): Array<{ row: R; rank: HostRank }> {
+  const percent = new Map(joined.map((j) => [j.propertyId, Number(j.percent)])), lead = (r: { rank: HostRank }) => Number(r.rank === "LEAD");
   return rows.filter((row) => percent.has(row.property.id))
-    .map((row) => ({ row, supports: percent.get(row.property.id)! >= top && !lowRated.has(row.property.id) }))
-    .sort((a, b) => Number(b.supports) - Number(a.supports) || Math.floor(a.row.km / RING_KM) - Math.floor(b.row.km / RING_KM) || percent.get(b.row.property.id)! - percent.get(a.row.property.id)! || a.row.km - b.row.km);
+    .map((row) => ({ row, rank: lowRated.has(row.property.id) ? "HOST" as const : hostRank(percent.get(row.property.id)!, levels) }))
+    .sort((a, b) => lead(b) - lead(a) || Math.floor(a.row.km / RING_KM) - Math.floor(b.row.km / RING_KM) || percent.get(b.row.property.id)! - percent.get(a.row.property.id)! || a.row.km - b.row.km);
 }
 export async function ratedLow(db: any, ids: number[]): Promise<Set<number>> {
   if (!ids.length) return new Set();

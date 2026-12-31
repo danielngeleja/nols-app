@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { HeartHandshake } from "lucide-react";
+import { BedDouble, Check, HeartHandshake, Percent } from "lucide-react";
 import { logoOf, type Backer, type Giving } from "@/lib/backers";
 import css from "./backers.module.css";
 
@@ -13,10 +13,19 @@ export default function Backers({ backers, giving }: { backers: Backer[]; giving
     <section className={css.with} aria-label="Sponsors and community">
       {shown.length ? <><h2>Made possible by</h2><ul>{shown.map((b) => <li key={b.name} data-rank={b.rank ?? "PARTNER"}><span><Logo b={b} size={b.rank === "PLATINUM" || !b.rank ? 72 : b.rank === "GOLD" ? 56 : 40} /></span>{logoOf(b) ? <small>{b.name}</small> : null}</li>)}</ul></> : null}
       {names.length ? <p className={css.also}>{shown.length ? "Also " : "Supported by "}{names.map((b) => b.name).join(", ")}</p> : null}
-      {giving ? <div className={css.giving}><i aria-hidden><HeartHandshake /></i><div>
-        {giving.percent ? <p><b>{giving.percent}% goes to the community</b>A part of what NoLSAF earns from this event</p> : <p><b>Given to the community</b></p>}
-        {giving.given.length ? <ul>{giving.given.map((g, i) => <li key={i}><b>TSh {Math.round(g.amount).toLocaleString("en-US")}</b><span>{g.purpose}, {g.organisation}</span></li>)}</ul> : null}
-      </div></div> : null}
+      {giving ? (
+        <div className={css.giving} data-given={giving.given.length ? "" : undefined}>
+          <p className={css.share}>{giving.percent ? <><strong>{giving.percent}%</strong><span><b>For the community</b>of what NoLSAF earns here</span></> : <span><b>Given to the community</b></span>}</p>
+          {giving.percent ? (
+            <ol aria-label="How it reaches them">
+              <li><i aria-hidden><BedDouble /></i><b>You book</b><span>a stay for this event</span></li>
+              <li><i aria-hidden><Percent /></i><b>We set aside</b><span>{giving.percent}% of our part</span></li>
+              <li><i aria-hidden><HeartHandshake /></i><b>They receive</b><span>and it is shown here</span></li>
+            </ol>
+          ) : null}
+          {giving.given.length ? <ul>{giving.given.map((g, i) => <li key={i}><Check aria-hidden /><b>TSh {Math.round(g.amount).toLocaleString("en-US")}</b><span>{g.purpose}, {g.organisation}</span></li>)}</ul> : null}
+        </div>
+      ) : null}
     </section>
   );
 }

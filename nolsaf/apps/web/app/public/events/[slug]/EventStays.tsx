@@ -3,12 +3,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, ArrowUp, BedDouble, CalendarDays, ExternalLink, Eye, Flag, Heart, Map as MapIcon, MapPin, Moon, RotateCw, Ticket, WifiOff } from "lucide-react";
+import { Check, ArrowRight, ArrowUp, BedDouble, CalendarDays, ExternalLink, Eye, Flag, Heart, Map as MapIcon, MapPin, Moon, RotateCw, Star, Ticket, WifiOff } from "lucide-react";
 import { browsePath, regionName } from "@/lib/browseSeo";
 import { useCurrency } from "@/contexts/CurrencyContext";
 import { noteForEvent } from "@/lib/eventEntry";
 import { daysLeft, runsOut } from "@/lib/eventScene";
-import { arrangeStays, behind, closedCities, distance, eventDays, eventMoney, inWords, NEAR_KM, nightsOf, shortDay, stripDays, type EventPage, type EventStay, type Nights } from "@/lib/eventStays";
+import { arrangeStays, behind, closedCities, distance, eventDays, eventMoney, fewRooms, inWords, NEAR_KM, nightsOf, roomsWords, shortDay, stripDays, type EventPage, type EventStay, type Nights } from "@/lib/eventStays";
 import { convertFromTzs, formatMoney } from "@/lib/money";
 import { readOwnEventVisit, readSalesPortfolioToken, saveOwnEventVisit, saveSalesPortfolioToken, visitArriving } from "@/lib/salesPortfolioToken";
 import { readable } from "@/lib/shareText";
@@ -16,7 +16,7 @@ import { visitSource } from "@/lib/visitSource";
 import TourCard, { TOUR_CARD_CSS } from "@/app/public/sales-partner/[code]/TourCard";
 import Answers from "./Answers";
 import TripCard from "./TripCard";
-import Checking from "./Checking";
+import Checking, { CheckingSide } from "./Checking";
 import checking from "./checking.module.css";
 import Empty from "./Empty";
 import GroupCard from "./GroupCard";
@@ -220,25 +220,31 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
             {next ? <Link href={`/public/events/${next.slug}${code ? `?by=${code}` : ""}`} data-main>Find my stay<ArrowRight aria-hidden /></Link> : null}
           </Empty>
         ) : (
-          <div className={css.columns} data-none={searching || failed || (answer.stays !== null && !stays.length) || undefined}>
+          <div className={css.columns} data-none={failed || (answer.stays !== null && !stays.length) || undefined}>
             <section aria-labelledby="near-start" className={css.list}>
               <header className={searching ? "sr-only" : css.listHead}>
-                <div>
-                  <h2 id="near-start">{programme ? "Places in the event" : `Sleep near ${start}`}</h2>
-                  <p aria-live="polite">{searching ? null : waiting ? "Checking rooms" : failed ? "Rooms could not be checked" : `${programme ? `Near ${start}, ` : ""}${all.length ? `${all.length} free for ` : ""}${nightWord(count)}, ${shortDay(nights.checkIn)} to ${shortDay(nights.checkOut)}`}</p>
-                </div>
-                {all.length ? (
-                  <div className={css.toggles}>
-                    {answer.venue ? <button type="button" data-map aria-haspopup="dialog" onClick={() => setMapped(true)}><MapIcon aria-hidden />Map</button> : null}
-                    {canNarrow ? <button type="button" aria-pressed={near} onClick={() => setNear(!near)}>Under {NEAR_KM} km</button> : null}
-                    {all.length > 1 ? <button type="button" aria-pressed={cheap} onClick={() => setCheap(!cheap)}>Lowest price</button> : null}
+                <h2 id="near-start">{programme ? "Places in the event" : `Sleep near ${start}`}</h2>
+                <p aria-live="polite">{searching ? null : waiting ? "Checking rooms" : failed ? "Rooms could not be checked" : <>
+                  {all.length ? <span data-free><BedDouble aria-hidden />{all.length} free</span> : null}
+                  <span><Moon aria-hidden />{nightWord(count)}</span><span><CalendarDays aria-hidden />{shortDay(nights.checkIn)} to {shortDay(nights.checkOut)}</span>
+                </>}</p>
+                {all.length > 1 || (all.length && answer.venue) ? (
+                  <div className={css.sorts}>
+                    {all.length > 1 ? <div role="group" aria-label="Order">
+                      <button type="button" aria-pressed={!cheap} onClick={() => setCheap(false)}>{all.some((stay) => stay.rank) ? "Top hosts" : "Nearest"}</button>
+                      <button type="button" aria-pressed={cheap} onClick={() => setCheap(true)}>Lowest price</button>
+                    </div> : null}
+                    <div>
+                      {canNarrow ? <button type="button" data-near aria-pressed={near} onClick={() => setNear(!near)}>{near ? <Check aria-hidden /> : null}Under {NEAR_KM} km</button> : null}
+                      {answer.venue ? <button type="button" data-map aria-haspopup="dialog" onClick={() => setMapped(true)}><MapIcon aria-hidden />Map</button> : null}
+                    </div>
                   </div>
                 ) : null}
               </header>
 
               {coming && stays.length ? <p className={css.fullNote}><Ticket aria-hidden />Entries are not open yet. A stay booked today comes without one.</p> : null}
               {failed ? <Empty icon={WifiOff} around={RotateCw} title="Rooms not checked" note="Your nights are kept"><button type="button" data-main onClick={() => setAttempt(attempt + 1)}><RotateCw aria-hidden />Try again</button></Empty>
-                : searching ? <Checking start={start} nights={`${nightWord(count)}, ${shortDay(nights.checkIn)} to ${shortDay(nights.checkOut)}`} />
+                : searching ? <Checking torn={Boolean(sells)} start={start} nights={`${nightWord(count)}, ${shortDay(nights.checkIn)} to ${shortDay(nights.checkOut)}`} />
                   : !stays.length && programme ? (
                     <Empty icon={BedDouble} around={Moon} title={programme.places ? "Every place in the event is full" : "The first places are joining"} note={programme.places ? "on these nights" : "They will show here as they agree"}>
                       {programme.places ? <button type="button" data-main onClick={changeNights}><Moon aria-hidden />Other nights</button> : null}
@@ -265,9 +271,10 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
                                 <span className={css.thumb}><Photo stay={stay} sizes="96px" /></span>
                                 <span className={css.stayText}>
                                   <strong>{stay.title}</strong>
-                                  {stay.supports ? <em className={css.gives}><Heart aria-hidden />Supports this event</em> : coming && stay.joined ? <em className={css.gives} data-in><Ticket aria-hidden />In the event</em> : null}
+                                  {stay.rank === "LEAD" ? <em className={css.rank} data-lead><Star aria-hidden />Lead host</em> : stay.rank === "KEY" ? <em className={css.rank}><Heart aria-hidden />Key host</em> : coming && stay.joined ? <em className={css.gives} data-in><Ticket aria-hidden />In the event</em> : null}
                                   <small>{[readable(stay.type), readable(stay.area)].filter(Boolean).join(", ")}</small>
                                   <span className={css.far}><span className={css.farLine}><i style={{ width: `${Math.max(4, (stay.km / farthest) * 100)}%` }} /></span>{distance(stay)}</span>
+                                  {roomsWords(stay.rooms) ? <span className={css.rooms} data-few={fewRooms(stay.rooms) || undefined}><BedDouble aria-hidden />{roomsWords(stay.rooms)}</span> : null}
                                 </span>
                                 <span className={css.price}>{entryOf(stay) ? <span className={css.both} aria-hidden><BedDouble /><i /><Ticket /></span> : null}<b>{together(stay)}</b><small>{entryOf(stay) ? `stay and entry, ${nightWord(count)}` : `${coming ? "stay only" : "from"}, ${nightWord(count)}`}</small></span>
                               </button>
@@ -279,10 +286,11 @@ export default function EventStays({ page, code, payWays, preview }: { page: Eve
                       </ul>
                       </div>
                     )}
-              {stays.length ? <p className={css.note}>Distances are straight lines from {start}. {all.some(guide) ? `Prices in ${currency} are a guide; you pay in Tanzanian shillings.` : "The final price shows before you pay."}</p> : null}
+              {stays.length ? <p className={css.note}>{stays.some((s) => s.rank === "LEAD") ? "Lead hosts give the most to this event, so they stand first. " : null}Distances are straight lines from {start}. {all.some(guide) ? `Prices in ${currency} are a guide; you pay in Tanzanian shillings.` : "The final price shows before you pay."}</p> : null}
             </section>
 
             <aside className={css.side}>
+              {searching ? <CheckingSide /> : null}
               {chosen ? (
                 <div className={`${css.summary} ${waiting ? css.waiting : ""}`} aria-busy={waiting}>
                   <div className={css.summaryPhoto}><Photo key={chosen.slug} stay={chosen} sizes="360px" /></div>

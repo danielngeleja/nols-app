@@ -49,7 +49,7 @@ import { ASK_ACTION, asksOf, eventDaysInWords, ownersNear, readEventNeeds } from
 import { partnerEvent, partnerNextSteps } from "../lib/salesEventPartner.js";
 import { readEventReport, reportFigures } from "../lib/salesEventReport.js";
 import { backersOf, givingFor } from "../lib/eventDeals.js";
-import { onShow, programmeForGuests, programmeOnPage, programmesOn, rankJoined, ratedLow } from "../lib/eventProgrammeSell.js";
+import { type HostRank, eventRooms, eventRoomsSold, onShow, programmeForGuests, programmeOnPage, programmesOn, rankJoined, ratedLow } from "../lib/eventProgrammeSell.js";
 import { buildPropertySlug } from "../lib/publicPropertyDto.js";
 import { signReportSealTicket } from "../lib/reportSealTicket.js";
 import { MAX_PROOF_BYTES, applicationFields, dropProof, isPhoto, looksLikeHotel, ownAnswers, ownContact, proofLink, readApplication, refusedWhy, saveProof } from "../lib/salesEventApplication.js";
@@ -193,19 +193,21 @@ publicRouter.get("/:slug", pageLimit, whenReady(false, async (req, res) => {
  */
 async function staysOf(event: any, place: EventPlace, dates: NonNullable<ReturnType<typeof eventStayDates>>) {
   const programme = await programmeOnPage(db, event);
-  if (!programme) return { stays: await eventStayCards(db, place, dates) };
-  const { stage, joined, settings } = programme, supports = new Set<string>();
+  if (!programme) return { stays: (await eventStayCards(db, place, dates)).map(({ free: _free, ...s }) => s) };
+  const { stage, joined, settings } = programme, of = new Map<string, { joined: any; rank: HostRank }>();
   const low = stage === "SELLING" ? await ratedLow(db, joined.map((j) => j.propertyId)) : new Set<number>();
   // staysNearPlace gives only the joined places of a programme; here they are put in order.
   const stays = await eventStayCards(db, place, dates, (rows) => {
     // What an owner gives counts only while entries are sold; otherwise the nearest stands first.
-    if (stage !== "SELLING") return [...rows].sort((x, y) => x.km - y.km).slice(0, MAX_JOINED_STAYS);
-    return rankJoined(rows, joined, settings.levels, low).slice(0, MAX_JOINED_STAYS).map(({ row, supports: first }) => {
-      if (first) supports.add(buildPropertySlug(String(row.property.title || ""), String(row.property.nrmsBookingKey || "")));
+    const ranked = stage === "SELLING" ? rankJoined(rows, joined, settings.levels, low) : [...rows].sort((x, y) => x.km - y.km).map((row) => ({ row, rank: "HOST" as const }));
+    return ranked.slice(0, MAX_JOINED_STAYS).map(({ row, rank }) => {
+      of.set(buildPropertySlug(String(row.property.title || ""), String(row.property.nrmsBookingKey || "")), { rank, joined: joined.find((j) => j.propertyId === row.property.id) });
       return row;
     });
   });
-  return { stays: stays.map((s) => ({ ...s, first: false, joined: true, supports: supports.has(s.slug) })) };
+  // The count of rooms is an extra: when it cannot be read the places are still listed, without it.
+  const sold = stays.length ? await eventRoomsSold(db, programme.programme.id).catch(() => null) : null;
+  return { stays: stays.map(({ free, ...s }) => { const at = of.get(s.slug); return { ...s, first: false, joined: true, rank: at?.rank ?? "HOST", rooms: sold && at?.joined?.rooms ? eventRooms(Number(at.joined.rooms), sold.get(at.joined.propertyId) ?? 0, free) : null }; }) };
 }
 const MAX_JOINED_STAYS = 200;
 

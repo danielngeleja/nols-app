@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Check, Copy, HandHeart, MessageCircle } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import { keeps, pitch, shillings, type PartnerProgramme } from "@/lib/programmes";
+import { hostRank, keeps, pitch, shillings, type PartnerProgramme } from "@/lib/programmes";
 import YourPlaces from "./YourPlaces";
 import css from "./programme-pitch.module.css";
 
@@ -24,7 +24,7 @@ function Pitch({ programme }: { programme: PartnerProgramme }) {
         </section>
         <section>
           <label className={css.price}><span>If their room is</span><b>TSh</b><input data-field-focus="" inputMode="numeric" aria-label="The owner's room price" value={price ? price.toLocaleString("en-US") : ""} onChange={(e) => setPrice(Number(e.target.value.replace(/\D/g, "").slice(0, 8)))} /></label>
-          <ol className={css.levels}>{programme.levels.map((level) => <li key={level}><b>{level}%</b><span>owner receives {shillings(keeps(price, level))}</span></li>)}</ol>
+          <ol className={css.levels}>{programme.levels.map((level) => <li key={level}><b>{level}%</b><span>{programme.levels.length > 1 ? `${hostRank(level, programme.levels).name}, ` : ""}owner receives {shillings(keeps(price, level))}</span></li>)}</ol>
         </section>
       </div>}
       <YourPlaces programme={programme} />

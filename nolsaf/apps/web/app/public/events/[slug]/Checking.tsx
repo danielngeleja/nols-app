@@ -1,20 +1,17 @@
-import { Building2, Hotel, House, MapPin } from "lucide-react";
+import { BedDouble, MapPin } from "lucide-react";
 import css from "./checking.module.css";
 
-const HOMES = [Hotel, House, Building2, House, Hotel];
-
-/** Rooms being looked for: a light goes round the venue, and the places it passes wake up. */
-export default function Checking({ start, nights }: { start: string; nights: string }) {
+/** Rooms being looked for: a light runs from the venue to the beds, over cards shaped like the ones about to come. */
+export default function Checking({ start, nights, torn }: { start: string; nights: string; /** Cards of a programme carry a stub. */ torn: boolean }) {
   return (
     <div className={css.checking} role="status">
-      <div className={css.map} aria-hidden>
-        <i /><i /><i />
-        <span className={css.light} />
-        {HOMES.map((Home, n) => <span key={n} className={css.home}><Home /></span>)}
-        <span className={css.pin}><MapPin /></span>
-      </div>
-      <b>Finding beds near {start}</b>
-      <span className={css.nights}>{nights}</span>
+      <p className={css.way}><i aria-hidden><MapPin /></i><span><b>Finding beds near {start}</b>{nights}</span><em aria-hidden /><i aria-hidden><BedDouble /></i></p>
+      <ul aria-hidden>{[62, 46, 54].map((wide) => <li key={wide} data-torn={torn || undefined}><s /><span><s style={{ width: `${wide}%` }} /><s /><s /></span><span><s /><s /></span></li>)}</ul>
     </div>
   );
+}
+
+/** The chosen stay beside the list, before there is one. */
+export function CheckingSide() {
+  return <div className={css.side} aria-hidden><s /><s /><s /><s /></div>;
 }

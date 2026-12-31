@@ -720,8 +720,9 @@ describe("an event whose programme has not opened its tickets", () => {
     db("eventProgramme", [{ id: 9, publicKey: KEY, eventId: 7, title: "TEMBEA", status, sellingAt: null, calledOffAt: null, entriesTaken: 0, settings: { ...STARTING_SETTINGS, entryFee: 35_000, entries: 50, organiser: { kind: "PARTNER", name: "Sample Runners", contact: null } } }]);
     db("eventProgrammeSponsor", [{ id: 1, programmeId: 9, name: "Sample Bank", role: "BANK", provider: "CRDB", signedOn: new Date() }]);
     // The farther of the two stays has joined.
-    db("eventProgrammeProperty", [{ id: 3, programmeId: 9, propertyId: 1, percent: 5 }]);
-    h.freeStays.mockImplementation(async (rows: any[]) => new Map(rows.map((r) => [r.id, { byRoomType: {} }])));
+    db("eventProgrammeProperty", [{ id: 3, programmeId: 9, propertyId: 1, percent: 5, rooms: 6 }]);
+    db("eventOrder", [{ bookingId: 70 }]); db("booking", [{ propertyId: 1, roomsQty: 2 }]);
+    h.freeStays.mockImplementation(async (rows: any[]) => new Map(rows.map((r) => [r.id, { byRoomType: {}, summary: { totalAvailableRooms: 9 } }])));
   };
   const get = async (path = "") => (await request(app).get(`/api/public/event-stays${path}`)).body;
   it("says so on its page, and in the list, and lists only the places that joined", async () => {
@@ -730,6 +731,8 @@ describe("an event whose programme has not opened its tickets", () => {
     expect((await get()).items[0].programme).toEqual({ key: KEY, stage: "COMING", fee: null, organiser: "Sample Runners", sponsors: ["Sample Bank"], places: 1, backers: [{ name: "Sample Bank", provider: "CRDB" }] });
     const { stays } = await get("/kili-run-2027/stays");
     expect(stays.map((s: any) => [s.title, s.joined])).toEqual([["Stay 1", true]]);
+    // Six kept, two sold. The percent and the free count stay with us.
+    expect(stays[0]).toMatchObject({ rank: "HOST", rooms: { left: 4, of: 6 } }); expect(stays[0]).not.toHaveProperty("free"); expect(JSON.stringify(stays)).not.toContain("percent");
     expect((await get("/kili-run-2027")).staysNear).toBeNull(); expect((await get()).items[0].stays).toBeNull();
     // The hotel that did not join cannot be opened from this page either.
     h.db.property.findFirst = vi.fn(async ({ where }: any) => h.near.find((p) => p.nrmsBookingKey === where.nrmsBookingKey) ?? null);
@@ -741,7 +744,7 @@ describe("an event whose programme has not opened its tickets", () => {
   it("stays an ordinary event while sponsors are only being talked to", async () => {
     programme("INVITING"); h.event.kind = "ORDINARY";
     expect((await get("/kili-run-2027")).programme).toBeNull();
-    expect((await get("/kili-run-2027/stays")).stays.every((s: any) => !("joined" in s))).toBe(true);
+    expect((await get("/kili-run-2027/stays")).stays.every((s: any) => !("joined" in s) && !("free" in s))).toBe(true);
   });
   it("stays a programme once it was one: called off, it leaves the list and shows no place at all", async () => {
     programme("CLOSED"); h.db.eventProgramme.findUnique.mockResolvedValue({ ...(await h.db.eventProgramme.findFirst()), calledOffAt: new Date() });

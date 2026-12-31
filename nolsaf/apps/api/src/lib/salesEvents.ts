@@ -319,6 +319,8 @@ export async function eventStayCards(db: any, place: any, dates: NonNullable<Ret
       km, approximate, first: choice === "FEATURED",
       currency: property.currency || "TZS",
       total: Math.round(nightly * dates.nights * 100) / 100,
+      /** For our own reckoning; an ordinary event page never sends it. */
+      free: Number(answer!.summary?.totalAvailableRooms ?? 0),
     }];
   });
 }

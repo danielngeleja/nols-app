@@ -33,7 +33,7 @@
 .road { stroke-dasharray: 100 100; } .story[data-seen] .road { animation: draw 1.4s .8s ease-in-out backwards; }
 .runner { stroke-dasharray: .1 200; stroke-dashoffset: 1; opacity: 0; } .story[data-seen] .runner { animation: walk 7s 2.4s ease-in-out infinite; }
 .story[data-seen] .lane { animation: lane 1.6s linear infinite; }
-/* Clouds only where the sky is open, never behind the words. */
+/* Clouds stay over the land on the right, so they can never run behind the words. */
 .clouds { display: none; opacity: .85; animation: drift 14s ease-in-out infinite alternate; }
 .waves { animation: drift 6s ease-in-out infinite alternate; }
 .flag { transform-box: fill-box; transform-origin: left center; animation: wave 2.6s ease-in-out infinite alternate; }

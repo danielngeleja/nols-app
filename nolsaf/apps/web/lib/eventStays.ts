@@ -6,7 +6,15 @@ export type KeyDay = { on: string; label: string };
 export type EventPlace = { slug: string; country: string; countryName: string; region: string; venue: string | null; open: boolean; days: KeyDay[]; radiusKm?: number };
 export type EventBasics = { slug: string; name: string; story: string | null; officialUrl: string | null; startsOn: string | null; endsOn: string | null; expected: string | null; places: EventPlace[] };
 export type EventInfo = EventBasics & { ended: boolean };
-export type EventStay = { slug: string; title: string; type: string; area: string; image: string | null; at?: [number, number]; km: number; approximate: boolean; first: boolean; currency: string; total: number; joined?: boolean; supports?: boolean };
+export type EventStay = { slug: string; title: string; type: string; area: string; image: string | null; at?: [number, number]; km: number; approximate: boolean; first: boolean; currency: string; total: number; joined?: boolean; /** By what the owner gives the event. */ rank?: HostRank; /** Rooms kept for the event: `of` is null once those are sold and only other rooms are free. */ rooms?: { left: number; of: number | null } | null };
+export type HostRank = "LEAD" | "KEY" | "HOST";
+/** "8 rooms left". Null when there is nothing true to say. */
+export function roomsWords(rooms: EventStay["rooms"]): string | null {
+  if (!rooms || rooms.left < 1) return null;
+  return `${rooms.left} ${rooms.left === 1 ? "room" : "rooms"} left`;
+}
+/** Few enough to be told in the warning colour. */
+export const fewRooms = (rooms: EventStay["rooms"]) => Boolean(rooms && rooms.left < 4 && (rooms.of === null || rooms.left < rooms.of || rooms.left === 1));
 /** COMING: a sponsor signed, tickets are not open. SELLING: entries are sold with stays. DONE: entries are closed, or the event is over. OFF: nothing to offer now. */
 export type ProgrammeStage = "COMING" | "SELLING" | "DONE" | "OFF";
 /** A programme in the list of events and in a partner's message. The fee is said only while entries are sold. */
@@ -59,7 +67,7 @@ export function chooseDay(day: string, now: Nights, event: Days, today: string, 
 const show = (day: string, options: Intl.DateTimeFormatOptions) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { ...options, timeZone: "UTC" });
 export const weekday = (day: string) => show(day, { weekday: "short" });
 /** How far a stay is, in words. Under 50 metres rounds to 0, which is no way to say it. */
-export const distance = (stay: { km: number; approximate: boolean }) => stay.km > 0 ? `${stay.approximate ? "about " : ""}${stay.km} km` : stay.approximate ? "close by" : "a few steps away";
+export const distance = (stay: { km: number; approximate: boolean }) => stay.km > 0 ? `${stay.approximate ? "about " : ""}${stay.km} km` : stay.approximate ? "close by" : "next door";
 export const longWeekday = (day: string) => show(day, { weekday: "long" });
 export const shortDay = (day: string) => show(day, { day: "numeric", month: "short" });
 /** "Sunday 28 February 2027", "26 to 28 February 2027", or when it is expected. */

@@ -14,6 +14,7 @@ import { dateOf, dayOf, inWords } from "./eventProgrammeJoin.js";
 import { notifyAdmins, notifyOwner } from "./notifications.js";
 import { eventTablesMissing } from "./salesEventCredit.js";
 import { roomsLeft } from "./salesEventNeeds.js";
+import { eventRoomsSold } from "./eventProgrammeSell.js";
 import { addDays } from "./salesEvents.js";
 import { STAY_AVAILABILITY_SELECT } from "./stayAvailability.js";
 
@@ -116,14 +117,13 @@ export async function roomsShort(db: Db, rows: any[], now = new Date()): Promise
   const out = new Map<number, number>();
   if (!rows.length) return out;
   const homes: any[] = await db.property.findMany({ where: { id: { in: rows.map((r) => r.propertyId) } }, select: { ...STAY_AVAILABILITY_SELECT, status: true } });
-  const orders: any[] = await db.eventOrder.findMany({ where: { programmeId: rows[0].programmeId, OR: [{ state: { in: ["PAID", "FULL"] } }, { state: "HELD", heldUntil: { gt: now } }] }, select: { bookingId: true, propertyId: true } });
-  const stays: any[] = orders.length ? await db.booking.findMany({ where: { id: { in: orders.map((o) => o.bookingId) }, status: { not: "CANCELED" } }, select: { propertyId: true, roomsQty: true } }) : [];
+  const soldAt = await eventRoomsSold(db, rows[0].programmeId, now);
   // Nights already gone cannot be kept any more, so only what is ahead is asked.
   const first = [dayOf(rows[0].firstNight)!, eatDay(now)].sort()[1], after = addDays(dayOf(rows[0].lastNight)!, 1);
   if (first >= after) return out;
   const left = await roomsLeft(homes, { checkIn: dateOf(first), checkOut: dateOf(after) } as any);
   for (const row of rows) {
-    const home = homes.find((h) => h.id === row.propertyId), sold = stays.filter((s) => s.propertyId === row.propertyId).reduce((all, s) => all + Number(s.roomsQty ?? 1), 0);
+    const home = homes.find((h) => h.id === row.propertyId), sold = soldAt.get(row.propertyId) ?? 0;
     // A place that could not be read says nothing about its owner.
     if (home?.status === "APPROVED" && !left.has(row.propertyId)) continue;
     out.set(row.id, Math.max(0, row.rooms - sold - (home?.status === "APPROVED" ? left.get(row.propertyId)!.free : 0)));

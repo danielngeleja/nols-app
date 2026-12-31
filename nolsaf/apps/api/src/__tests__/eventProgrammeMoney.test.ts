@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { eventNightsIn, eventStayMoney, promisedPrice, splitStayRefund } from "../lib/eventProgrammeMoney.js";
-import { rankJoined } from "../lib/eventProgrammeSell.js";
+import { eventRooms, hostRank, rankJoined } from "../lib/eventProgrammeSell.js";
 
 const base = { room: null, roomsQty: 1, guestCount: 1, commissionPercent: 10, entryFee: 35_000 };
 
@@ -49,6 +49,19 @@ describe("the order of joined places", () => {
     const joined = [[1, 5], [2, 7], [3, 10], [4, 10], [5, 5]].map(([propertyId, percent]) => ({ propertyId, percent }));
     const ranked = rankJoined(rows, joined, [5, 7, 10], new Set([4]));
     expect(ranked.map((r) => r.row.property.id)).toEqual([3, 4, 2, 1, 5]);
-    expect(ranked.filter((r) => r.supports).map((r) => r.row.property.id)).toEqual([3]);
+    expect(ranked.filter((r) => r.rank === "LEAD").map((r) => r.row.property.id)).toEqual([3]);
+    expect(ranked.find((r) => r.row.property.id === 4)!.rank).toBe("HOST");
+  });
+
+  it("names a place by what its owner gives, and one percent makes no ranks", () => {
+    expect([5, 7, 10, 0].map((p) => hostRank(p, [5, 7, 10]))).toEqual(["HOST", "KEY", "LEAD", "HOST"]);
+    expect([5, 10].map((p) => hostRank(p, [5, 10]))).toEqual(["HOST", "LEAD"]);
+    expect(hostRank(5, [5])).toBe("HOST");
+  });
+
+  it("never says more event rooms than are kept or free", () => {
+    expect(eventRooms(12, 4, 30)).toEqual({ left: 8, of: 12 });
+    expect(eventRooms(12, 4, 3)).toEqual({ left: 3, of: 12 });
+    expect(eventRooms(12, 12, 5)).toEqual({ left: 5, of: null });
   });
 });

@@ -1,25 +1,24 @@
 /* The lower half of the ticket: white, joined to the dark half along the line where it tears. */
 .pass { position: relative; display: grid; gap: 14px; padding: 20px 18px 16px; border: 1px solid #cfe3dc; border-top: 0; border-radius: 0 0 10px 10px; background: #fff; color: #063f3a; container-type: inline-size; }
 .pass::before { content: ""; position: absolute; top: -1px; left: 16px; right: 16px; height: 2px; background: repeating-linear-gradient(90deg, #8cc4b5 0 7px, transparent 7px 14px); }
-.pass > ol { position: relative; display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
-.pass > ol li { position: relative; display: grid; grid-template-columns: 38px minmax(0, 1fr); column-gap: 12px; align-content: center; min-height: 40px; }
-.pass > ol i { position: relative; z-index: 1; grid-row: 1 / 3; align-self: center; display: grid; place-items: center; width: 38px; height: 38px; border: 1.5px solid #8cc4b5; border-radius: 50%; background: #fff; color: #02665e; }
-.pass > ol i svg { width: 18px; height: 18px; }
-.pass > ol b { align-self: end; font-size: 14.5px; font-weight: 700; line-height: 1.3; } .pass > ol span { align-self: start; font-size: 13px; line-height: 1.4; color: #40564f; }
-.pass > ol li:not(:last-child)::before { content: ""; position: absolute; top: 34px; bottom: -18px; left: 18px; width: 2px; background: #a9cfc3; }
-/* Selling: everything is there. Coming: amber marks what is still to open. */
-.pass > ol[data-stage="SELLING"] i { border-color: #02665e; background: #02665e; color: #fff; }
-.pass > ol[data-stage="COMING"] [data-n="0"] i { border-color: #02665e; background: #02665e; color: #fff; }
+/* The bed and the race number add up to one ticket: narrow, the words stand under each; wide, beside it. */
+.pass > ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; }
+.pass > ol li { position: relative; display: grid; align-content: start; justify-items: center; gap: 8px; text-align: center; }
+.pass > ol i { position: relative; z-index: 1; display: grid; place-items: center; box-sizing: border-box; width: 46px; height: 46px; border: 2px solid #8cc4b5; border-radius: 50%; background: #fff; color: #02665e; } .pass > ol i svg { width: 21px; height: 21px; }
+.pass > ol p { margin: 0; padding: 0 4px; } .pass > ol b { display: block; font-size: 14.5px; font-weight: 700; line-height: 1.3; } .pass > ol span { display: block; margin-top: 1px; font-size: 13px; line-height: 1.4; color: #40564f; font-variant-numeric: tabular-nums; }
+.pass > ol em { position: absolute; top: 22px; left: calc(50% + 23px); right: calc(-50% + 23px); display: grid; place-items: center; height: 2px; background: #a9cfc3; }
+.pass > ol u { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #dff2ec; box-shadow: 0 0 0 4px #fff; color: #02665e; text-decoration: none; } .pass > ol u svg { width: 13px; height: 13px; stroke-width: 3; }
+/* Selling: the two parts are open rings, the ticket they make is filled. Coming: amber marks what is still to open. */
+.pass > ol[data-stage="SELLING"] [data-n="2"] i, .pass > ol[data-stage="COMING"] [data-n="0"] i { border-color: #02665e; background: #02665e; color: #fff; }
 .pass > ol[data-stage="COMING"] [data-n="1"] i { border-color: #dba96a; background: #fff6e9; color: #8a4526; } .pass > ol[data-stage="COMING"] [data-n="1"] b { color: #8a4526; }
-.with { display: flex; align-items: center; gap: 14px; padding-top: 14px; border-top: 1px solid #dfebe7; } .with small { flex: none; color: #566b65; font-size: 13px; }
-.with ul { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; margin: 0; padding: 0; list-style: none; } .with li { display: grid; align-items: center; min-height: 40px; }
+.with { display: flex; align-items: center; gap: 14px; padding-top: 12px; border-top: 1px solid #dfebe7; } .with small { flex: none; color: #566b65; font-size: 13px; } .with hr { flex: 1; min-width: 12px; height: 0; margin: 0; border: 0; border-top: 2px dotted #b9ddd1; }
+.with ul { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 22px; margin: 0; padding: 0; list-style: none; } .with li { display: grid; align-items: center; min-height: 40px; }
 .with img { width: auto; max-width: 118px; height: 40px; object-fit: contain; } .with b { color: #063f3a; font-size: 16px; font-weight: 700; }
-@media (min-width: 900px) {
+@media (min-width: 1120px) {
   .pass { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 34px; padding: 20px 26px 18px; }
-  .pass > ol { grid-template-columns: repeat(3, auto); justify-content: space-between; }
-  .pass > ol li { padding-right: 20px; background: #fff; }
-  .pass > ol::before { content: ""; position: absolute; top: 50%; left: 20px; right: 40px; height: 2px; margin-top: -1px; background: #a9cfc3; }
-  .pass > ol li:not(:last-child)::before { content: none; }
-  .with { padding: 2px 0 2px 30px; border-top: 0; border-left: 1px solid #dfebe7; }
+  .pass:not(:has(.with)) { grid-template-columns: minmax(0, 1fr); }
+  .pass > ol { display: flex; align-items: center; } .pass > ol li { display: flex; align-items: center; gap: 12px; text-align: left; } .pass > ol li:not(:last-child) { flex: 1; } .pass > ol p { padding: 0; white-space: nowrap; }
+  .pass > ol em { position: relative; inset: auto; flex: 1; min-width: 34px; margin: 0 16px 0 4px; }
+  .with { padding: 2px 0 2px 30px; border-top: 0; border-left: 1px solid #dfebe7; } .with hr { display: none; }
 }
 @media (max-width: 479px) { .pass { padding: 18px 14px 14px; } }

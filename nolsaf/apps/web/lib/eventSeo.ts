@@ -57,24 +57,25 @@ export const eventList = (events: Pick<EventBasics, "slug" | "name">[]) => ({
 });
 
 /** The questions people type before a trip, answered from what this page knows and nothing else. */
-export function eventAnswers(page: EventPage): { ask: string; say: string }[] {
+export type Asked = "BED" | "PLACE" | "NIGHTS" | "ENTRY" | "CHANGE" | "WHO";
+export function eventAnswers(page: EventPage): { about: Asked; ask: string; say: string }[] {
   const { event, dates, roomsOpenOn, staysNear } = page, place = event.places.find((p) => p.slug === page.city);
   const start = place?.venue || place?.region, km = place?.radiusKm;
   const day = (on: string) => `${shortDay(on)} ${on.slice(0, 4)}`;
   return [
     ...(place && start ? [{
-      ask: `Where can I sleep near ${event.name}?`,
+      about: "BED" as const, ask: "Where can I sleep?",
       say: page.programme ? `${page.programme.places ? `${page.programme.places} ${page.programme.places === 1 ? "place is" : "places are"} in the event so far` : "The first places are joining the event"}. Only places that agreed with the event are on this page, with how far each one is from ${start}.` : `${staysNear ? `NoLSAF has ${staysNear} ${staysNear === 1 ? "stay" : "stays"}${km ? ` within ${km} km` : " close to"}${km ? " of" : ""} ${start}. ` : ""}This page shows the free ones, nearest to ${start} first.`,
     }] : []),
-    ...(event.places.length ? [{ ask: `Where is ${event.name} held?`, say: event.places.length === 1 ? `${[place?.venue, event.places[0].region, event.places[0].countryName].filter((part, i, all) => part && all.indexOf(part) === i).join(", ")}.` : `In ${placesLine(event.places, 12)}.` }] : []),
-    { ask: "Which nights should I book?", say: roomsOpenOn ? `Rooms open on ${day(roomsOpenOn)}, one year before the event.` : dates ? `Arrive ${day(dates.checkIn)} and leave ${day(dates.checkOut)} to be there in time. You can choose other nights.` : "The dates are not announced yet. This page will have them first." },
+    ...(event.places.length ? [{ about: "PLACE" as const, ask: "Where is it held?", say: event.places.length === 1 ? `${[place?.venue, event.places[0].region, event.places[0].countryName].filter((part, i, all) => part && all.indexOf(part) === i).join(", ")}.` : `In ${placesLine(event.places, 12)}.` }] : []),
+    { about: "NIGHTS" as const, ask: "Which nights should I book?", say: roomsOpenOn ? `Rooms open on ${day(roomsOpenOn)}, one year before the event.` : dates ? `Arrive ${day(dates.checkIn)} and leave ${day(dates.checkOut)} to be there in time. You can choose other nights.` : "The dates are not announced yet. This page will have them first." },
     ...(page.programme && page.programme.stage !== "SELLING" ? [
-      { ask: "Where do I get my entry?", say: page.programme.stage === "COMING" ? "On this page, soon. It will be sold together with your stay, in one payment. A stay booked before that day comes without an entry." : "Entries are closed. You can still book a stay and come to support." },
-      { ask: "Who organises it?", say: behind(page.programme) },
+      { about: "ENTRY" as const, ask: "Where do I get my entry?", say: page.programme.stage === "COMING" ? "On this page, soon. It will be sold together with your stay, in one payment. A stay booked before that day comes without an entry." : "Entries are closed. You can still book a stay and come to support." },
+      { about: "WHO" as const, ask: "Who organises it?", say: behind(page.programme) },
     ] : page.programme ? [
-      { ask: "Where do I get my entry?", say: page.programme.soldOut ? "All entries are sold. You can still book a stay and come to support." : `Here, together with your stay and in one payment. One entry is ${eventMoney(page.programme.fee, "TZS")}, and each runner gets their own ticket.` },
-      { ask: "What if a runner cannot come?", say: `Give the entry back until ${page.programme.refundWords} for your money, or put another runner's name on it until ${page.programme.nameWords}.` },
-      { ask: "Who organises it?", say: behind(page.programme) },
-    ] : [{ ask: "Where do I get my entry?", say: "From the organiser. NoLSAF books the stays only." }]),
+      { about: "ENTRY" as const, ask: "Where do I get my entry?", say: page.programme.soldOut ? "All entries are sold. You can still book a stay and come to support." : `Here, together with your stay and in one payment. One entry is ${eventMoney(page.programme.fee, "TZS")}, and each runner gets their own ticket.` },
+      { about: "CHANGE" as const, ask: "What if a runner cannot come?", say: `Give the entry back until ${page.programme.refundWords} for your money, or put another runner's name on it until ${page.programme.nameWords}.` },
+      { about: "WHO" as const, ask: "Who organises it?", say: behind(page.programme) },
+    ] : [{ about: "ENTRY" as const, ask: "Where do I get my entry?", say: "From the organiser. NoLSAF books the stays only." }]),
   ];
 }
