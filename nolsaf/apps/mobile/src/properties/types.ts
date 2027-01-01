@@ -36,7 +36,12 @@ export type LongStayDetails = LongStayRate & {
   utilities?: Partial<Record<LongStayUtility, "INCLUDED" | "TENANT">>;
   billEstimates?: Partial<Record<LongStayUtility, number | null>> | null;
   noticePeriodDays?: number;
-  residencyRules?: { petsAllowed: boolean; maxOccupants: number } | null;
+  residencyRules?: {
+    petsAllowed: boolean; maxOccupants: number;
+    /** The tenants' own rules, where a nightly place is also let by the month. */
+    smokingPolicy?: string | null; overnightGuests?: string | null; overnightNights?: number | null; quietHours?: string | null; other?: string | null;
+    /** Photos of each home let by the month, by what they show. */ monthlyPhotos?: Array<{ roomCode: string | null; photos: Array<{ url: string; area: string }> }> | null;
+    /** Things only monthly tenants get. */ monthlyAmenities?: Array<{ roomCode: string | null; items: string[] }> | null } | null;
   availableFrom: string | null;
   availableNow: boolean;
   reserved: boolean;
@@ -49,6 +54,14 @@ type MonthlyOption = Pick<LongStayDetails, "monthlyRent" | "depositAmount" | "mi
   room?: { code: string; label: string; total: number; monthly: number } | null;
 };
 export type MonthlyOffer = LongStayDetails & Pick<MonthlyOption, "room"> & { options?: MonthlyOption[] };
+
+export type FurnishingKind = "FURNISHED" | "SEMI" | "UNFURNISHED";
+export type FurnitureKey = "BED" | "WARDROBE" | "SEATING" | "TABLE" | "COOKING" | "FRIDGE";
+/** STAYS: in the home. BRING: the tenant's own. PART: some of it stays, or only some of the homes have it. */
+export type FurnitureAt = "STAYS" | "BRING" | "PART";
+export type FurnitureItem = { key: FurnitureKey; at: FurnitureAt };
+export type FurnishingCard = { kind: FurnishingKind; items: FurnitureItem[] };
+type MonthlyCard = LongStayRate & { inspected: boolean; /** Absent from an older API. */ furnishing?: FurnishingCard | null };
 
 export type PublicPropertyCard = {
   id: number;
@@ -81,9 +94,9 @@ export type PublicPropertyCard = {
   /** The size that was searched for; basePrice is then that size's own price. */
   matchedBedrooms?: number | null;
   rentalMode?: RentalMode;
-  longStay?: (LongStayRate & { inspected: boolean }) | null;
+  longStay?: MonthlyCard | null;
   /** A nightly place that is also let by the month. */
-  monthly?: (LongStayRate & { inspected: boolean }) | null;
+  monthly?: MonthlyCard | null;
   /** Which of the two this search is about. */
   stayView?: "night" | "month";
 };
@@ -105,7 +118,7 @@ export type RoomSpec = {
   maxGuestsPerUnit?: number;
   includedGuests?: number;
   extraGuestFee?: number;
-  bedrooms?: Array<{ name?: string; beds?: Record<string, number | string | null | undefined>; sleeps?: number }>;
+  bedrooms?: Array<{ name?: string; beds?: Record<string, number | string | null | undefined>; sleeps?: number; wardrobe?: boolean; tenantBrings?: string[] }>;
   beds?: number | Record<string, number | string | null | undefined>;
   images?: string[];
   roomImages?: string[];
@@ -227,7 +240,7 @@ export type PropertySearchParams = {
   /** Comma separated service names every result must have. */
   services?: string;
   leaseMonths?: number;
-  furnishing?: "FURNISHED" | "SEMI" | "UNFURNISHED";
+  furnishing?: FurnishingKind;
   inspectedOnly?: boolean;
   noDeposit?: boolean;
   paymentModes?: string;

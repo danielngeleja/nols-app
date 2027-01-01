@@ -1,5 +1,5 @@
 import { useIsFocused } from "@react-navigation/native";
-import { Bath, BrickWall, Camera, Check, ChevronDown, Droplets, Flame, IdCard, Lock, MapPin, Minus, Receipt, Route, ShieldCheck, Sofa, X, Zap } from "lucide-react-native";
+import { Bath, BrickWall, Camera, Check, ChevronDown, Droplets, Flame, IdCard, Lock, MapPin, Receipt, Route, ShieldCheck, Sofa, X, Zap } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Animated, AppState, Dimensions, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
@@ -9,6 +9,7 @@ import type { LongStayInspectionReport } from "../properties";
 import { colors, spacing } from "../theme";
 import { AppCard } from "./AppCard";
 import { AppText } from "./AppText";
+import { InspectionVisit } from "./InspectionVisit";
 
 const SIZE = 184;
 const EACH = 1300;
@@ -85,16 +86,7 @@ export function InspectionSeal({ report }: { report: LongStayInspectionReport })
       {open ? (
         <View style={styles.list}>
           {missed ? <AppText variant="label" weight="semiBold" tone="warning">Every required check passed. Something extra was not met.</AppText> : null}
-          {all.map((row) => {
-            const Icon = !passed ? row.Icon : row.result === "PASS" ? Check : row.result === "FAIL" ? X : Minus;
-            const said = !passed || row.result === "PASS" ? "" : row.result === "FAIL" ? "Not met" : row.result === "NA" ? "Does not apply" : "Not recorded";
-            return (
-              <View key={row.key} accessible accessibilityLabel={`${row.result === "PASS" ? "Passed. " : said ? `${said}. ` : ""}${row.label}${row.required ? "" : ", optional"}`} style={styles.row}>
-                <Icon size={16} color={row.result === "FAIL" ? colors.warning : row.result === "PASS" || !passed ? colors.primary : colors.softText} />
-                <AppText variant="label" tone="muted" style={styles.flex}>{row.label}{said ? <AppText variant="label" weight="semiBold" tone={row.result === "FAIL" ? "warning" : "soft"}>{`  ${said}`}</AppText> : null}</AppText>
-              </View>
-            );
-          })}
+          <InspectionVisit checks={all} done={passed} />
         </View>
       ) : null}
     </AppCard>
@@ -153,12 +145,10 @@ function part(i: number, count: number): string {
 
 const styles = StyleSheet.create({
   center: { textAlign: "center" },
-  flex: { flex: 1, minWidth: 0 },
   block: { alignSelf: "center", marginTop: spacing[4], marginBottom: spacing[3] },
   ring: { width: SIZE, height: SIZE },
   middle: { ...StyleSheet.absoluteFill, paddingHorizontal: 32, alignItems: "center", justifyContent: "center", gap: spacing[2] },
   toggle: { minHeight: 46, marginTop: spacing[3], flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderTopWidth: 1, borderColor: colors.brand[100] },
   turned: { transform: [{ rotate: "180deg" }] },
-  list: { gap: spacing[2], paddingBottom: spacing[1] },
-  row: { flexDirection: "row", alignItems: "flex-start", gap: spacing[2] }
+  list: { gap: spacing[2] }
 });

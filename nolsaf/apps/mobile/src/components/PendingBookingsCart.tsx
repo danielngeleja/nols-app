@@ -1,14 +1,15 @@
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useNavigation } from "@react-navigation/native";
-import { Building2, ChevronRight, ShoppingCart, TicketsPlane, UsersRound, X } from "lucide-react-native";
+import { ShoppingCart } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Easing, Modal, PanResponder, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Animated, Easing, PanResponder, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "../auth";
 import { fetchMyBookings } from "../bookings/bookingsApi";
 import { paymentCaseOpen } from "../bookings/paymentCase";
 import type { BookingListItem } from "../bookings/types";
+import { cancelDay, tidyTitle } from "../cancellations/words";
 import { fetchMyGroupBookings, GroupBookingListItem } from "../groupStays";
 import { groupStayStatus } from "../groupStays/expiry";
 import { useReducedMotion } from "../lib/useReducedMotion";
@@ -16,11 +17,15 @@ import { RootStackParamList } from "../navigation/types";
 import { CustomerTourBookingSummary, fetchCustomerTourBooking, fetchCustomerTourBookings } from "../tours";
 import { colors, radius, spacing } from "../theme";
 import { AppText } from "./AppText";
+import { type PendingRow, PendingSheet } from "./PendingSheet";
 
 type PendingCartItem =
-  | { key: string; kind: "stay"; title: string; detail: string; booking: BookingListItem }
-  | { key: string; kind: "tour"; title: string; detail: string; booking: CustomerTourBookingSummary }
-  | { key: string; kind: "group"; title: string; detail: string; booking: GroupBookingListItem };
+  | (PendingRow & { kind: "stay"; booking: BookingListItem })
+  | (PendingRow & { kind: "tour"; booking: CustomerTourBookingSummary })
+  | (PendingRow & { kind: "group"; booking: GroupBookingListItem });
+
+const between = (from?: string | null, to?: string | null) => [cancelDay(from), cancelDay(to)].filter((day, i, all) => day && all.indexOf(day) === i).join(" to ");
+const money = (amount: number | null | undefined, currency?: string | null) => (Number(amount) > 0 ? `${currency || "TZS"} ${Math.round(Number(amount)).toLocaleString("en-US")}` : null);
 
 function isFutureOrUnset(value: string | null | undefined, now: number) {
   if (!value) return true;
@@ -32,7 +37,7 @@ function isFutureOrUnset(value: string | null | undefined, now: number) {
  * A navigation-level payment cart. It lives above the stack so it stays visible
  * while screens scroll and while the traveller moves between app sections.
  */
-export function PendingBookingsCart({ inline = false }: { inline?: boolean }) {
+export function PendingBookingsCart({ inline = false, joined = false }: { inline?: boolean; /** Inside one shared button with what stands after it. */ joined?: boolean }) {
   const { token } = useAuth();
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
@@ -158,8 +163,11 @@ export function PendingBookingsCart({ inline = false }: { inline?: boolean }) {
         .map((booking): PendingCartItem => ({
           key: `stay-${booking.id}`,
           kind: "stay",
-          title: booking.property?.title || "Stay booking",
-          detail: "Stay · payment required",
+          title: booking.property?.title ? tidyTitle(booking.property.title) : "Your stay",
+          days: between(booking.checkIn, booking.checkOut),
+          // Event entries are paid together with the stay, but never counted in its own total.
+          amount: booking.totalAmount == null ? null : money(Number(booking.totalAmount) + Number(booking.event?.amount ?? 0)),
+          until: booking.draftExpiresAt ?? null,
           booking
         })),
       ...tourDrafts
@@ -172,8 +180,10 @@ export function PendingBookingsCart({ inline = false }: { inline?: boolean }) {
         .map((booking): PendingCartItem => ({
           key: `tour-${booking.id}`,
           kind: "tour",
-          title: booking.title || "Tour package",
-          detail: "Tour package · payment required",
+          title: booking.title || "Your tour",
+          days: between(booking.startDate, booking.endDate),
+          amount: money(booking.grossAmount, booking.currency),
+          until: booking.draftExpiresAt ?? null,
           booking
         })),
       ...groupDeposits
@@ -182,7 +192,9 @@ export function PendingBookingsCart({ inline = false }: { inline?: boolean }) {
           key: `group-${booking.id}`,
           kind: "group",
           title: `${booking.toRegion || "Group"} stay`,
-          detail: "Group stay · deposit required",
+          days: between(booking.checkIn, booking.checkOut),
+          amount: money(booking.depositAmount, booking.currency),
+          until: booking.depositDueAt ?? null,
           booking
         }))
     ],
@@ -273,11 +285,12 @@ export function PendingBookingsCart({ inline = false }: { inline?: boolean }) {
       accessibilityLabel={`${items.length} ${items.length === 1 ? "booking" : "bookings"} waiting for payment`}
       accessibilityHint="Opens your pending booking cart"
       onPress={() => setCartVisible(true)}
-      style={({ pressed }) => [inline ? styles.inlineButton : styles.cartButton, pressed && styles.cartButtonPressed]}
+      style={({ pressed }) => [inline ? styles.inlineButton : styles.cartButton, joined && styles.joined, pressed && (joined ? styles.joinedPressed : styles.cartButtonPressed)]}
     >
-      <ShoppingCart color={inline ? colors.primary : colors.white} size={inline ? 17 : 20} strokeWidth={2.5} />
+      <ShoppingCart color={inline ? colors.primary : colors.white} size={20} strokeWidth={inline ? 2 : 2.5} />
+      {joined ? <View style={styles.seam} /> : null}
       <View style={inline ? styles.inlineBadge : styles.badge}>
-        <AppText variant="caption" weight="extraBold" tone={inline ? "primary" : "inverse"} style={styles.badgeText}>
+        <AppText variant="caption" weight="extraBold" tone="inverse" style={styles.badgeText}>
           {items.length > 9 ? "9+" : String(items.length)}
         </AppText>
       </View>
@@ -299,85 +312,8 @@ export function PendingBookingsCart({ inline = false }: { inline?: boolean }) {
         </Animated.View>
       </Animated.View>}
 
-      <PendingCartSheet
-        visible={cartVisible}
-        items={items}
-        openingKey={openingKey}
-        onClose={() => setCartVisible(false)}
-        onOpen={openItem}
-      />
+      <PendingSheet visible={cartVisible} rows={items} now={now} opening={openingKey} onClose={() => setCartVisible(false)} onOpen={(key) => { const item = items.find((one) => one.key === key); if (item) void openItem(item); }} />
     </>
-  );
-}
-
-function PendingCartSheet({
-  visible,
-  items,
-  openingKey,
-  onClose,
-  onOpen
-}: {
-  visible: boolean;
-  items: PendingCartItem[];
-  openingKey: string | null;
-  onClose: () => void;
-  onOpen: (item: PendingCartItem) => void;
-}) {
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.modalRoot}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close pending bookings" onPress={onClose} style={StyleSheet.absoluteFill} />
-        <View style={styles.sheet}>
-          <View style={styles.handle} />
-          <View style={styles.sheetHeader}>
-            <View style={styles.sheetTitleRow}>
-              <View style={styles.sheetIcon}>
-                <ShoppingCart color={colors.white} size={20} strokeWidth={2.4} />
-              </View>
-              <View style={styles.sheetTitleText}>
-                <AppText variant="title" weight="extraBold">Pending bookings</AppText>
-                <AppText variant="caption" tone="muted">
-                  Choose what you want to finish paying
-                </AppText>
-              </View>
-            </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} onPress={onClose} style={styles.closeButton}>
-              <X color={colors.primary} size={20} />
-            </Pressable>
-          </View>
-
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.list}>
-            {items.map((item) => {
-              const Icon = item.kind === "stay" ? Building2 : item.kind === "tour" ? TicketsPlane : UsersRound;
-              const loading = openingKey === item.key;
-              return (
-                <Pressable
-                  key={item.key}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Continue payment for ${item.title}`}
-                  disabled={Boolean(openingKey)}
-                  onPress={() => onOpen(item)}
-                  style={({ pressed }) => [styles.item, pressed && styles.itemPressed]}
-                >
-                  <View style={styles.itemIcon}>
-                    <Icon color={colors.primary} size={19} />
-                  </View>
-                  <View style={styles.itemText}>
-                    <AppText variant="bodySmall" weight="extraBold" numberOfLines={1}>{item.title}</AppText>
-                    <AppText variant="caption" tone="muted" numberOfLines={1}>{item.detail}</AppText>
-                  </View>
-                  {loading ? <ActivityIndicator color={colors.primary} /> : <ChevronRight color={colors.primary} size={18} />}
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-
-          <AppText variant="caption" tone="muted" style={styles.note}>
-            Paid, expired, and unavailable bookings disappear automatically.
-          </AppText>
-        </View>
-      </View>
-    </Modal>
   );
 }
 
@@ -430,24 +366,31 @@ const styles = StyleSheet.create({
     elevation: 10
   },
   inlineButton: {
-    minHeight: 44,
-    flexDirection: "row",
+    width: 44,
+    height: 44,
     alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    borderRadius: radius.sm,
+    justifyContent: "center",
+    borderRadius: radius.full,
     borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.brand[50]
+    borderColor: "#c6ddd5",
+    backgroundColor: colors.white
   },
+  joined: { width: 50, borderWidth: 0, borderRadius: 0 },
+  joinedPressed: { backgroundColor: "#eef8f5" },
+  seam: { position: "absolute", right: 0, width: 1, height: 20, backgroundColor: "#c6ddd5" },
   inlineBadge: {
-    minWidth: 16,
-    height: 16,
+    position: "absolute",
+    top: 5,
+    left: "52%",
+    minWidth: 17,
+    height: 17,
     paddingHorizontal: 3,
+    borderWidth: 1.5,
+    borderColor: colors.white,
     borderRadius: radius.full,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: colors.brand[100]
+    backgroundColor: colors.primary
   },
   cartButtonPressed: {
     opacity: 0.86,
@@ -470,109 +413,5 @@ const styles = StyleSheet.create({
   badgeText: {
     fontSize: 9,
     lineHeight: 11
-  },
-  modalRoot: {
-    flex: 1,
-    justifyContent: "flex-end",
-    backgroundColor: "rgba(1,42,38,0.48)"
-  },
-  sheet: {
-    maxHeight: "72%",
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[4],
-    paddingTop: spacing[2],
-    paddingBottom: spacing[5],
-    shadowColor: colors.black,
-    shadowOffset: { width: 0, height: -8 },
-    shadowOpacity: 0.18,
-    shadowRadius: 18,
-    elevation: 12
-  },
-  handle: {
-    alignSelf: "center",
-    width: 42,
-    height: 4,
-    borderRadius: radius.full,
-    backgroundColor: colors.border,
-    marginBottom: spacing[3]
-  },
-  sheetHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: spacing[3],
-    marginBottom: spacing[4]
-  },
-  sheetTitleRow: {
-    minWidth: 0,
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3]
-  },
-  sheetIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.primary
-  },
-  sheetTitleText: {
-    minWidth: 0,
-    flex: 1,
-    gap: 2
-  },
-  closeButton: {
-    width: 38,
-    height: 38,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100]
-  },
-  list: {
-    gap: spacing[2],
-    paddingBottom: spacing[3]
-  },
-  item: {
-    minWidth: 0,
-    minHeight: 64,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.brand[50],
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  itemPressed: {
-    opacity: 0.78,
-    transform: [{ scale: 0.99 }]
-  },
-  itemIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.brand[100]
-  },
-  itemText: {
-    minWidth: 0,
-    flex: 1,
-    gap: 2
-  },
-  note: {
-    textAlign: "center",
-    paddingTop: spacing[2]
   }
 });

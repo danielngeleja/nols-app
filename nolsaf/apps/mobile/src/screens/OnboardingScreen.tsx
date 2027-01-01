@@ -6,12 +6,15 @@ import { Animated, Easing, ImageSourcePropType, Pressable, ScrollView, StyleShee
 
 import { useAuth } from "../auth";
 import { AppCard, AppStack, AppText, CityPhotos, CustomerBottomNav, GetThereSection, GuestBottomNav, LoadProblem, MonthlyHomes, NolsafLogoMark, SafeScreen, TourTrips } from "../components";
+import { NextEvent } from "../components/NextEvent";
+import { type EventListItem, fetchEvents, nextEvent, todayEat } from "../events";
 import { isMonthlyCard } from "../properties/monthlyHome";
 import { offerBootLogo } from "../lib/bootGlide";
 import { useReducedMotion } from "../lib/useReducedMotion";
 import { RootStackParamList } from "../navigation/types";
 import { fetchCustomerNotifications } from "../notifications";
 import { fetchCitySummary } from "../properties/propertiesApi";
+import { TOWNS } from "../properties/places";
 import { fetchMyBookings } from "../bookings/bookingsApi";
 import type { BookingListItem } from "../bookings/types";
 import { fetchPublicProperties, fetchPublicPropertiesHomeSummary, PublicPropertyCard } from "../properties";
@@ -66,28 +69,7 @@ const propertyTypes: Array<{
 
 
 // NoLSAF covers Tanzania only (Kenya and Uganda were removed from the web and search).
-const majorCities: Array<{
-  key: string;
-  name: string;
-  country: "Tanzania";
-}> = [
-  { key: "dar-es-salaam", name: "Dar es Salaam", country: "Tanzania" },
-  { key: "arusha", name: "Arusha", country: "Tanzania" },
-  { key: "zanzibar", name: "Zanzibar", country: "Tanzania" },
-  { key: "dodoma", name: "Dodoma", country: "Tanzania" },
-  { key: "mwanza", name: "Mwanza", country: "Tanzania" },
-  { key: "kilimanjaro", name: "Kilimanjaro", country: "Tanzania" },
-  { key: "tanga", name: "Tanga", country: "Tanzania" },
-  { key: "morogoro", name: "Morogoro", country: "Tanzania" },
-  { key: "mbeya", name: "Mbeya", country: "Tanzania" },
-  { key: "iringa", name: "Iringa", country: "Tanzania" },
-  { key: "kigoma", name: "Kigoma", country: "Tanzania" },
-  { key: "mtwara", name: "Mtwara", country: "Tanzania" },
-  { key: "lindi", name: "Lindi", country: "Tanzania" },
-  { key: "tabora", name: "Tabora", country: "Tanzania" },
-  { key: "bagamoyo", name: "Bagamoyo", country: "Tanzania" },
-  { key: "pemba", name: "Pemba", country: "Tanzania" }
-];
+const majorCities = TOWNS.map((name) => ({ key: name.toLowerCase().replace(/ /g, "-"), name }));
 
 /**
  * The search box with its rotating hint ("Search Serengeti..."). Kept in its own
@@ -160,6 +142,7 @@ export function OnboardingScreen({ navigation }: Props) {
   const [citiesLoaded, setCitiesLoaded] = useState(false);
   const [featuredOperators, setFeaturedOperators] = useState<FeaturedTourOperator[]>([]);
   const [operatorsLoading, setOperatorsLoading] = useState(true);
+  const [event, setEvent] = useState<EventListItem | null>(null);
   // Two cards and a slice of the third are visible, so the row clearly slides.
   // Card rails on phones show exactly two cards plus a thin slice of the next one, so the
   // row reads as swipeable. Tablets keep a fixed card width and simply fit more.
@@ -242,6 +225,13 @@ export function OnboardingScreen({ navigation }: Props) {
     };
   }, []);
 
+
+  // The next event, when there is one. The page never waits for it and says nothing when it does not come.
+  useEffect(() => {
+    let mounted = true;
+    fetchEvents().then((events) => { if (mounted) setEvent(nextEvent(events)); }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -441,6 +431,15 @@ export function OnboardingScreen({ navigation }: Props) {
             />
           </AppCard>
         </View>
+
+        {event ? (
+          <View>
+            <AppStack gap={3}>
+              <SectionHeader title="Coming up" actionLabel="All events" onAction={() => navigation.navigate("Events")} />
+              <NextEvent event={event} today={todayEat()} onPress={() => navigation.navigate("Event", { slug: event.slug, name: event.name })} />
+            </AppStack>
+          </View>
+        ) : null}
 
         {/* Stay types: the most stocked first, capped, with a way to see everything. */}
         <View>

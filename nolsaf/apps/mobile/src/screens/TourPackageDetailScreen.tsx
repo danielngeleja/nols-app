@@ -4,12 +4,11 @@
  * The top of this page is where a traveller decides, so it answers in the order they ask:
  *
  *   1. Top        the photo in its own card (type and difficulty inside), the name, who runs it
- *   2. Decide     three facts with icons: how long, how many of us, what a day costs
- *   3. Journey    the route with nights at each stop, then how you sleep, eat and travel
- *   4. Included   the headline inclusions as icons; tap to jump to the full list
- *   5. Story      about the trip, justified, folds behind a chevron
+ *   2. Journey    the route, a day on it (travel, eat, sleep), and how long, how many, what a day costs
+ *   3. Included   the headline inclusions as icons; tap to jump to the full list
+ *   4. Story      about the trip, justified, folds behind a chevron
  *
- * Below that: the day by day plan, the full price cover, notes, and the operator.
+ * Below that: the day by day plan, the full price cover, and the trust line that ends at the operator and their note.
  */
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { StatusBar } from "expo-status-bar";
@@ -23,7 +22,6 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  CalendarClock,
   Compass,
   Gauge,
   Globe,
@@ -31,7 +29,6 @@ import {
   Landmark,
   MapPin,
   Mountain,
-  Users,
   UtensilsCrossed,
   Wallet,
   Waves
@@ -42,8 +39,6 @@ import {
   Animated,
   Easing,
   LayoutAnimation,
-  NativeScrollEvent,
-  NativeSyntheticEvent,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -55,6 +50,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "../auth";
 import { LoadProblem, PageLoading, AppText, BottomActionBar, NolsafTrustCard, PhotoScrim, RemoteImage, SafeScreen, ScreenHeader, TourItinerary } from "../components";
 import { groupInclusions, mergeInclusions, packedOf, routeNights, tripLength } from "../components/tripInsights";
+import { type DayStop, TripDay, type TripFact } from "../components/TripDay";
 import { RootStackParamList } from "../navigation/types";
 import {
   DiscoveryOperator,
@@ -117,7 +113,7 @@ const EXTRA_LINE = "#fcd34d";
 export function TourPackageDetailScreen({ route, navigation }: Props) {
   const { agentId, operatorKey, packageId, operatorName } = route.params;
   const { token } = useAuth();
-  const { height } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
   // The photo sits in its own rounded card: present, never taking over the screen.
   const photoHeight = Math.round(Math.min(Math.max(height * 0.26, 190), 240));
 
@@ -209,6 +205,8 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
   const opName = operator.operatorName || operatorName || "Tour operator";
   const stops = routeStops(pkg.destination, pkg.meetingPoint);
   const { days, nights } = tripLength(pkg);
+  // More places than fit side by side: the route slides.
+  const slides = stops.length * 84 > width - spacing[4] * 4 + 24;
   const perStop = routeNights(pkg, stops, nights);
   const packed = packedOf(pkg);
   const shownChips = packed.chips.slice(0, PACKED_SHOWN);
@@ -261,19 +259,19 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
   const aboutRotate = aboutTurn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "180deg"] });
   const jumpToCover = () => pageRef.current?.scrollTo({ y: Math.max(0, sheetY + coverY - spacing[3]), animated: true });
 
-  // How the days are lived: sleep, eat, travel. Only what the operator filled in.
-  const living: Array<{ Icon: typeof Globe; label: string; value: string }> = [];
-  if (pkg.accommodation) living.push({ Icon: BedDouble, label: "Sleep", value: pkg.accommodation });
-  if (pkg.mealPlan) living.push({ Icon: UtensilsCrossed, label: "Eat", value: pkg.mealPlan });
+  // How the days are lived, in the order of a day: travel, eat, sleep. Only what the operator filled in.
+  const living: DayStop[] = [];
   if (pkg.mode) living.push({ Icon: Car, label: "Travel", value: pkg.mode });
+  if (pkg.mealPlan) living.push({ Icon: UtensilsCrossed, label: "Eat", value: pkg.mealPlan });
+  if (pkg.accommodation) living.push({ Icon: BedDouble, label: "Sleep", value: pkg.accommodation.replace(/\s*\/\s*/g, " / ") });
 
   // The three numbers that decide.
-  const decide: Array<{ Icon: typeof Globe; label: string; big: string; small: string; money?: boolean }> = [];
-  if (days) decide.push({ Icon: CalendarClock, label: "Length", big: `${days} ${days === 1 ? "day" : "days"}`, small: nights ? `${nights} ${nights === 1 ? "night" : "nights"}` : "day trip" });
-  else if (duration) decide.push({ Icon: CalendarClock, label: "Length", big: duration, small: "in total" });
-  if (group) decide.push({ Icon: Users, label: "Group", big: group.big, small: group.small === "guests" ? "travellers" : group.small });
-  if (perDay) decide.push({ Icon: Wallet, label: "Per day", big: perDay, small: "each traveller", money: true });
-  else if (price) decide.push({ Icon: Wallet, label: "Price", big: price, small: "per person", money: true });
+  const decide: TripFact[] = [];
+  if (days) decide.push({ big: `${days} ${days === 1 ? "day" : "days"}`, small: nights ? `${nights} ${nights === 1 ? "night" : "nights"}` : "no night" });
+  else if (duration) decide.push({ big: duration, small: "in total" });
+  if (group) decide.push({ big: group.big, small: group.small === "guests" ? "travellers" : group.small });
+  if (perDay) decide.push({ big: perDay, small: "a day each" });
+  else if (price) decide.push({ big: price, small: "per person" });
 
   // A slow drift inside the photo card; the title shows in the top bar once it scrolls away.
   const driftScale = drift.interpolate({ inputRange: [0, 1], outputRange: [1.04, 1.12] });
@@ -360,36 +358,11 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
             <View style={styles.flex} />
             <ChevronRight color={colors.softText} size={16} />
           </Pressable>
-
-          {/* 2. Decide: how long, how many, what a day costs */}
-          {decide.length ? (
-            <View style={styles.decide}>
-              {decide.map((d, i) => {
-                const DIcon = d.Icon;
-                return (
-                  <View key={d.label} style={[styles.decideCell, i > 0 && styles.decideCellSep]}>
-                    <View style={styles.decideIcon}>
-                      <DIcon color={colors.primary} size={15} />
-                    </View>
-                    <AppText variant="caption" tone="soft" numberOfLines={1}>
-                      {d.label}
-                    </AppText>
-                    <AppText variant="bodySmall" weight="bold" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={d.money ? styles.decideMoney : null}>
-                      {d.big}
-                    </AppText>
-                    <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.decideSmall}>
-                      {d.small}
-                    </AppText>
-                  </View>
-                );
-              })}
-            </View>
-          ) : null}
         </View>
 
         <View style={styles.sheet} onLayout={(e) => setSheetY(e.nativeEvent.layout.y)}>
-          {/* 3. Journey */}
-          {stops.length > 1 || living.length ? (
+          {/* 2. Journey: the route, a day on it, and how long, how many of us, what a day costs */}
+          {stops.length > 1 || living.length || decide.length ? (
             <View style={styles.card}>
               <View style={styles.cardHead}>
                 <AppText variant="titleSm" weight="extraBold">
@@ -406,14 +379,14 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
               </View>
 
               {stops.length > 1 ? (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} scrollEnabled={stops.length > 4} contentContainerStyle={styles.routeScroll}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} scrollEnabled={slides} contentContainerStyle={styles.routeScroll}>
                   {stops.map((stop, i) => {
                     const n = perStop?.[i] ?? 0;
                     const first = i === 0;
                     const lastStop = i === stops.length - 1;
                     const note = perStop ? (n ? `${n} ${n === 1 ? "night" : "nights"}` : first ? "Start" : "Day visit") : first ? "Start" : null;
                     return (
-                      <View key={`${stop}-${i}`} style={[styles.routeStop, stops.length > 4 && styles.routeStopFixed]}>
+                      <View key={`${stop}-${i}`} style={[styles.routeStop, slides && styles.routeStopFixed]}>
                         <View style={styles.routeTrack}>
                           <View style={[styles.routeLine, first && styles.routeLineHidden]} />
                           <View style={[styles.routeDot, (first || lastStop) && styles.routeDotEnd, n > 0 && styles.routeDotStay]} />
@@ -433,23 +406,7 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
                 </ScrollView>
               ) : null}
 
-              {living.length ? (
-                <View style={[styles.living, stops.length > 1 && styles.livingSep]}>
-                  {living.map((l) => (
-                    <View key={l.label} style={styles.livingRow}>
-                      <View style={styles.livingIcon}>
-                        <l.Icon color={colors.primary} size={15} />
-                      </View>
-                      <AppText variant="caption" tone="soft" style={styles.livingLabel}>
-                        {l.label}
-                      </AppText>
-                      <AppText variant="bodySmall" weight="semiBold" style={styles.flex}>
-                        {l.value}
-                      </AppText>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
+              {living.length || decide.length ? <TripDay stops={living} facts={decide} /> : null}
             </View>
           ) : null}
 
@@ -626,7 +583,7 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
             </View>
           ) : null}
 
-          {pkg.notes ? (
+          {pkg.notes && !pkg.trust ? (
             <View style={styles.note}>
               <Info color={colors.primary} size={16} />
               <View style={styles.flex}>
@@ -645,6 +602,7 @@ export function TourPackageDetailScreen({ route, navigation }: Props) {
           {pkg.trust ? (
             <NolsafTrustCard
               trust={pkg.trust}
+              note={pkg.notes}
               operator={{
                 name: opName,
                 onPress: openOperator,
@@ -780,29 +738,6 @@ const styles = StyleSheet.create({
     gap: spacing[5]
   },
 
-  // 2. Decide
-  decide: {
-    flexDirection: "row",
-    borderRadius: radius.lg,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingVertical: spacing[3]
-  },
-  decideCell: { flex: 1, minWidth: 0, alignItems: "center", paddingHorizontal: spacing[2], gap: 2 },
-  decideCellSep: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
-  decideIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50],
-    marginBottom: 2
-  },
-  decideMoney: { color: colors.primary },
-  decideSmall: { marginTop: -2 },
-
   // Cards
   card: { borderRadius: radius.lg, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.border, padding: spacing[4], gap: spacing[4] },
   cardHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[3] },
@@ -810,7 +745,7 @@ const styles = StyleSheet.create({
   // 3. Journey
   routeScroll: { flexGrow: 1 },
   routeStop: { flex: 1, minWidth: 0, alignItems: "center", gap: 4 },
-  routeStopFixed: { flex: 0, width: 84 },
+  routeStopFixed: { flex: undefined, width: 84, flexShrink: 0 },
   routeTrack: { flexDirection: "row", alignItems: "center", alignSelf: "stretch", height: 14 },
   routeLine: { flex: 1, height: 2, backgroundColor: colors.brand[200] },
   routeLineHidden: { backgroundColor: "transparent" },
@@ -818,11 +753,6 @@ const styles = StyleSheet.create({
   routeDotStay: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary },
   routeDotEnd: { width: 14, height: 14, borderRadius: 7, backgroundColor: colors.white, borderWidth: 3, borderColor: colors.primary },
   routeName: { textAlign: "center", paddingHorizontal: 2 },
-  living: { gap: spacing[2] },
-  livingSep: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: spacing[3] },
-  livingRow: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
-  livingIcon: { width: 30, height: 30, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
-  livingLabel: { width: 44 },
 
   // 4. Included
   packed: { flexDirection: "row" },
@@ -929,7 +859,7 @@ const styles = StyleSheet.create({
     overflow: "hidden"
   },
   opLogoImg: { width: "88%", height: "88%" },
-  trustLogo: { width: 22, height: 22, borderRadius: 6, overflow: "hidden", borderWidth: 1, borderColor: colors.border },
+  trustLogo: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.white, overflow: "hidden", borderWidth: 1, borderColor: colors.border },
 
   bar: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
   bookBtn: {

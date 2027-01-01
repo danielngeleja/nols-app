@@ -18,6 +18,12 @@ describe("notifications", () => {
   it("opens the screen a message names, or the page of its kind", () => {
     expect(noticeWay(make({ meta: { action: { screen: "RideDetail", params: { id: 5 } } } }))).toMatchObject({ screen: "RideDetail", params: { id: 5 } });
     expect(noticeWay(make({ title: "New sign-in to your account" }))).toMatchObject({ screen: "AccountSecurity", params: { mode: "sessions" } });
+    // A stay that is being moved opens on its move, not on the list.
+    expect(noticeWay(make({ type: "booking", meta: { kind: "booking_move_choose", bookingId: 7, bookingReference: "bk_abc" } }))).toEqual({ screen: "MoveStay", params: { reference: "bk_abc" }, label: "See the move" });
+    expect(noticeWay(make({ type: "booking", meta: { kind: "booking_relocated", bookingReference: "bk_abc" } }))).toMatchObject({ screen: "MoveStay", label: "See my new place" });
+    expect(noticeWay(make({ type: "booking", meta: { kind: "booking_move_choose" } }))).toMatchObject({ screen: "MyBookings" });
+    // The answer to a home request carries a link for the website; the app has its own page.
+    expect(noticeWay(make({ type: "home_request", meta: { link: "/public/properties?twiga=open" } }))).toMatchObject({ screen: "HomeRequest" });
     expect(noticeWay(make({ meta: { action: { screen: "Payments" } } }))).toBeNull();
   });
 

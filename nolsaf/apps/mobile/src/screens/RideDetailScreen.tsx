@@ -4,6 +4,7 @@ import { ArrowLeft, BedDouble, Bus, CarFront, Clock3, Headset, MapPin, Navigatio
 import { useCallback, useEffect, useState } from "react";
 import { AppState, Image, Linking, Platform, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 
+import { MAP_STYLE } from "../near/mapView";
 import { useAuth } from "../auth";
 import { AmountText, AppText, DriverSearch, LoadProblem, PageLoading, SafeScreen, ShareTripButton, useRideWatch } from "../components";
 import { MapCredit } from "../components/MapCredit";
@@ -124,7 +125,7 @@ export function RideDetailScreen({ route, navigation }: Props) {
   const mapWidth = Math.min(640, Math.round(width - EDGE * 2));
   const mapHeight = Math.round(mapWidth * 0.46);
   const map = placed && env.mapboxToken && !noMap
-    ? `https://api.mapbox.com/styles/v1/mapbox/light-v11/static/pin-s+45aa99(${fLng},${fLat}),pin-s+014e47(${tLng},${tLat})/auto/${mapWidth}x${mapHeight}@2x?padding=44&attribution=false&logo=false&access_token=${encodeURIComponent(env.mapboxToken)}`
+    ? `${MAP_STYLE}/pin-s+45aa99(${fLng},${fLat}),pin-s+014e47(${tLng},${tLat})/auto/${mapWidth}x${mapHeight}@2x?padding=44&attribution=false&logo=false&access_token=${encodeURIComponent(env.mapboxToken)}`
     : null;
   const directions = () => {
     const url = Platform.OS === "ios"

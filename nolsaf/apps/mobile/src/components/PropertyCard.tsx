@@ -7,8 +7,10 @@ import { cardSize, PublicPropertyCard } from "../properties";
 import { cardKind, cardPlace } from "../properties/cardWords";
 import { cardRent, isMonthlyCard } from "../properties/monthlyHome";
 import { colors, radius, spacing } from "../theme";
+import { furnishingKind } from "../properties/furnishing";
 import { StayPrice } from "./DisplayPrice";
 import { AppText } from "./AppText";
+import { FurnitureLine, OWN } from "./FurnitureLine";
 
 type PropertyCardProps = {
   property: PublicPropertyCard;
@@ -92,6 +94,7 @@ export function PropertyCard({ property, onPress, onInteractChange, autoSlidePho
   const KindIcon = size ? BedDouble : Building2;
   const rating = property.rating?.count ? property.rating : null;
   const note = monthly ? null : property.stayNote;
+  const furnishing = rent?.furnishing, comes = furnishingKind(furnishing?.kind);
   const currency = monthly ? rent?.currency : property.currency;
 
   return (
@@ -131,6 +134,7 @@ export function PropertyCard({ property, onPress, onInteractChange, autoSlidePho
           ) : (
             <View style={styles.placeholder}><Home color={colors.primary} size={26} /></View>
           )}
+          {comes ? <View style={styles.comes}><AppText variant="caption" weight="bold" tone="primary" style={comes.key === "UNFURNISHED" && styles.own}>{comes.name}</AppText></View> : null}
           {onToggleSave ? (
             <Pressable
               accessibilityRole="button"
@@ -154,7 +158,8 @@ export function PropertyCard({ property, onPress, onInteractChange, autoSlidePho
           ) : null}
         </View>
 
-        <View style={styles.foot}>
+        <View style={[styles.foot, !tile && furnishing && styles.footWide]}>
+          <View style={styles.words}>
           <View style={styles.kind}>
             <KindIcon color={colors.primary} size={16} />
             <AppText variant="label" weight="semiBold" numberOfLines={1} style={styles.shrink}>{kind}</AppText>
@@ -165,6 +170,8 @@ export function PropertyCard({ property, onPress, onInteractChange, autoSlidePho
               <AppText variant="caption" tone="muted">{monthly ? "a month" : "a night"}</AppText>
             </View>
           ) : <AppText variant="label" weight="semiBold" tone="muted">Price on details</AppText>}
+          </View>
+          {!tile && furnishing ? <FurnitureLine items={furnishing.items} height={21} /> : null}
         </View>
 
         {note ? (
@@ -194,6 +201,10 @@ const styles = StyleSheet.create({
   save: { position: "absolute", top: 6, right: 6, width: 30, height: 30, borderRadius: radius.sm, alignItems: "center", justifyContent: "center", backgroundColor: colors.white },
   saveOn: { backgroundColor: colors.primary },
   rating: { position: "absolute", left: 0, bottom: 0, flexDirection: "row", alignItems: "center", gap: 3, paddingLeft: 3, paddingRight: spacing[2], paddingTop: 3, borderTopRightRadius: radius.sm, backgroundColor: colors.card },
+  comes: { position: "absolute", top: 6, left: 6, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.sm, backgroundColor: colors.white },
+  own: { color: OWN },
+  footWide: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  words: { flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 2 },
   foot: { flexGrow: 1, gap: 2, paddingHorizontal: 10, paddingTop: 7, paddingBottom: 8 },
   kind: { flexDirection: "row", alignItems: "center", gap: 6 },
   price: { flexDirection: "row", alignItems: "baseline", gap: 4 },

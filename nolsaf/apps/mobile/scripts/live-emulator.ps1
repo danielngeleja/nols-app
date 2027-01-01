@@ -82,6 +82,12 @@ if ($Rebuild -or $now -ne $built -or !(Test-Path $apk)) {
         & node $expo prebuild --platform android --no-install
         Assert-Ok 'Preparing the Android project'
     }
+    # On a second build ninja checks a file whose path is 261 letters long here, one more than it can read,
+    # and stops. A fresh build never checks it, so the build files of the two parts that use it are made new.
+    foreach ($cxx in 'node_modules\react-native-screens\android\.cxx', 'android\app\.cxx') {
+        $old = Join-Path $app $cxx
+        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
+    }
     Push-Location $android
     try {
         & .\gradlew.bat app:assembleDebug --no-daemon --max-workers=3 --console=plain '-PreactNativeArchitectures=x86_64'

@@ -12,7 +12,8 @@ import { COUNTRY_OPTIONS } from "./PhoneNumberField";
 
 type Props = {
   channel: OtpChannel;
-  onChannel: (channel: OtpChannel) => void;
+  /** Left out when only this one will do. */
+  onChannel?: (channel: OtpChannel) => void;
   countryCode: string;
   onCountryCode: (code: string) => void;
   phone: string;
@@ -23,20 +24,21 @@ type Props = {
   busy: boolean;
   disabled?: boolean;
   onGo: () => void;
+  autoFocus?: boolean;
 };
 
 /** Where to send the code: a phone number, or an email after touching the envelope. */
-export function ContactField({ channel, onChannel, countryCode, onCountryCode, phone, onPhone, email, onEmail, problem, busy, disabled, onGo }: Props) {
+export function ContactField({ channel, onChannel, countryCode, onCountryCode, phone, onPhone, email, onEmail, problem, busy, disabled, onGo, autoFocus }: Props) {
   const [picking, setPicking] = useState(false);
   const byPhone = channel === "PHONE";
   const Other = byPhone ? Mail : Phone;
   const shared = {
-    problem, busy, disabled, onGo, go: "Send code", editable: !busy,
-    after: (
+    problem, busy, disabled, onGo, go: "Send code", editable: !busy, autoFocus,
+    after: onChannel ? (
       <Pressable accessibilityRole="button" accessibilityLabel={byPhone ? "Use email instead" : "Use phone instead"} disabled={busy} onPress={() => onChannel(byPhone ? "EMAIL" : "PHONE")} style={styles.other}>
         <Other color={colors.primary} size={20} />
       </Pressable>
-    )
+    ) : undefined
   };
   return (
     <>

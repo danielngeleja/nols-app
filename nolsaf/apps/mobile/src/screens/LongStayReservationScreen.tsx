@@ -1,10 +1,11 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { CalendarDays, ChevronRight } from "lucide-react-native";
+import { CalendarDays, ChevronRight, PackageOpen } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
 import { AppButton, AppText, CalendarRangeSheet, SafeScreen, ScreenHeader } from "../components";
+import { OWN } from "../components/FurnitureLine";
 import { StayPrice } from "../components/DisplayPrice";
 import { MonthRing } from "../components/MonthRing";
 import { RootStackParamList } from "../navigation/types";
@@ -16,7 +17,7 @@ type Props = NativeStackScreenProps<RootStackParamList, "LongStayReservation">;
 
 export function LongStayReservationScreen({ navigation, route }: Props) {
   const { token } = useAuth();
-  const { property, title, availableFrom, minTermMonths, maxTermMonths, roomCode } = route.params;
+  const { property, title, availableFrom, minTermMonths, maxTermMonths, roomCode, brings } = route.params;
   const { first, last } = stayDateWindow(availableFrom);
   const max = Math.max(minTermMonths, maxTermMonths ?? 24);
   const [day, setDay] = useState(first);
@@ -82,6 +83,15 @@ export function LongStayReservationScreen({ navigation, route }: Props) {
         {!quote || quote.balanceDue > 0 ? <Row label="When you get the keys" note="The rest of the first rent, to the landlord"><Amount quote={quote} amount={quote?.balanceDue} /></Row> : null}
         {quote && quote.upfrontMonths < term ? <Row label={`From month ${quote.upfrontMonths + 1}`} note="Each month, to the landlord"><Amount quote={quote} amount={quote.monthlyRent} /></Row> : null}
       </View>
+      {brings?.length ? (
+        <View style={styles.brings}>
+          <PackageOpen size={20} color={OWN} />
+          <View style={styles.flex}>
+            <AppText variant="bodySmall" weight="semiBold" style={{ color: OWN }}>You bring</AppText>
+            <AppText variant="label" tone="muted">{brings.join(", ")}</AppText>
+          </View>
+        </View>
+      ) : null}
       <AppText variant="label" tone="muted">If the home asks for a deposit, the lease shows it before you sign.</AppText>
       {error ? <AppText variant="bodySmall" tone="danger" accessibilityRole="alert">{error}</AppText> : null}
       {failed && !quote
@@ -115,6 +125,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   page: { gap: spacing[4] },
   day: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[3], borderWidth: 1, borderColor: colors.brand[200], borderRadius: radius.sm, backgroundColor: colors.card },
+  brings: { flexDirection: "row", alignItems: "flex-start", gap: spacing[3] },
   money: { gap: spacing[3] },
   row: { flexDirection: "row", alignItems: "center", gap: spacing[3], paddingBottom: spacing[3], borderBottomWidth: 1, borderColor: colors.brand[100] },
   wait: { width: 92, height: 14, borderRadius: 4, backgroundColor: colors.brand[100] }

@@ -1,13 +1,13 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { Bell, Gift, Shield, ShieldAlert, Tag, Trash2 } from "lucide-react-native";
-import { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Switch, View } from "react-native";
-import { StyleSheet } from "react-native";
+import { Bell, ChevronRight, Gift, Shield, Tag, Trash2 } from "lucide-react-native";
+import { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Switch, View } from "react-native";
 
 import { useAuth } from "../auth";
 import { deleteMyAccount, fetchNotificationPreferences, updateNotificationPreferences } from "../accountPreferences";
 import { NotificationPreferences } from "../accountPreferences/types";
-import { PageLoading, AppButton, AppCard, AppInput, AppStack, AppText, ConfirmSheet, CurrencySelector, SafeScreen, ScreenHeader, SheetModal, useSheetBottomInset } from "../components";
+import { LoadProblem, PageLoading, AppButton, AppInput, AppStack, AppText, ConfirmSheet, CurrencySelector, SafeScreen, ScreenHeader, SheetModal, useSheetBottomInset } from "../components";
+import { PreferenceStop } from "../components/PreferenceRail";
 import { RootStackParamList } from "../navigation/types";
 import { colors, radius, shadows, spacing } from "../theme";
 
@@ -15,16 +15,15 @@ type Props = NativeStackScreenProps<RootStackParamList, "AccountPreferences">;
 type IconType = typeof Bell;
 
 const TOGGLES: { key: keyof NotificationPreferences; Icon: IconType; title: string; description: string }[] = [
-  { key: "bookings", Icon: Bell, title: "Booking updates", description: "Confirmations, reminders, and changes to your rides, stays, and tours." },
-  { key: "promotions", Icon: Tag, title: "Offers and promotions", description: "Deals, discounts, and new features from NoLSAF." },
-  { key: "referrals", Icon: Gift, title: "Referral activity", description: "Updates when a friend joins using your invite link." }
+  { key: "bookings", Icon: Bell, title: "Booking updates", description: "Your stays, rides and tours" },
+  { key: "promotions", Icon: Tag, title: "Offers", description: "Deals and what is new" },
+  { key: "referrals", Icon: Gift, title: "Friends", description: "When one joins with your link" }
 ];
 
 const DELETE_WARNINGS = [
-  "Your profile, saved places, credentials, and notification history will be removed.",
-  "You cannot delete the account during an active trip; upcoming work may be returned for reassignment.",
-  "Booking and payment records may be retained where required for refunds, disputes, fraud prevention, accounting, or law.",
-  "You will lose access immediately. The account cannot be recovered."
+  "Your profile, saved places and sign-in are removed at once.",
+  "You cannot delete it during a trip.",
+  "Only the receipts the law asks for stay with us."
 ];
 
 export function AccountPreferencesScreen({ navigation }: Props) {
@@ -40,16 +39,14 @@ export function AccountPreferencesScreen({ navigation }: Props) {
 
   const fullName = (user?.fullName || user?.name || "").trim();
 
-  useEffect(() => {
-    if (!token) {
-      setLoading(false);
-      return;
-    }
-    fetchNotificationPreferences(token)
-      .then(setPrefs)
-      .catch(() => setPrefs({ bookings: true, promotions: true, referrals: true }))
-      .finally(() => setLoading(false));
+  const load = useCallback(async () => {
+    if (!token) return setLoading(false);
+    setLoading(true);
+    // What could not be read is never shown as switched on.
+    setPrefs(await fetchNotificationPreferences(token).catch(() => null));
+    setLoading(false);
   }, [token]);
+  useEffect(() => { void load(); }, [load]);
 
   async function toggle(key: keyof NotificationPreferences, value: boolean) {
     if (!token || !prefs) return;
@@ -90,85 +87,43 @@ export function AccountPreferencesScreen({ navigation }: Props) {
   return (
     <SafeScreen contentStyle={styles.screen}>
       <View style={styles.content}>
-        <ScreenHeader
-          title="Account preferences"
-          subtitle="Choose what NoLSAF notifies you about, and manage account-level controls."
-          onBack={() => navigation.goBack()}
-        />
+        <ScreenHeader title="Account preferences" onBack={() => navigation.goBack()} />
 
-        <AppCard style={styles.section}>
-          <AppText variant="titleSm" weight="extraBold">
-            Currency
-          </AppText>
-          <AppText variant="caption" tone="muted">
-            Choose how TZS stay prices are displayed. Bookings and payments keep their original amount and currency.
-          </AppText>
-          <CurrencySelector />
-        </AppCard>
+        <View style={styles.section}>
+          <AppText accessibilityRole="header" variant="titleSm" weight="bold">Tell me about</AppText>
+          <View style={[styles.card, styles.pad]}>
+            {loading ? <PageLoading inline label="Loading your settings" /> : !prefs ? <LoadProblem what="Your settings" onRetry={load} /> : TOGGLES.map(({ key, Icon, title, description }, i) => (
+              <PreferenceStop key={key} Icon={Icon} title={title} text={description} on={prefs[key]} last={i === TOGGLES.length - 1}
+                end={savingKey === key ? <ActivityIndicator color={colors.primary} /> : <Switch accessibilityLabel={title} value={prefs[key]} disabled={savingKey !== null} onValueChange={(value) => void toggle(key, value)} thumbColor={colors.white} trackColor={{ true: colors.primary, false: "#b6c5c0" }} />} />
+            ))}
+          </View>
+        </View>
 
-        <AppCard style={styles.section}>
-          <AppText variant="titleSm" weight="extraBold">
-            Notifications
-          </AppText>
-          {loading || !prefs ? (
-            <PageLoading label="Loading your settings" />
-          ) : (
-            <View style={styles.toggleList}>
-              {TOGGLES.map(({ key, Icon, title, description }) => (
-                <View key={key} style={styles.toggleRow}>
-                  <View style={styles.toggleIcon}>
-                    <Icon color={colors.primary} size={18} />
-                  </View>
-                  <View style={styles.flex}>
-                    <AppText variant="bodySmall" weight="extraBold">
-                      {title}
-                    </AppText>
-                    <AppText variant="caption" tone="muted">
-                      {description}
-                    </AppText>
-                  </View>
-                  {savingKey === key ? (
-                    <ActivityIndicator color={colors.primary} />
-                  ) : (
-                    <Switch
-                      value={prefs[key]}
-                      onValueChange={(value) => toggle(key, value)}
-                      trackColor={{ true: colors.primary, false: colors.border }}
-                    />
-                  )}
-                </View>
-              ))}
-            </View>
-          )}
-        </AppCard>
-
-        <AppCard style={styles.dangerSection}>
-          <View style={styles.dangerHeader}>
-            <View style={styles.dangerIcon}>
-              <ShieldAlert color={colors.danger} size={20} />
-            </View>
+        <View style={styles.section}>
+          <AppText accessibilityRole="header" variant="titleSm" weight="bold">Money</AppText>
+          <View style={[styles.card, styles.row]}>
             <View style={styles.flex}>
-              <AppText variant="titleSm" weight="extraBold">
-                Account controls
-              </AppText>
-              <AppText variant="caption" tone="muted">
-                Delete access and personal profile data. Required transaction records may be retained.
-              </AppText>
+              <AppText variant="bodySmall" weight="bold">Show prices in</AppText>
+              <AppText variant="label" tone="muted">You always pay in TZS</AppText>
             </View>
+            <CurrencySelector inline />
           </View>
-          <View style={styles.deleteRow}>
-            <Trash2 color={colors.danger} size={18} />
-            <AppText variant="bodySmall" weight="extraBold" tone="danger" onPress={() => setDeleteStep("confirm")}>
-              Delete my account
-            </AppText>
+        </View>
+
+        <Pressable accessibilityRole="button" onPress={() => setDeleteStep("confirm")} style={({ pressed }) => [styles.card, styles.row, styles.danger, pressed && styles.pressed]}>
+          <Trash2 color={colors.danger} size={19} />
+          <View style={styles.flex}>
+            <AppText variant="bodySmall" weight="bold" tone="danger">Delete my account</AppText>
+            <AppText variant="label" tone="muted">It cannot be brought back</AppText>
           </View>
-        </AppCard>
+          <ChevronRight color={colors.danger} size={18} />
+        </Pressable>
       </View>
 
       <ConfirmSheet
         visible={deleteStep === "confirm"}
         title="Delete your account?"
-        message={`This action is permanent and irreversible. Before you continue, understand what will be lost:\n\n${DELETE_WARNINGS.map((w) => `• ${w}`).join("\n")}`}
+        message={`This cannot be undone.\n\n${DELETE_WARNINGS.map((w) => `• ${w}`).join("\n")}`}
         confirmLabel="Yes, continue"
         cancelLabel="No, keep my account"
         destructive
@@ -188,17 +143,15 @@ export function AccountPreferencesScreen({ navigation }: Props) {
                   Final confirmation
                 </AppText>
                 <AppText variant="bodySmall" tone="muted" style={styles.center}>
-                  Type your full name exactly as registered to confirm deletion.
+                  {fullName ? "Type your full name as it is written here." : "Add your name in My profile first, then come back."}
                 </AppText>
               </AppStack>
-              <AppText variant="bodySmall" weight="extraBold" style={[styles.center, styles.nameBadge]}>
-                {fullName || "—"}
-              </AppText>
+              {fullName ? <AppText variant="bodySmall" weight="extraBold" style={[styles.center, styles.nameBadge]}>{fullName}</AppText> : null}
               <AppInput
                 label="Full name"
                 value={deleteNameInput}
                 onChangeText={setDeleteNameInput}
-                placeholder="Type your full name..."
+                placeholder="Your full name"
                 autoCapitalize="none"
                 autoCorrect={false}
               />
@@ -228,7 +181,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing[10]
   },
   content: {
-    gap: spacing[4]
+    gap: spacing[6]
   },
   flex: {
     flex: 1,
@@ -237,49 +190,11 @@ const styles = StyleSheet.create({
   section: {
     gap: spacing[3]
   },
-  toggleList: {
-    gap: spacing[3]
-  },
-  toggleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3]
-  },
-  toggleIcon: {
-    width: 38,
-    height: 38,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[50],
-    borderWidth: 1,
-    borderColor: colors.brand[100]
-  },
-  dangerSection: {
-    gap: spacing[3],
-    backgroundColor: "#fef2f2",
-    borderColor: "#fecaca"
-  },
-  dangerHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3]
-  },
-  dangerIcon: {
-    width: 42,
-    height: 42,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: radius.full,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: "#fecaca"
-  },
-  deleteRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2]
-  },
+  card: { overflow: "hidden", borderRadius: radius.md, borderWidth: 1, borderColor: "#c6ddd5", backgroundColor: colors.white },
+  pad: { padding: spacing[4] },
+  row: { minHeight: 64, flexDirection: "row", alignItems: "center", gap: spacing[3], paddingHorizontal: spacing[4], paddingVertical: spacing[3] },
+  danger: { borderColor: "#f6d3d0" },
+  pressed: { opacity: 0.65 },
   overlay: {
     flex: 1,
     justifyContent: "flex-end",

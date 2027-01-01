@@ -17,11 +17,13 @@ type Props = {
   /** The server asked for a longer pause; nothing can be sent until it ends. */
   paused?: boolean;
   onResend: () => void;
+  /** What the link says, when a new code means more than that. */
+  resend?: string;
   other: ReactNode;
 };
 
 /** The six digits. They are checked by themselves; the button only appears when that did not work. */
-export function CodeStep({ code, onCode, onCheck, problem, busy, waitFor, paused = false, onResend, other }: Props) {
+export function CodeStep({ code, onCode, onCheck, problem, busy, waitFor, paused = false, onResend, resend, other }: Props) {
   const wait = waitFor > 0;
   return (
     <>
@@ -31,7 +33,7 @@ export function CodeStep({ code, onCode, onCheck, problem, busy, waitFor, paused
       <View style={styles.row}>
         <Pressable accessibilityRole="button" hitSlop={8} disabled={wait || busy || paused} onPress={onResend} style={styles.link}>
           <AppText variant="bodySmall" tone={wait || paused ? "muted" : "primary"} weight="semiBold">
-            {wait ? `New code in 0:${String(waitFor).padStart(2, "0")}` : "Send a new code"}
+            {wait ? `${resend ?? "New code"} in ${Math.floor(waitFor / 60)}:${String(waitFor % 60).padStart(2, "0")}` : resend ?? "Send a new code"}
           </AppText>
         </Pressable>
         {other}

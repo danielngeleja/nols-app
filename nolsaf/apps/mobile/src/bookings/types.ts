@@ -1,3 +1,6 @@
+import type { MovedFrom } from "./moveStay";
+import type { EventOnBill, Runner } from "../events/eventEntry";
+
 export type BookingProperty = {
   id: number;
   title: string | null;
@@ -18,7 +21,13 @@ export type BookingListItem = {
   checkIn: string | null;
   checkOut: string | null;
   status: string;
+  /** NoLSAF is moving this stay: there may be a place to choose. */
+  moving?: boolean;
+  /** Where it was before NoLSAF moved it. */
+  movedFrom?: MovedFrom | null;
+  /** The stay and its ride. Entries bought with it are in `event`. */
   totalAmount: number | null;
+  event?: { title: string; entries: number; amount: number; tickets: string | null } | null;
   roomType?: string | null;
   rooms?: number | null;
   /** How the stay is sold (API): by the room, the entire place, or separate units. */
@@ -123,6 +132,11 @@ export type CreateBookingInput = {
   transportCompany?: string | null;
   arrivalTime?: string | null; // ISO 8601
   pickupLocation?: string | null;
+  /** A stay for a sponsored event, with a runner for each entry. No runners: a supporter. */
+  event?: { programme: string; runners: Runner[] };
+  /** Who sent the guest. For counting only. */
+  salesPortfolioToken?: string;
+  eventVisitToken?: string;
 };
 
 export type CreateBookingResult = {
@@ -153,6 +167,8 @@ export type InvoicePriceBreakdown = {
   discount: number;
   transportFare: number;
   commission: number;
+  /** Entries paid together with the stay; already inside the total. */
+  eventEntries?: number;
   subtotal: number;
   total: number;
 };
@@ -197,6 +213,7 @@ export type InvoiceData = {
   };
   draftAvailability?: InvoiceDraftAvailability | null;
   priceBreakdown: InvoicePriceBreakdown;
+  event?: EventOnBill | null;
 };
 
 /** AzamPay mobile money provider ids, matching the API's enum. */

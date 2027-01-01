@@ -1,479 +1,159 @@
+import { useFocusEffect } from "@react-navigation/native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import {
-  AlertTriangle,
-  Ban,
-  CalendarDays,
-  CheckCircle2,
-  ChevronDown,
-  Mail,
-  MapPin,
-  Phone,
-  XCircle
-} from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Check, Mail, Ticket } from "lucide-react-native";
+import { useCallback, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, TextInput, View } from "react-native";
 
 import { useAuth } from "../auth";
-import {
-  CANCELLATION_EMAIL,
-  CancellationLookup,
-  lookupCancellation,
-  refundOutcomeLabel,
-  requestCancellation
-} from "../cancellations";
-import {
-  LoadProblem,
-  PageLoading,
-  AmountText,
-  AppButton,
-  AppCard,
-  AppStack,
-  AppText,
-  CodeText,
-  SafeScreen,
-  ScreenHeader
-} from "../components";
+import { CANCELLATION_EMAIL, cancelDates, cancelMoment, type CancelQuote, cancelWord, fetchStaysToCancel, lookupCancellation, quoteOf, REASONS, refundParts, requestCancellation, tidyTitle, tzs } from "../cancellations";
+import { AppButton, AppText, LoadProblem, PageLoading, SafeScreen, ScreenHeader } from "../components";
+import { RefundClock, RefundSum } from "../components/Refund";
 import { getErrorMessage } from "../lib/apiClient";
 import { RootStackParamList } from "../navigation/types";
 import { colors, fonts, radius, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "CancelBooking">;
 
-const MIN_WORDS = 50;
-const MAX_WORDS = 100;
-
-function countWords(text: string): number {
-  return text.trim().split(/\s+/).filter((w) => w.length > 0).length;
-}
-
-function formatDate(iso?: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-}
-
-/** A labelled on/off toggle, styled like the transport bundle switch. */
-function ConsentToggle({ value, onToggle, children }: { value: boolean; onToggle: () => void; children: React.ReactNode }) {
-  return (
-    <Pressable
-      accessibilityRole="switch"
-      accessibilityState={{ checked: value }}
-      onPress={onToggle}
-      style={[styles.consentRow, value && styles.consentRowOn]}
-    >
-      <View style={[styles.switch, value && styles.switchOn]}>
-        <View style={[styles.knob, value && styles.knobOn]} />
-      </View>
-      <AppText variant="caption" tone="muted" style={styles.flex}>
-        {children}
-      </AppText>
-    </Pressable>
-  );
-}
-
+/** One stay: the money that comes back first, then, only when asked for, the way to cancel. */
 export function CancelBookingScreen({ navigation, route }: Props) {
   const { token } = useAuth();
-  const { bookingCode, propertyTitle } = route.params;
-
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [lookup, setLookup] = useState<CancellationLookup | null>(null);
-
-  const [reason, setReason] = useState("");
-  const [confirmPolicy, setConfirmPolicy] = useState(false);
-  const [confirmTerms, setConfirmTerms] = useState(false);
-  const [policyOpen, setPolicyOpen] = useState(false);
-
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { reference, bookingCode, propertyTitle } = route.params;
+  const [stay, setStay] = useState<CancelQuote | null | undefined>(undefined);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [why, setWhy] = useState<string | null>(null);
+  const [more, setMore] = useState("");
+  const [agreed, setAgreed] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [wrong, setWrong] = useState("");
+  const locked = useRef(false);
 
   const load = useCallback(async () => {
-    if (!token) {
-      setLoadError("Please sign in to cancel a booking.");
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setLoadError(null);
+    if (!token) return setFailed("Please sign in to cancel a stay.");
     try {
-      setLookup(await lookupCancellation(token, bookingCode));
-    } catch (e) {
-      setLoadError(getErrorMessage(e, "Could not load this booking."));
+      const listed = reference ? (await fetchStaysToCancel(token)).items.find((one) => one.reference === reference) : undefined;
+      setStay(listed ?? (bookingCode ? quoteOf(await lookupCancellation(token, bookingCode)) : null));
+      setFailed(null);
+    } catch (problem) {
+      setFailed(getErrorMessage(problem, "This stay could not be read."));
+    }
+  }, [bookingCode, reference, token]);
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
+
+  async function send() {
+    if (!token || !stay || locked.current) return;
+    locked.current = true;
+    setSending(true);
+    setWrong("");
+    try {
+      const { request } = await requestCancellation(token, { ...(stay.reference ? { reference: stay.reference } : { code: bookingCode }), reason: [why, more.trim()].filter(Boolean).join(". "), percent: stay.percent });
+      navigation.replace("CancellationDetail", { id: request.reference ?? request.id });
+    } catch (problem) {
+      setWrong(getErrorMessage(problem, "Your request was not sent. Try again."));
+      setAgreed(false);
+      setSending(false);
+      // The amount may have changed, or another phone may have asked already.
+      void load();
     } finally {
-      setLoading(false);
-    }
-  }, [token, bookingCode]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const words = useMemo(() => countWords(reason), [reason]);
-  const reasonOk = words >= MIN_WORDS && words <= MAX_WORDS;
-  const canSubmit =
-    !!lookup && lookup.eligibility.eligible && !lookup.existingRequest && confirmPolicy && confirmTerms && reasonOk && !submitting;
-
-  const emailSupport = () => {
-    const subject = encodeURIComponent(`Cancellation Request - Booking ${bookingCode}`);
-    Linking.openURL(`mailto:${CANCELLATION_EMAIL}?subject=${subject}`).catch(() => undefined);
-  };
-
-  async function submit() {
-    if (!token || !lookup) return;
-    setError(null);
-    if (!reasonOk) {
-      setError(`Your reason must be ${MIN_WORDS}–${MAX_WORDS} words. You have ${words}.`);
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const res = await requestCancellation(token, { code: bookingCode, reason, confirmPolicy: true });
-      navigation.replace("CancellationDetail", { id: res.request.id });
-    } catch (e) {
-      setError(getErrorMessage(e, "Could not submit your cancellation request."));
-      setSubmitting(false);
+      locked.current = false;
     }
   }
 
-  if (loading) {
-    return (
-      <SafeScreen scroll={false}>
-        <ScreenHeader title="Cancel booking" onBack={() => navigation.goBack()} />
-        <View style={styles.center}>
-          <PageLoading label="Loading your booking" />
-        </View>
-      </SafeScreen>
-    );
-  }
+  const title = tidyTitle(stay?.title || propertyTitle), keep = () => navigation.goBack();
+  const head = <ScreenHeader title={title} subtitle={stay ? cancelDates(stay) : undefined} onBack={keep} />;
+  if (stay === undefined) return <SafeScreen contentStyle={styles.page}>{head}{failed ? <LoadProblem what="This stay" message={failed} onRetry={load} /> : <View style={styles.wait}><PageLoading label="Loading your stay" /></View>}</SafeScreen>;
 
-  if (loadError || !lookup) {
-    return (
-      <SafeScreen scroll={false}>
-        <ScreenHeader title="Cancel booking" onBack={() => navigation.goBack()} />
-        <View style={styles.center}>
-          <LoadProblem what="Your booking" message={loadError || "Booking not found."} onRetry={load} />
-        </View>
-      </SafeScreen>
-    );
-  }
-
-  const { booking, eligibility, existingRequest } = lookup;
-  const area = [booking.property.regionName, booking.property.district, booking.property.city].filter(Boolean).join(", ");
-
-  return (
-    <SafeScreen contentStyle={styles.body}>
-      <ScreenHeader
-        title="Cancel booking"
-        subtitle="Subject to the NoLSAF cancellation policy."
-        onBack={() => navigation.goBack()}
-      />
-
-      {/* Booking summary */}
-      <AppCard>
-        <AppStack gap={3}>
-          <View style={styles.summaryHead}>
-            <View style={styles.summaryIcon}>
-              <Ban color={colors.danger} size={18} />
-            </View>
-            <View style={styles.flex}>
-              <AppText variant="caption" weight="bold" tone="soft" style={styles.eyebrow}>
-                BOOKING
-              </AppText>
-              <AppText variant="titleSm" weight="bold" numberOfLines={2}>
-                {booking.property.title || propertyTitle || "Your stay"}
-              </AppText>
-              {area ? (
-                <View style={styles.metaRow}>
-                  <MapPin color={colors.softText} size={13} />
-                  <AppText variant="caption" tone="muted" numberOfLines={2} style={styles.flex}>
-                    {area}
-                  </AppText>
-                </View>
-              ) : null}
-            </View>
-          </View>
-
-          <View style={styles.datesRow}>
-            <View style={styles.dateBox}>
-              <AppText variant="caption" weight="bold" tone="soft" style={styles.eyebrow}>
-                CHECK-IN
-              </AppText>
-              <View style={styles.metaRow}>
-                <CalendarDays color={colors.primary} size={13} />
-                <AppText variant="caption" weight="bold">
-                  {formatDate(booking.checkIn)}
-                </AppText>
-              </View>
-            </View>
-            <View style={styles.dateBox}>
-              <AppText variant="caption" weight="bold" tone="soft" style={styles.eyebrow}>
-                CHECK-OUT
-              </AppText>
-              <View style={styles.metaRow}>
-                <CalendarDays color={colors.primary} size={13} />
-                <AppText variant="caption" weight="bold">
-                  {formatDate(booking.checkOut)}
-                </AppText>
-              </View>
-            </View>
-          </View>
-
-          <View style={styles.amountRow}>
-            <AppText variant="bodySmall" tone="muted">
-              Amount paid
-            </AppText>
-            <AmountText amount={Number(booking.totalAmount || 0)} currency="TZS" variant="titleSm" weight="extraBold" tone="primary" />
-          </View>
-          <CodeText value={booking.bookingCode} />
-        </AppStack>
-      </AppCard>
-
-      {/* Eligibility */}
-      {existingRequest ? (
-        <Pressable accessibilityRole="button" onPress={() => navigation.replace("CancellationDetail", { id: existingRequest.id })}>
-          <AppCard style={styles.warnCard}>
-            <View style={styles.bannerRow}>
-              <AlertTriangle color={colors.warning} size={22} />
-              <View style={styles.flex}>
-                <AppText variant="bodySmall" weight="bold" tone="warning">
-                  Request already pending
-                </AppText>
-                <AppText variant="caption" tone="muted">
-                  Request #{existingRequest.id} is being reviewed. Tap to view its status and messages.
-                </AppText>
-              </View>
-            </View>
-          </AppCard>
-        </Pressable>
-      ) : eligibility.eligible ? (
-        <AppCard style={styles.okCard}>
-          <View style={styles.bannerRow}>
-            <CheckCircle2 color={colors.success} size={22} />
-            <View style={styles.flex}>
-              <AppText variant="bodySmall" weight="bold" tone="success">
-                Eligible via platform
-              </AppText>
-              <AppText variant="caption" tone="muted">
-                Refund policy outcome: <AppText variant="caption" weight="bold" tone="success">{refundOutcomeLabel(eligibility.refundPercent)}</AppText>
-              </AppText>
-            </View>
-          </View>
-        </AppCard>
-      ) : (
-        <AppCard style={styles.badCard}>
-          <AppStack gap={3}>
-            <View style={styles.bannerRow}>
-              <XCircle color={colors.danger} size={22} />
-              <View style={styles.flex}>
-                <AppText variant="bodySmall" weight="bold" tone="danger">
-                  Not eligible via platform
-                </AppText>
-                <AppText variant="caption" tone="muted">
-                  {eligibility.reason || "This booking doesn't qualify for platform cancellation. Contact us directly for help."}
-                </AppText>
-              </View>
-            </View>
-            <View style={styles.supportRow}>
-              <View style={styles.flex}>
-                <AppButton title="Email support" variant="secondary" icon={<Mail color={colors.primary} size={16} />} onPress={emailSupport} />
-              </View>
-              <View style={styles.flex}>
-                <AppButton
-                  title="Call support"
-                  variant="ghost"
-                  icon={<Phone color={colors.primary} size={16} />}
-                  onPress={() => Linking.openURL("tel:+255").catch(() => undefined)}
-                />
-              </View>
-            </View>
-          </AppStack>
-        </AppCard>
-      )}
-
-      {/* Policy summary (collapsible) */}
-      <AppCard>
-        <Pressable accessibilityRole="button" onPress={() => setPolicyOpen((v) => !v)} style={styles.policyHead}>
-          <AppText variant="label" weight="bold" tone="muted" style={styles.flex}>
-            CANCELLATION POLICY
-          </AppText>
-          <ChevronDown color={colors.softText} size={18} style={policyOpen ? styles.chevOpen : undefined} />
-        </Pressable>
-        <AppStack gap={2}>
-          <PolicyLine bold="Free cancellation" rest="within 24h of booking and at least 72h before check-in." />
-          <PolicyLine bold="50% refund" rest="at least 96h before check-in (after the free window)." />
-          {policyOpen ? (
-            <>
-              <PolicyLine bold="Non-refundable" rest="some promotions, last-minute or special-term bookings." />
-              <PolicyLine bold="After check-in" rest={`generally no refund. Exceptional cases: email ${CANCELLATION_EMAIL}.`} />
-              <AppText variant="caption" tone="soft">
-                Eligible refunds are returned to your original payment method within 5–10 business days after confirmation.
-              </AppText>
-            </>
-          ) : null}
-        </AppStack>
-      </AppCard>
-
-      {/* Request form — only when eligible and no pending request */}
-      {eligibility.eligible && !existingRequest ? (
-        <AppCard>
-          <AppStack gap={4}>
-            <AppText variant="label" weight="bold" tone="muted">
-              SUBMIT CANCELLATION REQUEST
-            </AppText>
-
-            <View>
-              <View style={styles.reasonLabelRow}>
-                <AppText variant="label" weight="semiBold" tone="muted">
-                  Reason for cancellation
-                  <AppText variant="label" weight="bold" tone="danger">{" *"}</AppText>
-                </AppText>
-                <AppText
-                  variant="caption"
-                  weight="bold"
-                  tone={words === 0 ? "soft" : reasonOk ? "success" : "warning"}
-                >
-                  {words} / {MIN_WORDS}–{MAX_WORDS} words
-                </AppText>
-              </View>
-              <TextInput
-                value={reason}
-                onChangeText={setReason}
-                placeholder={`Explain why you need to cancel (minimum ${MIN_WORDS} words)...`}
-                placeholderTextColor={colors.softText}
-                multiline
-                textAlignVertical="top"
-                style={styles.reasonInput}
-              />
-              {words > 0 && words < MIN_WORDS ? (
-                <AppText variant="caption" tone="warning" style={styles.reasonHint}>
-                  {MIN_WORDS - words} more word{MIN_WORDS - words !== 1 ? "s" : ""} required.
-                </AppText>
-              ) : words > MAX_WORDS ? (
-                <AppText variant="caption" tone="danger" style={styles.reasonHint}>
-                  {words - MAX_WORDS} word{words - MAX_WORDS !== 1 ? "s" : ""} over the limit.
-                </AppText>
-              ) : null}
-            </View>
-
-            <ConsentToggle value={confirmPolicy} onToggle={() => setConfirmPolicy((v) => !v)}>
-              I have read and agree to the cancellation policy, and understand this is a request for review.
-            </ConsentToggle>
-            <ConsentToggle value={confirmTerms} onToggle={() => setConfirmTerms((v) => !v)}>
-              I have read and agree to the terms and conditions.
-            </ConsentToggle>
-
-            {error ? (
-              <View style={styles.errorBox}>
-                <AppText variant="caption" weight="semiBold" tone="danger">
-                  {error}
-                </AppText>
-              </View>
-            ) : null}
-
-            <AppButton title="Submit request" variant="danger" loading={submitting} disabled={!canSubmit} onPress={submit} />
-            <AppText variant="caption" tone="soft" style={styles.help}>
-              Need help? Email {CANCELLATION_EMAIL}
-            </AppText>
-          </AppStack>
-        </AppCard>
-      ) : null}
-    </SafeScreen>
-  );
-}
-
-function PolicyLine({ bold, rest }: { bold: string; rest: string }) {
-  return (
-    <View style={styles.policyLine}>
-      <View style={styles.policyDot} />
-      <AppText variant="caption" tone="muted" style={styles.flex}>
-        <AppText variant="caption" weight="bold" tone="default">
-          {bold}
-        </AppText>
-        : {rest}
-      </AppText>
+  const lead = (big: string, says: string, button: string, go: () => void) => (
+    <View style={[styles.card, styles.pad, styles.gap]}>
+      <View><AppText accessibilityRole="header" variant="title" weight="bold">{big}</AppText><AppText variant="label" tone="muted">{says}</AppText></View>
+      <AppButton title={button} onPress={go} />
     </View>
+  );
+  if (!stay) return <SafeScreen contentStyle={styles.page}>{head}{lead("It cannot be cancelled here", "It has begun, ended, or was already cancelled.", "My stays", () => navigation.navigate("MyBookings"))}</SafeScreen>;
+  if (stay.open) return <SafeScreen contentStyle={styles.page}>{head}{lead("You already asked", `${cancelWord(stay.open.status)}.`, "See my request", () => navigation.replace("CancellationDetail", { id: stay.open!.reference }))}</SafeScreen>;
+  if (stay.moving) return <SafeScreen contentStyle={styles.page}>{head}{lead("This stay is being moved", "Answer that first. Cancelling now could cost you money you should not lose.", "See the move", () => navigation.replace("MoveStay", { reference: stay.reference, title: stay.title }))}</SafeScreen>;
+
+  const parts = stay.until && !stay.calledOff ? refundParts(stay.until, stay.checkIn) : null, now = parts?.find((part) => part.now);
+  const late = Boolean(now && now.percent === 0), write = () => void Linking.openURL(`mailto:${CANCELLATION_EMAIL}?subject=${encodeURIComponent(`Cancelling ${title}, ${cancelDates(stay)}`)}`).catch(() => undefined);
+
+  return (
+    <SafeScreen contentStyle={styles.page}>
+      {head}
+      <View style={styles.card}>
+        <View style={styles.pad}>
+          {stay.eligible ? (
+            <>
+              <AppText variant="label" weight="semiBold" tone="muted">You get back</AppText>
+              <AppText accessibilityRole="header" variant="headline" weight="extraBold" tone="primary" numberOfLines={1} adjustsFontSizeToFit>{tzs(stay.back)}</AppText>
+              <AppText variant="label" tone={stay.back <= 0 ? "warning" : "muted"}>{stay.back <= 0 ? "The charges are as high as the refund, so nothing would reach you." : stay.calledOff ? "The event will not happen, so the whole stay comes back." : now ? `If you ask before ${cancelMoment(now.until)}` : "If you ask now"}</AppText>
+            </>
+          ) : (
+            <>
+              <AppText accessibilityRole="header" variant="title" weight="bold">No refund now</AppText>
+              <AppText variant="label" tone="muted">{late ? "It is too close to check-in. Your booking stays, so you can still come." : stay.reason ?? "This stay cannot be cancelled here."}</AppText>
+              {late ? <AppText variant="label" tone="muted" style={styles.proof}>Illness or an emergency? Write to us with proof.</AppText> : null}
+            </>
+          )}
+        </View>
+        {parts ? <View style={[styles.pad, styles.ruled]}><RefundClock parts={parts} /></View> : null}
+        {stay.eligible ? <View style={[styles.sum, styles.ruled]}><RefundSum money={stay} /></View> : null}
+        {stay.entries && stay.eligible ? (
+          <View style={[styles.entries, styles.ruled]}>
+            <Ticket color={stay.entries.back ? colors.primary : colors.warningText} size={18} />
+            <AppText variant="label" style={styles.flex}>
+              <AppText variant="label" weight="bold">{stay.entries.back ? `Your event ${stay.entries.count === 1 ? "entry comes" : "entries come"} back too. ` : `Your event ${stay.entries.count === 1 ? "entry stays" : "entries stay"} good. `}</AppText>
+              {stay.entries.back ? `Another ${tzs(stay.entries.amount)}, in full.` : "The last day to give one back has passed."}
+            </AppText>
+          </View>
+        ) : null}
+      </View>
+      {wrong && !asking ? <AppText variant="label" weight="semiBold" tone="danger" accessibilityRole="alert">{wrong}</AppText> : null}
+
+      {asking && stay.eligible ? (
+        <View style={[styles.card, styles.pad, styles.gap]}>
+          <View style={styles.title}><AppText accessibilityRole="header" variant="body" weight="bold" style={styles.flex}>Why are you cancelling?</AppText><AppText variant="label" tone="muted">Optional</AppText></View>
+          <View style={styles.reasons}>{REASONS.map((one) => (
+            <Pressable key={one} accessibilityRole="radio" accessibilityState={{ checked: why === one }} onPress={() => setWhy(why === one ? null : one)} style={[styles.reason, why === one && styles.reasonOn]}>
+              <AppText variant="label" weight="semiBold" tone={why === one ? "inverse" : "default"}>{one}</AppText>
+            </Pressable>
+          ))}</View>
+          <TextInput value={more} onChangeText={setMore} multiline maxLength={1500} placeholder="Anything we should know" accessibilityLabel="Anything we should know" placeholderTextColor={colors.softText} textAlignVertical="top" style={styles.input} />
+          <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: agreed }} onPress={() => setAgreed(!agreed)} style={styles.agree}>
+            <View style={[styles.box, agreed && styles.boxOn]}>{agreed ? <Check color={colors.white} size={15} strokeWidth={3} /> : null}</View>
+            <AppText variant="label" style={styles.flex}>I agree to the cancellation policy. Once approved, my check-in code stops working.</AppText>
+          </Pressable>
+          {wrong ? <AppText variant="label" weight="semiBold" tone="danger" accessibilityRole="alert">{wrong}</AppText> : null}
+          <AppButton title={`Ask for ${tzs(stay.back)} back`} variant="danger" disabled={!agreed} loading={sending} onPress={() => void send()} />
+          <AppButton title="Not now" variant="ghost" disabled={sending} onPress={() => { setAsking(false); setWrong(""); }} />
+        </View>
+      ) : (
+        <View style={styles.acts}>
+          <AppButton title="Keep my stay" onPress={keep} />
+          {stay.eligible ? <AppButton title="Cancel it" variant="ghost" onPress={() => setAsking(true)} /> : <AppButton title="Write to NoLSAF" variant="ghost" icon={<Mail color={colors.primary} size={17} />} onPress={write} />}
+        </View>
+      )}
+    </SafeScreen>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
-  body: { gap: spacing[4], paddingBottom: spacing[8] },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing[5] },
-  eyebrow: { letterSpacing: 1 },
-  summaryHead: { flexDirection: "row", gap: spacing[3], minWidth: 0 },
-  summaryIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#fef2f2"
-  },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: spacing[1], minWidth: 0 },
-  datesRow: { flexDirection: "row", gap: spacing[2] },
-  dateBox: {
-    flex: 1,
-    minWidth: 0,
-    gap: spacing[1],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  amountRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[3] },
-  bannerRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing[3], minWidth: 0 },
-  okCard: { borderColor: "#bbf7d0", backgroundColor: "#f0fdf4" },
-  warnCard: { borderColor: "#fde68a", backgroundColor: "#fffbeb" },
-  badCard: { borderColor: "#fecaca", backgroundColor: "#fef2f2" },
-  supportRow: { flexDirection: "row", gap: spacing[2] },
-  policyHead: { flexDirection: "row", alignItems: "center", gap: spacing[2], marginBottom: spacing[3] },
-  chevOpen: { transform: [{ rotate: "180deg" }] },
-  policyLine: { flexDirection: "row", alignItems: "flex-start", gap: spacing[2], minWidth: 0 },
-  policyDot: { width: 5, height: 5, borderRadius: radius.full, backgroundColor: colors.primary, marginTop: 6 },
-  reasonLabelRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[2], marginBottom: spacing[2] },
-  reasonInput: {
-    minHeight: 120,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[3],
-    color: colors.ink,
-    fontFamily: fonts.regular,
-    fontSize: 15
-  },
-  reasonHint: { marginTop: spacing[1] },
-  consentRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    minWidth: 0,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    padding: spacing[3]
-  },
-  consentRowOn: { borderColor: colors.brand[200], backgroundColor: colors.brand[50] },
-  switch: {
-    width: 46,
-    height: 28,
-    borderRadius: radius.full,
-    backgroundColor: colors.border,
-    padding: 3,
-    justifyContent: "center"
-  },
-  switchOn: { backgroundColor: colors.primary },
-  knob: { width: 22, height: 22, borderRadius: radius.full, backgroundColor: colors.white },
-  knobOn: { alignSelf: "flex-end" },
-  errorBox: {
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.danger,
-    backgroundColor: "#fdecec",
-    padding: spacing[3]
-  },
-  help: { textAlign: "center" }
+  page: { gap: spacing[4], paddingBottom: spacing[8] },
+  wait: { paddingVertical: spacing[8] },
+  card: { overflow: "hidden", borderRadius: radius.md, borderWidth: 1, borderColor: "#c6ddd5", backgroundColor: colors.white },
+  pad: { padding: spacing[4] },
+  gap: { gap: spacing[3] },
+  ruled: { borderTopWidth: 1, borderColor: "#dfebe7" },
+  proof: { marginTop: 4 },
+  sum: { paddingHorizontal: spacing[4], paddingVertical: 10 },
+  entries: { flexDirection: "row", gap: 10, padding: spacing[4] },
+  acts: { gap: spacing[2] },
+  title: { flexDirection: "row", alignItems: "baseline" },
+  reasons: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  reason: { minHeight: 38, justifyContent: "center", borderRadius: radius.sm, borderWidth: 1, borderColor: "#a9cfc3", paddingHorizontal: 12 },
+  reasonOn: { borderColor: colors.primary, backgroundColor: colors.primary },
+  input: { minHeight: 74, borderRadius: radius.sm, borderWidth: 1, borderColor: "#c6ddd5", padding: spacing[3], color: colors.ink, fontFamily: fonts.regular, fontSize: 16 },
+  agree: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 11 },
+  box: { width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "#9ab7ac" },
+  boxOn: { borderColor: colors.primary, backgroundColor: colors.primary }
 });

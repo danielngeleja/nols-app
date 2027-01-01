@@ -21,7 +21,7 @@ import {
   revokeAccountSession,
   revokeOtherAccountSessions
 } from "../accountPreferences";
-import { AppButton, AppCard, AppStack, AppText, SafeScreen, ScreenHeader } from "../components";
+import { PageLoading, AppButton, AppCard, AppStack, AppText, SafeScreen, ScreenHeader } from "../components";
 import { getErrorMessage } from "../lib/apiClient";
 import { PasswordPanel } from "../auth/PasswordPanel";
 import { TwoStepPanel } from "../auth/TwoStepPanel";
@@ -178,6 +178,8 @@ function SessionsPanel() {
 
   const others = items.filter((item) => item.id !== currentId);
 
+  if (loading && !items.length) return <View><PageLoading label="Loading your devices" /></View>;
+
   return (
     <>
       <SecurityHero Icon={MonitorSmartphone} title="Signed-in devices" text="Review where your account is open. Sign out any device you don't recognise." />
@@ -241,6 +243,8 @@ function LoginHistoryPanel() {
       .catch((err) => setError(getErrorMessage(err, "Could not load your login history.")))
       .finally(() => setLoading(false));
   }, [token]);
+
+  if (loading && !items.length) return <View><PageLoading label="Loading your sign-ins" /></View>;
 
   return (
     <>

@@ -1,40 +1,26 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import {
   AlertTriangle,
-  CalendarDays,
-  Check,
   CheckCircle2,
+  ChevronRight,
   Eye,
   EyeOff,
-  ImageIcon,
-  LockKeyhole,
-  Mail,
-  Phone,
-  UserRound
+  LockKeyhole
 } from "lucide-react-native";
 import * as DocumentPicker from "expo-document-picker";
-import { type RefObject, useRef, useState } from "react";
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { type ReactNode, type RefObject, useRef, useState } from "react";
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, TextInput, type TextInputProps, View } from "react-native";
 
-import { authorizeContactChange, confirmContactChange, requestContactChange } from "../auth/authApi";
-import { ContactField } from "../auth/types";
 import { useAuth } from "../auth";
-import { AppButton, AppInput, AppStack, AppText, PhoneNumberField, SafeScreen, ScreenHeader } from "../components";
+import { AppButton, AppStack, AppText, SafeScreen, ScreenHeader } from "../components";
+import { ContactChange } from "../components/ContactChange";
 import { ProfileTop } from "../components/ProfileTop";
 import { useSecureScreen } from "../lib/secureScreen";
-import { apiUploadFile, getErrorMessage, type ApiError } from "../lib/apiClient";
-import { DEFAULT_PHONE_COUNTRY_CODE } from "../lib/phone";
+import { apiUploadFile, getErrorMessage } from "../lib/apiClient";
 import { RootStackParamList } from "../navigation/types";
-import { colors, radius, shadows, spacing } from "../theme";
+import { colors, fonts, radius, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "ProfileCompletion">;
-type IconType = typeof UserRound;
-
-function fmtDate(value?: string | null) {
-  if (!value) return "Not recorded";
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? "Not recorded" : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-}
 
 function memberSince(value?: string | null) {
   if (!value) return null;
@@ -146,7 +132,7 @@ export function ProfileCompletionScreen({ navigation, route }: Props) {
         nationality: nationality.trim() || undefined,
         gender: gender || undefined
       });
-      setSaveStatus({ type: "success", message: "Your profile has been updated." });
+      setSaveStatus({ type: "success", message: "Saved" });
     } catch (e) {
       setSaveStatus({ type: "error", message: getErrorMessage(e, "Failed to update profile. Please try again.") });
     } finally {
@@ -161,18 +147,7 @@ export function ProfileCompletionScreen({ navigation, route }: Props) {
           <ScreenHeader title="Verify phone" onBack={() => navigation.goBack()} />
           <AppText variant="bodySmall" tone="muted">Confirm the phone number on your account to continue with your Longstay ID.</AppText>
           <View style={styles.group}>
-            <ContactChangeRow
-              Icon={Phone}
-              field="phone"
-              label="Phone"
-              currentValue={user?.phone}
-              verified={Boolean(user?.phoneVerifiedAt)}
-              placeholder="+255..."
-              keyboardType="phone-pad"
-              token={token}
-              showSuccessAlert={false}
-              onChanged={async () => { await refreshProfile(); navigation.goBack(); }}
-            />
+            <ContactChange field="phone" value={user?.phone} verified={Boolean(user?.phoneVerifiedAt)} token={token} onChanged={async () => { await refreshProfile(); navigation.goBack(); }} />
           </View>
           {user?.phoneVerifiedAt ? <AppButton title="Back to Longstay ID" onPress={() => navigation.goBack()} /> : null}
         </AppStack>
@@ -187,7 +162,7 @@ export function ProfileCompletionScreen({ navigation, route }: Props) {
 
         <ProfileTop
           name={displayName}
-          about={`${roleLabel(user?.role)}${since ? ` · Member since ${since}` : ""}`}
+          about={`${roleLabel(user?.role)}${since ? ` · Since ${since}` : ""}`}
           photo={user?.avatarUrl}
           uploading={uploadingPhoto}
           onPhoto={() => void uploadTravellerPhoto()}
@@ -197,114 +172,59 @@ export function ProfileCompletionScreen({ navigation, route }: Props) {
         />
 
         <View onLayout={(event) => { contactAt.current = event.nativeEvent.layout.y; }}>
-        <Section title="Contact" hint="Used for bookings, receipts and sign-in codes. Changes are confirmed with a code.">
+        <Section title="Contact" hint="Your receipts and sign-in codes go here">
           <View style={styles.group}>
-            <ContactChangeRow
-              Icon={Mail}
-              field="email"
-              label="Email"
-              currentValue={user?.email}
-              verified={Boolean(user?.emailVerifiedAt)}
-              placeholder="name@example.com"
-              keyboardType="email-address"
-              token={token}
-              onChanged={refreshProfile}
-            />
-            <ContactChangeRow
-              Icon={Phone}
-              field="phone"
-              label="Phone"
-              currentValue={user?.phone}
-              verified={Boolean(user?.phoneVerifiedAt)}
-              placeholder="+255..."
-              keyboardType="phone-pad"
-              token={token}
-              onChanged={refreshProfile}
-              divider
-            />
+            <ContactChange field="email" value={user?.email} verified={Boolean(user?.emailVerifiedAt)} token={token} onChanged={refreshProfile} place="first" />
+            <ContactChange field="phone" value={user?.phone} verified={Boolean(user?.phoneVerifiedAt)} token={token} onChanged={refreshProfile} place="last" />
           </View>
         </Section>
         </View>
 
         <View onLayout={(event) => { detailsAt.current = event.nativeEvent.layout.y; }}>
-        <Section title="Personal details" hint="Shown on tour documents and invoices. Only you and NoLSAF see them.">
-          <View style={[styles.group, styles.form]}>
-            <AppInput inputRef={nameField} label="Full name" value={fullName} onChangeText={setFullName} placeholder="Full name" textContentType="name" />
-            <AppInput inputRef={addressField} label="Address" value={address} onChangeText={setAddress} placeholder="City, country or billing address" />
-            <AppInput
-              inputRef={nationalityField}
-              label="Nationality"
-              value={nationality}
-              onChangeText={(text) => setNationality(text.replace(/\d+/g, ""))}
-              placeholder="e.g. Tanzanian"
-              autoCapitalize="words"
-            />
-            <View style={styles.fieldBlock}>
-              <AppText variant="label" weight="semiBold" tone="muted">
-                Gender
-              </AppText>
-              <View style={styles.segment}>
-                {GENDER_OPTIONS.map((option) => {
-                  const active = gender === option;
-                  return (
-                    <Pressable
-                      key={option}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      onPress={() => setGender(active ? "" : option)}
-                      style={[styles.segmentItem, active && styles.segmentItemOn]}
-                    >
-                      <AppText variant="caption" weight={active ? "extraBold" : "semiBold"} tone={active ? "primary" : "soft"}>
-                        {option}
-                      </AppText>
-                    </Pressable>
-                  );
-                })}
+        <Section title="Personal details" hint="For your invoices and tour papers">
+          <View style={styles.group}>
+            <Field inputRef={nameField} label="Full name" value={fullName} onChangeText={setFullName} placeholder="As on your ID or passport" textContentType="name" />
+            <Field inputRef={addressField} label="Address" value={address} onChangeText={setAddress} placeholder="City and country" />
+            <Field inputRef={nationalityField} label="Nationality" value={nationality} onChangeText={(text) => setNationality(text.replace(/\d+/g, ""))} placeholder="Such as Tanzanian" autoCapitalize="words" />
+            <View style={styles.field}>
+              <View style={styles.flex}>
+                <AppText variant="caption" weight="semiBold" tone="muted">Gender</AppText>
+                <View style={styles.genders}>
+                  {GENDER_OPTIONS.map((option) => {
+                    const active = gender === option;
+                    return (
+                      <Pressable key={option} accessibilityRole="radio" accessibilityState={{ checked: active }} hitSlop={6} onPress={() => setGender(active ? "" : option)} style={styles.gender}>
+                        <View style={[styles.ring, active && styles.ringOn]}>{active ? <View style={styles.ringDot} /> : null}</View>
+                        <AppText variant="bodySmall" weight={active ? "semiBold" : "regular"} tone={active ? "primary" : "default"}>{option}</AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
               </View>
             </View>
-            <AppInput
-              label="TIN / tax ID (optional)"
-              value={tin}
-              onChangeText={setTin}
-              placeholder="Optional tax reference"
-              autoCapitalize="characters"
-              secureTextEntry={Platform.OS !== "web" && !showTin}
-              hint={
-                Platform.OS !== "web" ? (
-                  <Pressable accessibilityRole="button" accessibilityLabel={showTin ? "Hide tax ID" : "Show tax ID"} onPress={() => setShowTin((current) => !current)} hitSlop={8}>
-                    {showTin ? <EyeOff color={colors.softText} size={18} /> : <Eye color={colors.softText} size={18} />}
-                  </Pressable>
-                ) : undefined
-              }
-            />
-            {saveStatus ? (
-              <View style={[styles.saveStatus, saveStatus.type === "success" ? styles.saveStatusSuccess : styles.saveStatusError]}>
+            <Field label="TIN, if you have one" value={tin} onChangeText={setTin} placeholder="For your invoices" autoCapitalize="characters" secureTextEntry={Platform.OS !== "web" && !showTin}
+              eye={Platform.OS !== "web" && tin ? (
+                <Pressable accessibilityRole="button" accessibilityLabel={showTin ? "Hide tax ID" : "Show tax ID"} onPress={() => setShowTin((current) => !current)} hitSlop={10}>
+                  {showTin ? <EyeOff color={colors.mutedText} size={20} /> : <Eye color={colors.mutedText} size={20} />}
+                </Pressable>
+              ) : null} />
+            {dirty || loading ? <View style={styles.save}><AppButton title="Save changes" loading={loading} onPress={submit} /></View> : null}
+            {saveStatus && !(dirty && saveStatus.type === "success") ? (
+              <View accessibilityLiveRegion="polite" style={[styles.said, saveStatus.type === "error" && styles.saidError]}>
                 {saveStatus.type === "success" ? <CheckCircle2 color={colors.success} size={17} /> : <AlertTriangle color={colors.danger} size={17} />}
-                <AppText variant="caption" weight="bold" tone={saveStatus.type === "success" ? "success" : "danger"} style={styles.flex}>
-                  {saveStatus.message}
-                </AppText>
+                <AppText variant="label" weight="semiBold" tone={saveStatus.type === "success" ? "success" : "danger"} style={styles.flex}>{saveStatus.message}</AppText>
               </View>
             ) : null}
-            <AppButton title="Save changes" loading={loading} disabled={!dirty} onPress={submit} icon={<Check color={colors.white} size={16} />} />
           </View>
         </Section>
         </View>
 
-        <Section title="Account record">
-          <View style={styles.group}>
-            <FactRow Icon={UserRound} label="Account type" value={roleLabel(user?.role)} />
-            <FactRow Icon={CalendarDays} label="Member since" value={fmtDate(user?.createdAt)} divider />
-            <FactRow Icon={ImageIcon} label="Profile photo" value={user?.avatarUrl ? "Uploaded" : "Not uploaded"} divider />
-            <FactRow
-              Icon={LockKeyhole}
-              label="Two-step verification"
-              value={user?.twoFactorEnabled ? "On" : "Off"}
-              valueTone={user?.twoFactorEnabled ? "success" : "warning"}
-              divider
-              onPress={() => navigation.navigate("AccountSecurity", { mode: "2fa" })}
-            />
-          </View>
-        </Section>
+        <Pressable accessibilityRole="button" onPress={() => navigation.navigate("AccountSecurity", { mode: "2fa" })} style={({ pressed }) => [styles.group, styles.guard, pressed && styles.rowPressed]}>
+          <LockKeyhole color={user?.twoFactorEnabled ? colors.primary : colors.warningText} size={20} />
+          <AppText variant="bodySmall" weight="semiBold" style={styles.flex}>Two-step verification</AppText>
+          <AppText variant="label" weight="bold" tone={user?.twoFactorEnabled ? "success" : "warning"}>{user?.twoFactorEnabled ? "On" : "Turn on"}</AppText>
+          <ChevronRight color={colors.softText} size={17} />
+        </Pressable>
       </View>
     </SafeScreen>
   );
@@ -314,11 +234,11 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
   return (
     <View style={styles.section}>
       <View style={styles.sectionHeader}>
-        <AppText variant="titleSm" weight="extraBold">
+        <AppText accessibilityRole="header" variant="titleSm" weight="bold">
           {title}
         </AppText>
         {hint ? (
-          <AppText variant="caption" tone="soft">
+          <AppText variant="label" tone="muted">
             {hint}
           </AppText>
         ) : null}
@@ -328,283 +248,20 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
   );
 }
 
-function FactRow({
-  Icon,
-  label,
-  value,
-  valueTone = "default",
-  divider,
-  onPress
-}: {
-  Icon: IconType;
-  label: string;
-  value: string;
-  valueTone?: "default" | "success" | "warning";
-  divider?: boolean;
-  onPress?: () => void;
-}) {
-  const body = (
-    <View style={[styles.row, divider && styles.rowDivider]}>
-      <View style={styles.rowIcon}>
-        <Icon color={colors.primary} size={16} />
-      </View>
-      <AppText variant="bodySmall" weight="semiBold" style={styles.flex}>
-        {label}
-      </AppText>
-      <AppText variant="caption" weight="bold" tone={valueTone === "default" ? "soft" : valueTone}>
-        {value}
-      </AppText>
-    </View>
-  );
-  return onPress ? (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [pressed && styles.rowPressed]}>
-      {body}
-    </Pressable>
-  ) : (
-    body
-  );
-}
-
-function ContactChangeRow({
-  Icon,
-  field,
-  label,
-  currentValue,
-  verified,
-  placeholder,
-  keyboardType,
-  token,
-  onChanged,
-  showSuccessAlert = true,
-  divider
-}: {
-  Icon: IconType;
-  field: ContactField;
-  label: string;
-  currentValue?: string | null;
-  verified: boolean;
-  placeholder: string;
-  keyboardType: "email-address" | "phone-pad";
-  token: string | null;
-  onChanged: () => Promise<void>;
-  showSuccessAlert?: boolean;
-  divider?: boolean;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [step, setStep] = useState<"value" | "authorize" | "verify" | "stepUp">("value");
-  const [value, setValue] = useState("");
-  const [countryCode, setCountryCode] = useState(DEFAULT_PHONE_COUNTRY_CODE);
-  const [otp, setOtp] = useState("");
-  const [destination, setDestination] = useState("");
-  const [sentTo, setSentTo] = useState("");
-  const [proofMethod, setProofMethod] = useState<"password" | "totp">("password");
-  const [proof, setProof] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const locked = useRef(false);
-
-  function startEdit() {
-    setEditing(true);
-    setStep("value");
-    setValue("");
-    setOtp("");
-    setError(null);
-  }
-
-  function cancelEdit() {
-    setEditing(false);
-    setStep("value");
-    setValue("");
-    setOtp("");
-    setProof("");
-    setError(null);
-  }
-
-  async function sendCode() {
-    const trimmed = value.trim();
-    if (!trimmed) {
-      setError(`Please enter your new ${label.toLowerCase()}.`);
-      return;
-    }
-    await sendVerification(field === "phone" ? `${countryCode}${trimmed}` : trimmed);
-  }
-
-  async function startVerify() {
-    if (currentValue) await sendVerification(currentValue);
-  }
-
-  async function sendVerification(target: string, credentials?: { currentPassword?: string; totpCode?: string }) {
-    if (!token || locked.current) return;
-    locked.current = true;
-    setDestination(target);
-    setError(null);
-    setLoading(true);
-    try {
-      const result = await requestContactChange(token, field, target, credentials);
-      setSentTo(result.data?.sentTo ?? target);
-      setOtp("");
-      setEditing(true);
-      setStep(result.data?.stage === "AUTHORIZE_EXISTING" ? "authorize" : "verify");
-    } catch (e) {
-      const payload = (e as ApiError).payload as { code?: string; methods?: { password?: boolean; totp?: boolean } } | undefined;
-      if (payload?.code === "CONTACT_CHANGE_STEP_UP_REQUIRED" && (payload.methods?.password || payload.methods?.totp)) {
-        setProofMethod(payload.methods.totp ? "totp" : "password");
-        setEditing(true);
-        setStep("stepUp");
-        setError(credentials ? "That security check did not match. Please try again." : null);
-      } else {
-        setError(getErrorMessage(e, `Could not send a verification code to your ${label.toLowerCase()}.`));
-      }
-    } finally {
-      locked.current = false;
-      setProof("");
-      setLoading(false);
-    }
-  }
-
-  async function confirmCode() {
-    if (!token || locked.current) return;
-    if (!otp.trim()) {
-      setError("Please enter the verification code.");
-      return;
-    }
-    locked.current = true;
-    setLoading(true);
-    setError(null);
-    try {
-      if (step === "authorize") {
-        const result = await authorizeContactChange(token, field, otp.trim());
-        setSentTo(result.data?.sentTo ?? destination);
-        setOtp("");
-        setStep("verify");
-        return;
-      }
-      await confirmContactChange(token, field, otp.trim());
-      await onChanged();
-      cancelEdit();
-      if (showSuccessAlert) Alert.alert(`${label} verified`);
-    } catch (e) {
-      setError(getErrorMessage(e, "Invalid or expired code. Please try again."));
-    } finally {
-      locked.current = false;
-      setLoading(false);
-    }
-  }
-
+/** One line of the form: its name above, what was written under it. The whole line can be touched. */
+function Field({ label, inputRef, eye, ...props }: TextInputProps & { label: string; inputRef?: RefObject<TextInput | null>; eye?: ReactNode }) {
+  const own = useRef<TextInput>(null), field = inputRef ?? own;
+  const [on, setOn] = useState(false);
   return (
-    <View style={divider && styles.rowDivider}>
-      <View style={styles.row}>
-        <View style={styles.rowIcon}>
-          <Icon color={colors.primary} size={16} />
-        </View>
-        <View style={styles.flex}>
-          <AppText variant="caption" tone="soft">
-            {label}
-          </AppText>
-          <AppText variant="bodySmall" weight="extraBold" numberOfLines={1}>
-            {currentValue || "Not added"}
-          </AppText>
-          {currentValue ? (
-            <View style={styles.statusLine}>
-              {verified ? <CheckCircle2 color={colors.success} size={12} /> : <AlertTriangle color={colors.warning} size={12} />}
-              <AppText variant="caption" weight="bold" tone={verified ? "success" : "warning"}>
-                {verified ? "Verified" : "Not verified"}
-              </AppText>
-            </View>
-          ) : null}
-        </View>
-        {!editing ? (
-          <View style={styles.rowActions}>
-            {currentValue && !verified ? (
-              <Pressable accessibilityRole="button" disabled={loading} onPress={startVerify} style={[styles.smallBtn, styles.smallBtnPrimary]} hitSlop={4}>
-                <AppText variant="caption" weight="extraBold" tone="inverse">
-                  Verify
-                </AppText>
-              </Pressable>
-            ) : null}
-            <Pressable accessibilityRole="button" disabled={loading} onPress={startEdit} style={styles.smallBtn} hitSlop={4}>
-              <AppText variant="caption" weight="extraBold" tone="primary">
-                {currentValue ? "Change" : "Add"}
-              </AppText>
-            </Pressable>
-          </View>
-        ) : null}
+    <Pressable accessible={false} onPress={() => field.current?.focus()} style={[styles.field, on && styles.fieldOn]}>
+      <View style={styles.flex}>
+        <AppText variant="caption" weight="semiBold" tone={on ? "primary" : "muted"}>{label}</AppText>
+        {/* Android shows hidden words in plain text when they have their own font. */}
+        <TextInput ref={field} accessibilityLabel={label} placeholderTextColor={colors.softText} {...props} onFocus={() => setOn(true)} onBlur={() => setOn(false)}
+          style={[styles.input, !props.secureTextEntry && { fontFamily: fonts.medium }]} />
       </View>
-
-      {!editing && error ? <AppText variant="caption" tone="danger" accessibilityRole="alert" style={styles.contactEdit}>{error}</AppText> : null}
-      {editing ? (
-        <AppStack gap={2} style={styles.contactEdit}>
-          {step === "value" ? (
-            <>
-              {field === "phone" ? (
-                <PhoneNumberField
-                  label={`New ${label.toLowerCase()}`}
-                  countryCode={countryCode}
-                  onCountryCodeChange={setCountryCode}
-                  value={value}
-                  onChangeText={setValue}
-                />
-              ) : (
-                <AppInput
-                  label={`New ${label.toLowerCase()}`}
-                  value={value}
-                  onChangeText={setValue}
-                  placeholder={placeholder}
-                  keyboardType={keyboardType}
-                  autoCapitalize="none"
-                  textContentType="emailAddress"
-                />
-              )}
-              {error ? (
-                <AppText variant="caption" tone="danger">
-                  {error}
-                </AppText>
-              ) : null}
-              <View style={styles.contactActions}>
-                <AppButton title="Cancel" variant="ghost" disabled={loading} onPress={cancelEdit} style={styles.flex} />
-                <AppButton title="Send code" loading={loading} onPress={sendCode} style={styles.flex} />
-              </View>
-            </>
-          ) : step === "stepUp" ? (
-            <>
-              <AppInput
-                label={proofMethod === "totp" ? "Authenticator code" : "Current password"}
-                value={proof}
-                onChangeText={setProof}
-                keyboardType={proofMethod === "totp" ? "number-pad" : "default"}
-                secureTextEntry={proofMethod === "password"}
-                autoCapitalize="none"
-              />
-              {error ? <AppText variant="caption" tone="danger" accessibilityRole="alert">{error}</AppText> : null}
-              <View style={styles.contactActions}>
-                <AppButton title="Cancel" variant="ghost" disabled={loading} onPress={cancelEdit} style={styles.flex} />
-                <AppButton title="Continue" disabled={!proof.trim()} loading={loading}
-                  onPress={() => void sendVerification(destination, proofMethod === "totp" ? { totpCode: proof.trim() } : { currentPassword: proof })}
-                  style={styles.flex} />
-              </View>
-            </>
-          ) : (
-            <>
-              <AppText variant="caption" tone="muted">
-                {step === "authorize"
-                  ? `Confirm the code sent to your existing contact (${sentTo}) to continue.`
-                  : `Enter the verification code sent to ${sentTo}.`}
-              </AppText>
-              <AppInput label="Verification code" value={otp} onChangeText={setOtp} placeholder="6-digit code" keyboardType="number-pad" />
-              {error ? (
-                <AppText variant="caption" tone="danger">
-                  {error}
-                </AppText>
-              ) : null}
-              <View style={styles.contactActions}>
-                <AppButton title="Cancel" variant="ghost" disabled={loading} onPress={cancelEdit} style={styles.flex} />
-                <AppButton title={step === "authorize" ? "Continue" : "Confirm"} disabled={!otp.trim()} loading={loading} onPress={confirmCode} style={styles.flex} />
-              </View>
-            </>
-          )}
-        </AppStack>
-      ) : null}
-    </View>
+      {eye}
+    </Pressable>
   );
 }
 
@@ -627,110 +284,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2
   },
   group: {
-    borderRadius: radius.lg,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: "#c6ddd5",
     backgroundColor: colors.white,
-    overflow: "hidden",
-    ...shadows.card
+    overflow: "hidden"
   },
-  form: {
-    gap: spacing[4],
-    padding: spacing[4]
-  },
-  row: {
-    minHeight: 56,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    paddingHorizontal: spacing[4],
-    paddingVertical: spacing[3]
-  },
-  rowDivider: {
-    borderTopWidth: 1,
-    borderTopColor: colors.border
-  },
+  guard: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: spacing[3], paddingHorizontal: spacing[4] },
+  field: { minHeight: 62, flexDirection: "row", alignItems: "center", gap: spacing[3], paddingHorizontal: spacing[4], paddingTop: 9, paddingBottom: 7, borderBottomWidth: 1, borderBottomColor: "#dfebe7" },
+  fieldOn: { borderBottomColor: colors.primary, backgroundColor: "#f3faf7" },
+  input: { minHeight: 28, padding: 0, color: colors.ink, fontSize: 16 },
+  genders: { flexDirection: "row", flexWrap: "wrap", columnGap: spacing[6], rowGap: spacing[2], paddingVertical: 5 },
+  gender: { minHeight: 28, flexDirection: "row", alignItems: "center", gap: 8 },
+  ring: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: "#9ab7ac", alignItems: "center", justifyContent: "center" },
+  ringOn: { borderColor: colors.primary },
+  ringDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary },
+  save: { padding: spacing[4] },
+  said: { flexDirection: "row", alignItems: "center", gap: spacing[2], paddingHorizontal: spacing[4], paddingVertical: spacing[3], backgroundColor: "#eef8f5" },
+  saidError: { backgroundColor: "#fdecea" },
   rowPressed: {
     backgroundColor: colors.surface
-  },
-  rowIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.md,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50]
-  },
-  statusLine: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    marginTop: 2
-  },
-  rowActions: {
-    flexDirection: "row",
-    gap: spacing[2]
-  },
-  smallBtn: {
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: 6
-  },
-  smallBtnPrimary: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primary
-  },
-  contactEdit: {
-    marginHorizontal: spacing[4],
-    marginBottom: spacing[4],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    padding: spacing[3]
-  },
-  contactActions: {
-    flexDirection: "row",
-    gap: spacing[2]
-  },
-  fieldBlock: {
-    gap: spacing[2]
-  },
-  segment: {
-    flexDirection: "row",
-    gap: 4,
-    borderRadius: radius.lg,
-    backgroundColor: colors.brand[50],
-    padding: 4
-  },
-  segmentItem: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 38,
-    borderRadius: radius.md
-  },
-  segmentItemOn: {
-    backgroundColor: colors.white,
-    ...shadows.card
-  },
-  saveStatus: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    padding: spacing[3]
-  },
-  saveStatusSuccess: {
-    borderColor: "#bbf0d9",
-    backgroundColor: "#e9f7ef"
-  },
-  saveStatusError: {
-    borderColor: "#fad2cf",
-    backgroundColor: "#fdecea"
   }
 });

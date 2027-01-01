@@ -1,5 +1,5 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { MapPinned, SearchX, ArrowLeft, MapPin, Search, ShieldCheck, SlidersHorizontal, TicketsPlane, X } from "lucide-react-native";
+import { MapPinned, SearchX, ArrowLeft, Search, ShieldCheck, SlidersHorizontal, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Pressable,
@@ -9,7 +9,7 @@ import {
   TextInput,
   View
 } from "react-native";
-import { LoadProblem, PageLoading, AppText, countTourFilters, RemoteImage, SafeScreen, StateView, TourFiltersSheet, TourKinds } from "../components";
+import { LoadProblem, PageLoading, AppText, countTourFilters, SafeScreen, StateView, TourFiltersSheet, TourKinds, TourOperatorCard } from "../components";
 import { RootStackParamList } from "../navigation/types";
 import {
   applyFeaturedTourFilters,
@@ -17,13 +17,10 @@ import {
   fetchAllFeaturedTourOperators,
   fetchTourCategories,
   fetchTourismSites,
-  formatTourPrice,
-  photoUrl,
-  tidyPlace,
   TourismSite,
   TourSortKey
 } from "../tours";
-import { colors, fonts, radius, shadows, spacing } from "../theme";
+import { colors, fonts, radius, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "TourPackages">;
 
@@ -185,7 +182,7 @@ export function TourPackagesScreen({ navigation }: Props) {
             ) : (
               <View style={styles.listWrap}>
                 {filtered.map((op) => (
-                  <OperatorListCard
+                  <TourOperatorCard
                     key={op.key}
                     item={op}
                     onPress={() => navigation.navigate("TourOperator", { agentId: op.agentId, operatorKey: op.operatorKey, operatorName: op.operatorName })}
@@ -216,65 +213,6 @@ export function TourPackagesScreen({ navigation }: Props) {
   );
 }
 
-/** NTS colour: the same red, amber, green rule as the trust card on the trip page. */
-function ntsTone(score: number) {
-  if (score < 40) return colors.danger;
-  if (score < 60) return colors.warning;
-  return colors.primary;
-}
-
-function OperatorListCard({ item, onPress }: { item: FeaturedTourOperator; onPress: () => void }) {
-  const photo = photoUrl(item.images[0] || item.image);
-  const price = formatTourPrice(item.lowestPricePerPerson, item.currency);
-  const where = tidyPlace(item.where || item.location);
-  const { dayRange, packageCount, trustScore } = item;
-  const days = dayRange
-    ? dayRange.min === dayRange.max
-      ? `${dayRange.min} ${dayRange.min === 1 ? "day" : "days"}`
-      : `${dayRange.min} to ${dayRange.max} days`
-    : null;
-  const facts = [`${packageCount} ${packageCount === 1 ? "trip" : "trips"}`, days].filter(Boolean).join(" · ");
-  const accessibilityLabel = [
-    `Open ${item.operatorName}`,
-    where,
-    facts,
-    price ? `From ${price} per person` : "Price on request",
-    trustScore != null ? `NoLSAF Trust Score ${trustScore}` : null,
-  ].filter(Boolean).join(", ");
-
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress}
-      style={({ pressed }) => [styles.opCard, pressed && styles.opPressed]}>
-      <View style={styles.opRow}>
-        <AppText variant="bodySmall" weight="bold" numberOfLines={2} style={styles.flex}>{item.operatorName}</AppText>
-        {trustScore != null ? (
-          <View style={styles.opRow}>
-            <ShieldCheck color={ntsTone(trustScore)} size={14} />
-            <AppText variant="caption" weight="semiBold" style={{ color: ntsTone(trustScore) }}>{trustScore} NTS</AppText>
-          </View>
-        ) : null}
-      </View>
-      <RemoteImage uri={photo} style={styles.opPhoto} fallback={<TicketsPlane color={colors.primary} size={30} />} />
-      {where ? (
-        <View style={styles.opRow}>
-          <MapPin color={colors.softText} size={14} />
-          <AppText variant="caption" tone="muted" numberOfLines={1} style={styles.flex}>{where}</AppText>
-        </View>
-      ) : null}
-      <AppText variant="caption" tone="muted">{facts}</AppText>
-      {price ? (
-        <View style={styles.opPriceRow}>
-          <AppText variant="body" weight="bold" tone="primary">
-            <AppText variant="caption" tone="muted">From </AppText>
-            {price}
-          </AppText>
-          <AppText variant="caption" tone="soft">per person</AppText>
-        </View>
-      ) : <AppText variant="caption" weight="semiBold" tone="muted">Price on request</AppText>}
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   flex: { flex: 1, minWidth: 0 },
@@ -297,19 +235,6 @@ const styles = StyleSheet.create({
   list: { flex: 1 },
   scrollContent: { paddingTop: spacing[4], paddingBottom: spacing[10], flexGrow: 1 },
   listWrap: { paddingHorizontal: spacing[4], gap: spacing[4] },
-  opCard: {
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.card,
-    padding: spacing[3],
-    gap: spacing[2],
-    ...shadows.card
-  },
-  opPressed: { backgroundColor: colors.brand[50], borderColor: colors.brand[200] },
-  opPhoto: { width: "100%", aspectRatio: 1, borderRadius: radius.md },
-  opRow: { flexDirection: "row", alignItems: "center", gap: spacing[1] },
-  opPriceRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", gap: spacing[2] },
   center: { alignItems: "center", justifyContent: "center", gap: spacing[3], padding: spacing[6] },
   stateWrap: { paddingHorizontal: spacing[4], paddingTop: spacing[5] }
 });

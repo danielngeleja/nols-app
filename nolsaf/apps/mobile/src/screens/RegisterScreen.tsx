@@ -1,6 +1,5 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Check, CheckCircle2, MessageSquare, Phone, UserRound } from "lucide-react-native";
-import * as WebBrowser from "expo-web-browser";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
@@ -10,7 +9,6 @@ import { OtpChannel } from "../auth/types";
 import { AppButton, AppInput, AppText, AuthScreen, CodeStep, ContactField, PasswordNeeds, passwordNeeds, PhoneNumberField } from "../components";
 import { useSecureScreen } from "../lib/secureScreen";
 import { DEFAULT_PHONE_COUNTRY_CODE, isPhoneLengthValid } from "../lib/phone";
-import { webOrigin } from "../lib/webOrigin";
 import { RootStackParamList } from "../navigation/types";
 import { colors, radius, spacing } from "../theme";
 
@@ -232,8 +230,8 @@ export function RegisterScreen({ navigation, route }: Props) {
             </View>
             <AppText variant="label" tone="muted">
               I agree to the{" "}
-              <AppText variant="label" weight="semiBold" tone="primary" accessibilityRole="link" onPress={() => openPage("/terms")}>Terms</AppText> and{" "}
-              <AppText variant="label" weight="semiBold" tone="primary" accessibilityRole="link" onPress={() => openPage("/privacy")}>Privacy</AppText>
+              <AppText variant="label" weight="semiBold" tone="primary" accessibilityRole="link" onPress={() => navigation.navigate("Policy", { policy: "terms" })}>Terms</AppText> and{" "}
+              <AppText variant="label" weight="semiBold" tone="primary" accessibilityRole="link" onPress={() => navigation.navigate("Policy", { policy: "privacy" })}>Privacy</AppText>
             </AppText>
           </Pressable>
         </>
@@ -313,10 +311,6 @@ export function RegisterScreen({ navigation, route }: Props) {
       ) : null}
     </AuthScreen>
   );
-}
-
-function openPage(path: string) {
-  void WebBrowser.openBrowserAsync(`${webOrigin()}${path}`).catch(() => undefined);
 }
 
 const styles = StyleSheet.create({

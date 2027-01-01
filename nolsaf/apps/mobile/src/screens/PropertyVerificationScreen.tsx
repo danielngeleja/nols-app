@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { AlertTriangle, BadgeCheck, CalendarCheck, Lock, MapPin, ShieldCheck, UserCheck } from "lucide-react-native";
 
-import { PageLoading, AppButton, AppCard, AppStack, AppText, NolsafLogoMark, SafeScreen, ScreenHeader } from "../components";
+import { PageLoading, AppButton, AppStack, AppText, NolsafLogoMark, SafeScreen, ScreenHeader } from "../components";
 import { RootStackParamList } from "../navigation/types";
 import { fetchPropertyVerification, PropertyVerificationCertificate } from "../properties";
 import { colors, radius, spacing } from "../theme";
@@ -86,9 +86,7 @@ export function PropertyVerificationScreen({ navigation, route }: Props) {
         </View>
 
         {state.status === "loading" ? (
-          <AppCard style={styles.centerCard}>
-            <PageLoading label="Verifying property certificate" />
-          </AppCard>
+          <PageLoading label="Verifying property certificate" />
         ) : state.status === "invalid" ? (
           <InvalidView reason={state.reason} onRetry={token ? load : undefined} />
         ) : (
@@ -278,11 +276,6 @@ const styles = StyleSheet.create({
   brandEyebrow: {
     letterSpacing: 2,
     opacity: 0.7
-  },
-  centerCard: {
-    alignItems: "center",
-    gap: spacing[3],
-    paddingVertical: spacing[10]
   },
   invalidCard: {
     gap: spacing[3],

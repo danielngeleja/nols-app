@@ -1,41 +1,31 @@
 /**
  * Tour booking: the last step before payment.
  *
- * Same look as the stay booking review (BookingReviewScreen): quiet cards with small labels,
- * a dates card, a small stepper, radio rows, a price card and the total in the bottom bar.
+ * The first half of the ticket the payment page goes on with: the trip on the green part, then the
+ * answers on one line each, the price and the policy. What is missing is marked where it is asked.
  *
  * The API refuses a booking unless the cancellation and refund policy was accepted
- * (cancellationPolicyAccepted: true, same as the web), so the checkbox above the button
- * must be ticked before it turns on.
+ * (cancellationPolicyAccepted: true, same as the web), so nothing is sent before it is ticked.
  */
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { ArrowRight, BedDouble, CalendarDays, Check, ChevronRight, ExternalLink, Minus, Plane, Plus, ShieldCheck } from "lucide-react-native";
-import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
-import { Linking, Pressable, StyleSheet, View } from "react-native";
+import { ArrowLeft, ArrowRight, BadgeCheck, BedDouble, CalendarDays, Check, ChevronDown, ChevronRight, CircleAlert, Globe2, Lock, Mail, MessageSquareText, Minus, PersonStanding, Phone, Plane, Plus, UserRound, Users } from "lucide-react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, type ScrollView, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
-import {
-  LoadProblem,
-  PageLoading,
-  AmountText,
-  AppButton,
-  AppCard,
-  AppInput,
-  AppStack,
-  AppText,
-  BottomActionBar,
-  CalendarRangeSheet,
-  PhoneNumberField,
-  RemoteImage,
-  SafeScreen,
-  ScreenHeader
-} from "../components";
+import { LoadProblem, PageLoading, AppButton, AppText, BottomActionBar, CalendarRangeSheet, SafeScreen, ScreenHeader } from "../components";
+import { LineAnswer, LineStep } from "../components/LineForm";
+import { OptionPickerSheet } from "../components/OptionPickerSheet";
+import { PayTear, PayWay } from "../components/pay/PayPage";
+import { payMoney } from "../components/pay/payWords";
+import { COUNTRY_OPTIONS } from "../components/PhoneNumberField";
+import { TripStrip } from "../components/TripStrip";
 import { tripLength } from "../components/tripInsights";
 import { ApiError } from "../lib/apiClient";
-import { getPhoneLengthHint, joinPhone, sanitizePhoneDigits, splitPhone } from "../lib/phone";
-import { webOrigin } from "../lib/webOrigin";
+import { getCountryFlag, getPhoneLengthHint, getPhonePlaceholder, joinPhone, sanitizePhoneDigits, splitPhone } from "../lib/phone";
 import { RootStackParamList } from "../navigation/types";
 import { createTourBooking, DiscoveryOperator, DiscoveryPackage, fetchTourOperator, tidyDuration, tidyTourTitle } from "../tours";
+import { tripScene } from "../tours/tripScene";
 import { colors, radius, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "TourBookingReview">;
@@ -131,92 +121,26 @@ function bookingErrorMessage(err: unknown, range: { min: number; max: number }):
   }
 }
 
-/** Same small stepper as the stay booking screen. */
-function Stepper({ value, min, max, onChange }: { value: number; min: number; max: number; onChange: (next: number) => void }) {
-  return (
-    <View style={styles.stepper}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="One traveller less"
-        disabled={value <= min}
-        onPress={() => onChange(Math.max(min, value - 1))}
-        style={[styles.stepperBtn, value <= min && styles.stepperBtnOff]}
-        hitSlop={6}
-      >
-        <Minus color={value <= min ? colors.softText : colors.primary} size={16} />
-      </Pressable>
-      <AppText variant="bodySmall" weight="bold" style={styles.stepperValue}>
-        {value}
-      </AppText>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="One traveller more"
-        disabled={value >= max}
-        onPress={() => onChange(Math.min(max, value + 1))}
-        style={[styles.stepperBtn, value >= max && styles.stepperBtnOff]}
-        hitSlop={6}
-      >
-        <Plus color={value >= max ? colors.softText : colors.primary} size={16} />
-      </Pressable>
-    </View>
-  );
-}
+/** What still has to be answered, in the order it is asked. `say` stands at the answer, `next` under the button. */
+type Gap = "date" | "name" | "phone" | "email" | "nationality" | "sex" | "policy";
 
-/** Card heading in the stay booking style: small, quiet, with a star when it is required. */
-function Label({ text, required, aside }: { text: string; required?: boolean; aside?: string }) {
+/** One choice out of a few, each on its own row, with a tick on the chosen one. */
+function Pick<T extends string>({ label, options, value, onPick }: { label: string; options: Array<{ key: T; name: string; note?: string }>; value: T | ""; onPick: (key: T) => void }) {
   return (
-    <View style={styles.labelRow}>
-      <AppText variant="label" weight="bold" tone="muted">
-        {text}
-        {required ? (
-          <AppText variant="label" weight="bold" tone="danger">
-            {" *"}
-          </AppText>
-        ) : null}
-      </AppText>
-      {aside ? (
-        <AppText variant="caption" tone="soft">
-          {aside}
-        </AppText>
-      ) : null}
+    <View accessibilityRole="radiogroup" accessibilityLabel={label}>
+      {options.map(({ key, name, note }, n) => {
+        const on = key === value;
+        return (
+          <Pressable key={key} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={[name, note].filter(Boolean).join(", ")} onPress={() => onPick(key)} style={({ pressed }) => [styles.option, n > 0 && styles.optionNext, pressed && styles.pressed]}>
+            <View style={styles.flex}>
+              <AppText variant="body" weight={on ? "bold" : "medium"} tone={on ? "primary" : "default"}>{name}</AppText>
+              {note ? <AppText variant="label" tone="muted">{note}</AppText> : null}
+            </View>
+            <View style={[styles.tick, on && styles.tickOn]}>{on ? <Check color={colors.white} size={14} strokeWidth={3.2} /> : null}</View>
+          </Pressable>
+        );
+      })}
     </View>
-  );
-}
-
-/** One selectable row with a radio, as the stay booking room picker. */
-function RadioRow({
-  icon,
-  title,
-  hint,
-  active,
-  onPress
-}: {
-  icon: ReactNode;
-  title: string;
-  hint?: string;
-  active: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected: active }}
-      onPress={onPress}
-      style={[styles.choice, active && styles.choiceOn]}
-    >
-      <View style={styles.choiceIcon}>{icon}</View>
-      <View style={styles.flex}>
-        <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
-          {title}
-        </AppText>
-        {hint ? (
-          <AppText variant="caption" tone="soft" numberOfLines={1}>
-            {hint}
-          </AppText>
-        ) : null}
-      </View>
-      <View style={[styles.radio, active && styles.radioOn]}>{active ? <View style={styles.radioDot} /> : null}</View>
-    </Pressable>
   );
 }
 
@@ -246,6 +170,10 @@ export function TourBookingReviewScreen({ navigation, route }: Props) {
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  /** The guest tried to go on, so the first thing missing is marked. */
+  const [tried, setTried] = useState(false);
+  const [codeOpen, setCodeOpen] = useState(false);
+  const page = useRef<ScrollView>(null), tops = useRef({ ticket: 0, trip: 0, you: 0, end: 0 });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -290,24 +218,31 @@ export function TourBookingReviewScreen({ navigation, route }: Props) {
   const total = unitPrice * travelers;
   const airport = useMemo(() => INTERNATIONAL_AIRPORTS.find((item) => item.id === airportId) || null, [airportId]);
   const phoneForApi = joinPhone(phoneCode, phoneDigits);
-  const phoneValid = Boolean(phoneForApi);
   const emailValid = guestEmail.trim().length > 0 && isValidEmail(guestEmail);
   const dateValid = isValidYmd(travelDate);
-  const detailsDone = guestName.trim().length >= 2 && phoneValid && emailValid && nationality.trim().length >= 2 && Boolean(sex);
-  const canSubmit =
-    !!pkg && !!token && dateValid && detailsDone && policyAccepted && travelers >= minTravelers && travelers <= maxTravelers && !submitting;
+  const gaps: Array<{ gap: Gap; open: boolean; say: string; next: string }> = [
+    { gap: "date", open: !dateValid, say: "Choose the day your trip starts.", next: "Choose the day your trip starts." },
+    { gap: "name", open: guestName.trim().length < 2, say: "Add your full name.", next: "Add your full name." },
+    { gap: "phone", open: !phoneForApi, say: phoneDigits ? `${getPhoneLengthHint(phoneCode)}.` : "Add your phone number.", next: "Add your phone number." },
+    { gap: "email", open: !emailValid, say: guestEmail.trim() ? "This email does not look complete." : "Add your email.", next: "Add your email." },
+    { gap: "nationality", open: nationality.trim().length < 2, say: "Add your nationality.", next: "Add your nationality." },
+    { gap: "sex", open: !sex, say: "Choose one.", next: "Choose your sex." },
+    { gap: "policy", open: !policyAccepted, say: "Accept the policy to go on.", next: "Accept the cancellation policy." }
+  ];
+  const missing = gaps.find(({ open }) => open);
+  const at = (gap: Gap) => ({ done: !gaps.find((each) => each.gap === gap)?.open, wrong: tried && missing?.gap === gap ? missing.say : undefined });
 
   async function submit() {
     if (!pkg || !operator || !token || submitting) return;
     setFormError(null);
-
-    if (!dateValid) return setFormError("Choose the day your trip starts.");
-    if (guestName.trim().length < 2) return setFormError("Please enter your full name.");
-    if (!phoneForApi) return setFormError(`Please check your phone number. ${getPhoneLengthHint(phoneCode)}.`);
-    if (!emailValid) return setFormError("Please enter a valid email address.");
-    if (nationality.trim().length < 2) return setFormError("Please enter your nationality.");
-    if (!sex) return setFormError("Please choose your sex.");
-    if (!policyAccepted) return setFormError("Please accept the cancellation and refund policy.");
+    if (missing) {
+      setTried(true);
+      const { ticket, trip, you, end } = tops.current;
+      page.current?.scrollTo({ y: Math.max(0, ticket + (missing.gap === "date" ? trip : missing.gap === "policy" ? end : you) - spacing[4]), animated: true });
+      if (missing.gap === "date") setCalendarVisible(true);
+      return;
+    }
+    if (!phoneForApi) return;
 
     setSubmitting(true);
     try {
@@ -380,321 +315,113 @@ export function TourBookingReviewScreen({ navigation, route }: Props) {
   }
 
   const title = tidyTourTitle(pkg.title || packageName || "Tour package");
-  const duration = tidyDuration(pkg.duration);
-  const { days } = tripLength(pkg);
+  const { days, nights } = tripLength(pkg);
+  const length = days ? `${days} ${days === 1 ? "day" : "days"}${nights ? `, ${nights} ${nights === 1 ? "night" : "nights"}` : ""}` : tidyDuration(pkg.duration);
   const start = dateValid ? ymdDate(travelDate) : null;
-  const end = start && days && days > 1 ? new Date(start.getTime() + (days - 1) * 86400000) : null;
-  const paxWord = (n: number) => (n === 1 ? "traveller" : "travellers");
+  const end = start && days && days > 1 ? new Date(start.getFullYear(), start.getMonth(), start.getDate() + days - 1) : null;
+  const party = `${travelers} ${travelers === 1 ? "traveller" : "travellers"}`;
+  const answered = gaps.filter(({ open }) => !open).length / gaps.length;
 
   return (
     <View style={styles.root}>
-      <SafeScreen contentStyle={styles.body}>
-        <ScreenHeader title="Review booking" subtitle="Confirm the details, then pay to lock it in." onBack={() => navigation.goBack()} />
-
-        {/* Trip summary */}
-        <AppCard>
-          <View style={styles.tripRow}>
-            <RemoteImage uri={pkg.image} style={styles.tripPhoto} placeholderColor={colors.brand[50]} fallback={<Plane color={colors.brand[300]} size={20} />} />
-            <View style={styles.flex}>
-              <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
-                {title}
-              </AppText>
-              <AppText variant="caption" tone="muted" numberOfLines={1}>
-                {[operator.operatorName || operatorName, duration].filter(Boolean).join(" · ")}
-              </AppText>
-              <View style={styles.verifiedRow}>
-                <ShieldCheck color={colors.success} size={13} />
-                <AppText variant="caption" weight="semiBold" tone="success">
-                  Verified operator
-                </AppText>
-              </View>
+      <SafeScreen scrollRef={page} contentStyle={styles.body}>
+        <View style={styles.head}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Go back" hitSlop={6} onPress={() => navigation.goBack()} style={({ pressed }) => [styles.back, pressed && styles.pressed]}><ArrowLeft color={colors.ink} size={22} /></Pressable>
+          <PayWay at={0} />
+        </View>
+        <View onLayout={(event) => { tops.current.ticket = event.nativeEvent.layout.y; }} style={styles.ticket}>
+          {/* The car moves on with every answer, and goes on driving on the payment page. */}
+          <TripStrip scene={tripScene(pkg)} at={answered * 0.6} />
+          <View style={styles.bill}>
+            <AppText variant="titleSm" weight="bold" tone="inverse" numberOfLines={2}>{title}</AppText>
+            <View style={styles.by}>
+              <BadgeCheck color="#cfe9e2" size={15} accessibilityLabel="Verified operator" />
+              <AppText variant="label" numberOfLines={2} style={[styles.flex, styles.pale]}>{[operator.operatorName || operatorName, length].filter(Boolean).join(" · ")}</AppText>
             </View>
           </View>
-        </AppCard>
+          <PayTear />
 
-        {/* Dates */}
-        <AppCard>
-          <AppStack gap={3}>
-            <Label text="YOUR DATES" required />
-            {start ? (
-              <Pressable accessibilityRole="button" onPress={() => setCalendarVisible(true)} style={styles.dateCard}>
-                <View style={styles.dateIcon}>
-                  <CalendarDays color={colors.primary} size={16} />
-                </View>
-                <View style={styles.dateCol}>
-                  <AppText variant="caption" weight="semiBold" tone="muted">
-                    STARTS
-                  </AppText>
-                  <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
-                    {shortDate(start)}
-                  </AppText>
-                </View>
-                {end ? (
-                  <>
-                    <View style={styles.dateMid}>
-                      <View style={styles.daysPill}>
-                        <AppText variant="caption" weight="bold" tone="primary">
-                          {days} days
-                        </AppText>
-                      </View>
-                      <ArrowRight color={colors.softText} size={14} />
-                    </View>
-                    <View style={[styles.dateCol, styles.dateColEnd]}>
-                      <AppText variant="caption" weight="semiBold" tone="muted">
-                        ENDS
-                      </AppText>
-                      <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
-                        {shortDate(end)}
-                      </AppText>
-                    </View>
-                  </>
-                ) : null}
-              </Pressable>
-            ) : (
-              <Pressable accessibilityRole="button" onPress={() => setCalendarVisible(true)} style={styles.dateCard}>
-                <View style={styles.dateIcon}>
-                  <CalendarDays color={colors.primary} size={16} />
-                </View>
-                <View style={styles.flex}>
-                  <AppText variant="bodySmall" weight="bold">
-                    Choose a start date
-                  </AppText>
-                  <AppText variant="caption" tone="soft">
-                    {days ? `${days} ${days === 1 ? "day" : "days"} from the day you pick` : "The day the trip starts"}
-                  </AppText>
-                </View>
-                <ChevronRight color={colors.softText} size={18} />
-              </Pressable>
-            )}
-          </AppStack>
-        </AppCard>
-
-        {/* Travellers */}
-        <AppCard>
-          <AppStack gap={3}>
-            <Label text="TRAVELLERS" />
-            <View style={styles.counterRow}>
-              <View style={styles.flex}>
-                <AppText variant="bodySmall" weight="semiBold">
-                  Travellers
-                </AppText>
-                <AppText variant="caption" tone="soft">
-                  {minTravelers === maxTravelers ? `This trip is for ${minTravelers}` : `${minTravelers} to ${maxTravelers} on this trip`}
-                </AppText>
-              </View>
-              <Stepper value={travelers} min={minTravelers} max={maxTravelers} onChange={setTravelers} />
-            </View>
-          </AppStack>
-        </AppCard>
-
-        {/* Arriving at */}
-        <AppCard>
-          <AppStack gap={3}>
-            <Label text="ARRIVING AT" aside="Optional" />
-            {INTERNATIONAL_AIRPORTS.map((item) => (
-              <RadioRow
-                key={item.id}
-                icon={<Plane color={colors.primary} size={15} />}
-                title={`${item.city} (${item.iataCode})`}
-                hint={item.shortLabel}
-                active={item.id === airportId}
-                onPress={() => setAirportId(item.id === airportId ? "" : item.id)}
-              />
-            ))}
-          </AppStack>
-        </AppCard>
-
-        {/* Where you sleep */}
-        <AppCard>
-          <AppStack gap={3}>
-            <Label text="WHERE YOU SLEEP" />
-            <RadioRow
-              icon={<BedDouble color={colors.primary} size={15} />}
-              title="Package stay"
-              hint="Keep the operator's choice"
-              active={!wantsHotel}
-              onPress={() => setWantsHotel(false)}
-            />
-            <RadioRow
-              icon={<BedDouble color={colors.primary} size={15} />}
-              title="Choose my own"
-              hint="From NoLSAF verified stays"
-              active={wantsHotel}
-              onPress={() => {
-                setWantsHotel(true);
-                navigation.navigate("VerifiedStays");
-              }}
-            />
-          </AppStack>
-        </AppCard>
-
-        {/* Your details */}
-        <AppCard>
-          <AppStack gap={4}>
-            <Label text="YOUR DETAILS" />
-            <AppInput label="Full name" required value={guestName} onChangeText={setGuestName} placeholder="As on your passport" autoCapitalize="words" />
-            <PhoneNumberField
-              label="Phone"
-              countryCode={phoneCode}
-              onCountryCodeChange={(code) => {
-                setPhoneCode(code);
-                setPhoneDigits((d) => sanitizePhoneDigits(d, code));
-              }}
-              value={phoneDigits}
-              onChangeText={setPhoneDigits}
-            />
-            <AppInput
-              label="Email"
-              required
-              value={guestEmail}
-              onChangeText={setGuestEmail}
-              placeholder="you@example.com"
-              keyboardType="email-address"
-              autoCapitalize="none"
-              error={guestEmail.length > 0 && !emailValid ? "Enter a valid email address." : undefined}
-            />
-            <AppInput
-              label="Nationality"
-              required
-              value={nationality}
-              onChangeText={(value) => setNationality(value.replace(/\d+/g, ""))}
-              placeholder="Tanzanian"
-              autoCapitalize="words"
-            />
+          <View onLayout={(event) => { tops.current.trip = event.nativeEvent.layout.y; }} style={styles.band}>
+            <AppText variant="titleSm" weight="bold">Your trip</AppText>
             <View>
-              <AppText variant="label" weight="semiBold" tone="muted" style={styles.sexLabel}>
-                Sex
-                <AppText variant="label" weight="bold" tone="danger">
-                  {" *"}
-                </AppText>
-              </AppText>
-              <View style={styles.segment}>
-                {SEX_OPTIONS.map((option) => {
-                  const active = sex === option;
-                  return (
-                    <Pressable
-                      key={option}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      onPress={() => setSex(active ? "" : option)}
-                      style={[styles.segmentItem, active && styles.segmentItemOn]}
-                    >
-                      <AppText variant="caption" weight="semiBold" tone={active ? "inverse" : "muted"}>
-                        {option}
-                      </AppText>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <LineStep Icon={CalendarDays} {...at("date")}>
+                <Pressable accessibilityRole="button" accessibilityLabel={start ? `Starts ${shortDate(start)}${end ? `, ends ${shortDate(end)}` : ""}. Change` : "Choose a start date"} onPress={() => setCalendarVisible(true)} style={({ pressed }) => [styles.dates, pressed && styles.pressed]}>
+                  <View style={styles.flex}>
+                    <AppText variant="label" tone="muted">Starts</AppText>
+                    <AppText variant="body" weight="bold" tone={start ? "default" : "primary"}>{start ? shortDate(start) : "Choose the day"}</AppText>
+                  </View>
+                  {end ? <><View style={styles.road}><View style={styles.roadEnd} /></View><View style={[styles.flex, styles.right]}><AppText variant="label" tone="muted">Ends</AppText><AppText variant="body" weight="bold">{shortDate(end)}</AppText></View></> : <ChevronRight color={colors.primary} size={19} />}
+                </Pressable>
+              </LineStep>
+              <LineStep Icon={Users} done>
+                <View style={styles.count}>
+                  <View style={styles.flex}>
+                    <AppText variant="label" tone="muted">{minTravelers === maxTravelers ? `This trip is for ${minTravelers}` : `${minTravelers} to ${maxTravelers} can go`}</AppText>
+                    <AppText variant="body" weight="bold">{party}</AppText>
+                  </View>
+                  {minTravelers === maxTravelers ? null : [{ Sign: Minus, to: travelers - 1, name: "One traveller less" }, { Sign: Plus, to: travelers + 1, name: "One traveller more" }].map(({ Sign, to, name }) => {
+                    const off = to < minTravelers || to > maxTravelers;
+                    return <Pressable key={name} accessibilityRole="button" accessibilityLabel={name} accessibilityState={{ disabled: off }} disabled={off} onPress={() => setTravelers(to)} style={({ pressed }) => [styles.sign, off && styles.signOff, pressed && styles.pressed]}><Sign color={off ? "#9db5ae" : colors.primary} size={19} strokeWidth={2.6} /></Pressable>;
+                  })}
+                </View>
+              </LineStep>
+              <LineStep Icon={Plane} done={Boolean(airport)}>
+                <View style={styles.asked}>
+                  <AppText variant="label" tone="muted">Landing at, if you fly in</AppText>
+                  <Pick label="Landing at" value={airportId} onPick={(key) => setAirportId(key === airportId ? "" : key)} options={INTERNATIONAL_AIRPORTS.map(({ id, iataCode, city, shortLabel }) => ({ key: id, name: city, note: `${shortLabel}, ${iataCode}` }))} />
+                </View>
+              </LineStep>
+              <LineStep Icon={BedDouble} done last>
+                <AppText variant="label" tone="muted">Where you sleep</AppText>
+                <Pick label="Where you sleep" value={wantsHotel ? "own" : "package"} options={[{ key: "package", name: "With the trip", note: "The operator chooses" }, { key: "own", name: "My own choice", note: "From NoLSAF verified stays" }]}
+                  onPick={(key) => { setWantsHotel(key === "own"); if (key === "own") navigation.navigate("VerifiedStays"); }} />
+              </LineStep>
             </View>
-            <AppInput
-              label="Notes (optional)"
-              value={notes}
-              onChangeText={setNotes}
-              placeholder="Arrival details, accessibility needs, or preferences"
-              multiline
-              style={styles.notesInput}
-            />
-          </AppStack>
-        </AppCard>
+          </View>
+          <View style={styles.gap} />
 
-        {/* Price */}
-        <AppCard>
-          <AppStack gap={3}>
-            <Label text="PRICE" />
+          <View onLayout={(event) => { tops.current.you = event.nativeEvent.layout.y; }} style={styles.band}>
+            <AppText variant="titleSm" weight="bold">Who is booking</AppText>
+            <View>
+              <LineAnswer Icon={UserRound} label="Full name" {...at("name")} value={guestName} onChangeText={setGuestName} placeholder="As on your passport" autoCapitalize="words" accessibilityLabel="Full name" />
+              <LineAnswer Icon={Phone} label="Phone" {...at("phone")} value={phoneDigits} onChangeText={(text) => setPhoneDigits(sanitizePhoneDigits(text, phoneCode))} placeholder={getPhonePlaceholder(phoneCode)} keyboardType="number-pad" textContentType="telephoneNumber" accessibilityLabel="Phone number"
+                before={<Pressable accessibilityRole="button" accessibilityLabel={`Country code ${phoneCode}. Change`} hitSlop={8} onPress={() => setCodeOpen(true)} style={({ pressed }) => [styles.code, pressed && styles.pressed]}><AppText variant="body">{getCountryFlag(phoneCode)}</AppText><AppText variant="body" weight="semiBold">{phoneCode}</AppText><ChevronDown color={colors.primary} size={16} /></Pressable>} />
+              <LineAnswer Icon={Mail} label="Email" {...at("email")} value={guestEmail} onChangeText={setGuestEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} accessibilityLabel="Email" />
+              <LineAnswer Icon={Globe2} label="Nationality" {...at("nationality")} value={nationality} onChangeText={(value) => setNationality(value.replace(/\d+/g, ""))} placeholder="Tanzanian" autoCapitalize="words" accessibilityLabel="Nationality" />
+              <LineStep Icon={PersonStanding} {...at("sex")}>
+                <View style={styles.asked}><AppText variant="label" tone="muted">Sex</AppText><Pick label="Sex" value={sex} onPick={(key) => setSex(key === sex ? "" : key)} options={SEX_OPTIONS.map((key) => ({ key, name: key }))} /></View>
+              </LineStep>
+              <LineAnswer Icon={MessageSquareText} label="Note for the operator, optional" done={Boolean(notes.trim())} last value={notes} onChangeText={setNotes} placeholder="Food, health, arrival" multiline accessibilityLabel="A note for the operator, optional" />
+            </View>
+          </View>
+          <View style={styles.gap} />
+
+          <View onLayout={(event) => { tops.current.end = event.nativeEvent.layout.y; }} style={styles.band}>
             {unitPrice ? (
-              <>
-                <View style={styles.priceRow}>
-                  <AppText variant="bodySmall" tone="muted" style={styles.flex}>
-                    {unitPrice.toLocaleString()} {currency} × {travelers} {paxWord(travelers)}
-                  </AppText>
-                  <AppText variant="bodySmall" weight="semiBold">
-                    {total.toLocaleString()} {currency}
-                  </AppText>
-                </View>
-                <View style={styles.divider} />
-                <View style={styles.priceRow}>
-                  <AppText variant="bodySmall" weight="bold" style={styles.flex}>
-                    Total
-                  </AppText>
-                  <AmountText amount={total} currency={currency} variant="titleSm" weight="extraBold" tone="primary" />
-                </View>
-                <AppText variant="caption" tone="soft">
-                  You pay this securely on the next step. NoLSAF holds it until the trip starts.
-                </AppText>
-              </>
-            ) : (
-              <AppText variant="bodySmall" weight="semiBold" tone="muted">
-                The operator will confirm the price.
-              </AppText>
-            )}
-          </AppStack>
-        </AppCard>
-
-        {/* Policy */}
-        <Pressable
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: policyAccepted }}
-          onPress={() => {
-            setFormError(null);
-            setPolicyAccepted((v) => !v);
-          }}
-          style={styles.policy}
-        >
-          <View style={[styles.checkbox, policyAccepted && styles.checkboxOn]}>
-            {policyAccepted ? <Check color={colors.white} size={13} strokeWidth={3} /> : null}
+              <View style={styles.sum}>
+                <View style={styles.flex}><AppText variant="titleSm" weight="bold">Total</AppText><AppText variant="label" tone="muted">{payMoney(unitPrice, currency)} × {party}</AppText></View>
+                <AppText variant="title" weight="extraBold" tone="primary" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={styles.total}>{payMoney(total, currency)}</AppText>
+              </View>
+            ) : <AppText variant="body" weight="semiBold">The operator will confirm the price.</AppText>}
+            <View style={styles.promise}><Lock color={colors.primary} size={17} /><AppText variant="label" tone="muted" style={styles.flex}>NoLSAF holds your payment until the trip starts.</AppText></View>
+            <View>
+              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: policyAccepted }} accessibilityLabel="I accept the cancellation and refund policy" onPress={() => { setFormError(null); setPolicyAccepted((v) => !v); }} style={styles.policy}>
+                <View style={[styles.box, policyAccepted && styles.boxOn, at("policy").wrong ? styles.boxWrong : null]}>{policyAccepted ? <Check color={colors.white} size={15} strokeWidth={3.2} /> : null}</View>
+                <AppText variant="bodySmall" weight="semiBold" style={styles.flex}>I accept the cancellation and refund policy</AppText>
+              </Pressable>
+              <Pressable accessibilityRole="link" hitSlop={8} onPress={() => navigation.navigate("Policy", { policy: "cancellation" })} style={styles.read}><AppText variant="label" weight="bold" tone="primary">Read the policy</AppText><ChevronRight color={colors.primary} size={15} /></Pressable>
+            </View>
           </View>
-          <View style={styles.flex}>
-            <AppText variant="caption" weight="semiBold">
-              I accept the cancellation and refund policy
-            </AppText>
-            <Pressable
-              accessibilityRole="link"
-              onPress={() => Linking.openURL(`${webOrigin()}/cancellation-policy`).catch(() => undefined)}
-              hitSlop={8}
-              style={styles.policyLink}
-            >
-              <AppText variant="caption" weight="bold" tone="primary">
-                Read the policy
-              </AppText>
-              <ExternalLink color={colors.primary} size={11} />
-            </Pressable>
-          </View>
-        </Pressable>
-
-        {formError ? (
-          <View style={styles.errorBox} accessibilityLiveRegion="polite">
-            <AppText variant="caption" weight="semiBold" tone="danger">
-              {formError}
-            </AppText>
-          </View>
-        ) : null}
+        </View>
       </SafeScreen>
 
       <BottomActionBar>
-        <View style={styles.barRow}>
-          <View style={styles.flex}>
-            <AppText variant="caption" tone="soft">
-              Total
-            </AppText>
-            {unitPrice ? (
-              <AmountText amount={total} currency={currency} variant="titleSm" weight="extraBold" />
-            ) : (
-              <AppText variant="titleSm" weight="extraBold" tone="muted">
-                On request
-              </AppText>
-            )}
-          </View>
-          <AppButton
-            title={!dateValid ? "Choose dates" : !policyAccepted && detailsDone ? "Accept the policy" : "Continue to payment"}
-            onPress={!dateValid ? () => setCalendarVisible(true) : submit}
-            loading={submitting}
-            disabled={dateValid && !canSubmit}
-            style={styles.barBtn}
-          />
-        </View>
+        {formError ? <View accessibilityRole="alert" style={styles.problem}><CircleAlert color={colors.danger} size={19} /><AppText variant="bodySmall" style={styles.flex}>{formError}</AppText></View> : null}
+        <AppButton title={unitPrice ? `Continue, ${payMoney(total, currency)}` : "Continue"} icon={<ArrowRight color={colors.white} size={18} />} onPress={submit} loading={submitting} disabled={submitting || !token} />
+        <AppText accessibilityLiveRegion="polite" variant="label" tone={tried && missing ? "danger" : "muted"} style={styles.middle}>{missing ? missing.next : "You pay on the next page."}</AppText>
       </BottomActionBar>
 
+      <OptionPickerSheet visible={codeOpen} title="Country code" options={COUNTRY_OPTIONS} value={phoneCode} onSelect={(code) => { setPhoneCode(code); setPhoneDigits((digits) => sanitizePhoneDigits(digits, code)); }} onClose={() => setCodeOpen(false)} />
       <CalendarRangeSheet
         visible={calendarVisible}
         checkIn={travelDate}
@@ -714,109 +441,39 @@ export function TourBookingReviewScreen({ navigation, route }: Props) {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.surface },
   flex: { flex: 1, minWidth: 0 },
-  body: { gap: spacing[4], paddingBottom: spacing[6] },
+  pressed: { opacity: 0.65 },
+  middle: { textAlign: "center" },
+  right: { alignItems: "flex-end" },
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing[5] },
-  labelRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[2] },
-  tripRow: { flexDirection: "row", gap: spacing[3], minWidth: 0 },
-  tripPhoto: { width: 72, height: 72, borderRadius: radius.md, alignItems: "center", justifyContent: "center" },
-  verifiedRow: { flexDirection: "row", alignItems: "center", gap: spacing[1], marginTop: spacing[1] },
-  dateCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    minWidth: 0,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[3]
-  },
-  dateIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50]
-  },
-  dateCol: { flex: 1, minWidth: 0, gap: 2 },
-  dateColEnd: { alignItems: "flex-end" },
-  dateMid: { alignItems: "center", gap: 3, width: 76 },
-  daysPill: { borderRadius: radius.full, backgroundColor: colors.brand[50], paddingHorizontal: spacing[2], paddingVertical: 1 },
-  counterRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], minWidth: 0 },
-  stepper: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
-  stepperBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.primary,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  stepperBtnOff: { borderColor: colors.border },
-  stepperValue: { minWidth: 20, textAlign: "center" },
-  choice: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    minWidth: 0,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[3]
-  },
-  choiceOn: { borderColor: colors.primary, backgroundColor: colors.brand[50] },
-  choiceIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50]
-  },
-  radio: { width: 20, height: 20, borderRadius: radius.full, borderWidth: 2, borderColor: colors.border, alignItems: "center", justifyContent: "center" },
-  radioOn: { borderColor: colors.primary },
-  radioDot: { width: 9, height: 9, borderRadius: radius.full, backgroundColor: colors.primary },
-  sexLabel: { marginBottom: spacing[2] },
-  segment: { flexDirection: "row", gap: spacing[2] },
-  segmentItem: {
-    flex: 1,
-    alignItems: "center",
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingVertical: spacing[2]
-  },
-  segmentItemOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  notesInput: { minHeight: 88, paddingTop: spacing[3], textAlignVertical: "top" },
-  priceRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], minWidth: 0 },
-  divider: { height: 1, backgroundColor: colors.border },
-  policy: { flexDirection: "row", alignItems: "flex-start", gap: spacing[3], paddingHorizontal: spacing[1] },
-  checkbox: {
-    width: 20,
-    height: 20,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 1
-  },
-  checkboxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  policyLink: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2, alignSelf: "flex-start" },
-  errorBox: {
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.danger,
-    backgroundColor: "#fdecec",
-    padding: spacing[3]
-  },
-  barRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], minWidth: 0 },
-  barBtn: { flexShrink: 0 }
+  body: { gap: spacing[4], paddingTop: spacing[3], paddingBottom: spacing[6] },
+  head: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  back: { width: 36, height: 44, justifyContent: "center" },
+  // The same ticket as the payment page: what is booked on the green part, the answers on the white part.
+  ticket: { overflow: "hidden", borderRadius: radius.lg, borderWidth: 1, borderColor: "#b9d9d0", backgroundColor: colors.white },
+  bill: { gap: 3, paddingHorizontal: spacing[4], paddingTop: spacing[3], backgroundColor: colors.primary },
+  by: { flexDirection: "row", alignItems: "center", gap: 6 },
+  pale: { color: "#cfe9e2" },
+  band: { gap: spacing[3], padding: spacing[4] },
+  gap: { height: 10, backgroundColor: "#e3edea" },
+  dates: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  road: { width: 34, height: 2, backgroundColor: colors.primary, alignItems: "flex-end", justifyContent: "center" },
+  roadEnd: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary },
+  count: { minHeight: 54, flexDirection: "row", alignItems: "center", gap: 7 },
+  sign: { width: 44, height: 40, alignItems: "center", justifyContent: "center", borderRadius: radius.sm, backgroundColor: colors.brand[50] },
+  signOff: { backgroundColor: "#f3f6f5" },
+  asked: { paddingTop: 5, paddingBottom: 8 },
+  option: { minHeight: 46, flexDirection: "row", alignItems: "center", gap: spacing[3], paddingVertical: 7 },
+  optionNext: { borderTopWidth: 1, borderTopColor: "#e3edea" },
+  tick: { width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "#a9cfc3" },
+  tickOn: { borderColor: colors.primary, backgroundColor: colors.primary },
+  code: { flexDirection: "row", alignItems: "center", gap: 4 },
+  sum: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  total: { flexShrink: 1, letterSpacing: -0.4 },
+  promise: { flexDirection: "row", alignItems: "center", gap: 9 },
+  policy: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 11 },
+  box: { width: 24, height: 24, alignItems: "center", justifyContent: "center", borderRadius: 7, borderWidth: 2, borderColor: "#a9cfc3", backgroundColor: colors.white },
+  boxOn: { borderColor: colors.primary, backgroundColor: colors.primary },
+  boxWrong: { borderColor: colors.danger },
+  read: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 5, marginLeft: 35 },
+  problem: { flexDirection: "row", alignItems: "center", gap: spacing[2], padding: spacing[3], borderRadius: radius.sm, backgroundColor: "#fdf0f0" }
 });

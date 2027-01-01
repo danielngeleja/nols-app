@@ -2,7 +2,7 @@
   "expo": {
     "name": "NoLSAF",
     "slug": "nolsaf",
-    "version": "0.1.4",
+    "version": "0.1.5",
     "userInterfaceStyle": "light",
     "scheme": "nolsaf",
     "icon": "./assets/icon.png",
@@ -11,11 +11,13 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "buildNumber": "9",
+      "buildNumber": "10",
       "bundleIdentifier": "com.nolsaf.app",
       "associatedDomains": [
         "webcredentials:nolsaf.com",
-        "applinks:nolsaf.com"
+        "webcredentials:www.nolsaf.com",
+        "applinks:nolsaf.com",
+        "applinks:www.nolsaf.com"
       ],
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "NoLSAF uses your location to set your pickup point so a driver can collect you and bring you to your booked stay.",
@@ -25,7 +27,7 @@
     "android": {
       "package": "com.nolsaf.app",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 58,
+      "versionCode": 59,
       "blockedPermissions": [
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.READ_MEDIA_VIDEO"
@@ -58,6 +60,26 @@
               "scheme": "https",
               "host": "www.nolsaf.com",
               "pathPrefix": "/verify/property"
+            },
+            {
+              "scheme": "https",
+              "host": "nolsaf.com",
+              "pathPrefix": "/public/events"
+            },
+            {
+              "scheme": "https",
+              "host": "www.nolsaf.com",
+              "pathPrefix": "/public/events"
+            },
+            {
+              "scheme": "https",
+              "host": "nolsaf.com",
+              "pathPrefix": "/public/entries/"
+            },
+            {
+              "scheme": "https",
+              "host": "www.nolsaf.com",
+              "pathPrefix": "/public/entries/"
             }
           ],
           "category": [

@@ -1,4 +1,5 @@
 import type { RideStart } from "../transport";
+import type { NearAsk, NearDates } from "../near/nearPlace";
 
 export type RootStackParamList = {
   Onboarding: undefined;
@@ -15,13 +16,16 @@ export type RootStackParamList = {
   RideDetail: { id: number; ref?: string | null };
   MyBookings: undefined;
   CancelBooking: {
-    /** Booking code to pre-resolve the cancellation lookup. */
-    bookingCode: string;
+    /** The stay's opaque reference; its code when only that is known, as from a reminder. */
+    reference?: string | null;
+    bookingCode?: string;
     /** Shown in the header while the lookup resolves. */
     propertyTitle?: string;
   };
+  /** The host cannot take the guest: say so, choose another place, and follow the move. `reference` is the stay's opaque one. */
+  MoveStay: { reference: string; title?: string };
   MyCancellations: undefined;
-  CancellationDetail: { id: number };
+  CancellationDetail: { id: number | string };
   AddTransport: {
     bookingId: number;
     bookingRef?: string | null;
@@ -43,6 +47,10 @@ export type RootStackParamList = {
   SavedProperties: undefined;
   AccountSecurity: { mode: "password" | "passkeys" | "2fa" | "applock" | "sessions" | "logins" };
   AccountResources: { mode: "policies" | "help" | "support" };
+  Policy: { policy: string };
+  /** A part by its id, or only a clause: its part is then found. */
+  PolicyPart: { policy: string; part?: string; clause?: string };
+  HelpTopic: { topic: string; question?: string };
   TravellerGroups: { tourBookingId?: number; tourBookingRef?: string | null; tourBookingTitle?: string } | undefined;
   GroupStayRequest: undefined;
   MyGroupStays: undefined;
@@ -57,6 +65,20 @@ export type RootStackParamList = {
       }
     | undefined;
   LongStays: undefined;
+  /** "New to Tanzania?": name the place you come for, or touch it on the map. */
+  PlaceFinder: { per?: "night" | "month"; dates?: NearDates } | undefined;
+  /** The stays around that place, on the map. */
+  NearStays: { ask: NearAsk; dates?: NearDates };
+  /** What NoLSAF should find near it. */
+  FindHome: { ask: NearAsk; dates?: NearDates };
+  /** Where that request stands, and the places we found. */
+  HomeRequest: undefined;
+  /** Every event still to come. */
+  Events: undefined;
+  /** One event. `name` is shown while it loads. */
+  Event: { slug: string; name?: string; /** From a shared link: the partner's code, the city and where it was shared. */ by?: string; city?: string; channel?: string };
+  /** Tickets bought with a stay. `order` is the opaque key inside their link. */
+  EventTickets: { order: string };
   LongStayReservation: {
     property: string;
     title: string;
@@ -65,6 +87,8 @@ export type RootStackParamList = {
     maxTermMonths: number | null;
     /** The unit type, where a home lets more than one by the month. */
     roomCode?: string | null;
+    /** What the tenant brings, when the owner said it. */
+    brings?: string[];
   };
   MyLongStays: undefined;
   LongStayBooking: { ref: string };
@@ -80,9 +104,10 @@ export type RootStackParamList = {
   /**
    * `slug` (title plus the property's public key) is how the API finds a stay;
    * the numeric id is kept for in-app state (saved, availability) and as a
-   * fallback for an older API. Always pass the slug when the card has one.
+   * fallback for an older API. Always pass the slug when the card has one; a
+   * card that has only the slug leaves the id out, and the stay brings it.
    */
-  PropertyDetail: { id: number; slug?: string; title?: string; startBooking?: boolean; /** Open on the monthly rent of a place let both ways. */ monthly?: boolean; /** The dates chosen on the list. */ checkIn?: string; checkOut?: string };
+  PropertyDetail: { id?: number; slug?: string; title?: string; startBooking?: boolean; /** Open on the monthly rent of a place let both ways. */ monthly?: boolean; /** The dates chosen on the list. */ checkIn?: string; checkOut?: string; /** The event this stay is chosen for. */ eventSlug?: string };
   /**
    * Public certificate view. `token` is the signed `t` value from a
    * /verify/property link, which is also what the printed QR code encodes.
@@ -104,6 +129,8 @@ export type RootStackParamList = {
     /** Preselected dates as YYYY-MM-DD, if the guest already picked them. */
     checkIn?: string | null;
     checkOut?: string | null;
+    /** The event the guest came from: the stay is for it even when nobody in the group runs. */
+    eventSlug?: string;
   };
   BookingPayment: {
     invoiceId: number;
@@ -113,6 +140,8 @@ export type RootStackParamList = {
     | {
         destination?: string;
         filter?: "all" | "stays" | "tours" | "places";
+        /** They touched a search box, so the keyboard opens at once. */
+        typing?: boolean;
         city?: string;
         propertyType?: "HOTEL" | "LODGE" | "APARTMENT" | "VILLA" | "GUEST_HOUSE" | "BUNGALOW" | "CABIN" | "HOMESTAY" | "CONDO" | "HOUSE";
       }

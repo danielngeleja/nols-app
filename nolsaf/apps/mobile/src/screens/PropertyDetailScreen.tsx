@@ -22,7 +22,7 @@ import {
   Wallet,
   XCircle
 } from "lucide-react-native";
-import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   FlatList,
@@ -47,6 +47,7 @@ import { BedroomPlan, RoomBeds } from "../components/BedroomPlan";
 import { BuildingFloors } from "../components/BuildingFloors";
 import { NearbyRoad } from "../components/NearbyRoad";
 import { StayFactsLine } from "../components/StayFactsLine";
+import { StayWays } from "../components/StayWays";
 import { StayOffersCard } from "../components/StayOffersCard";
 import { LongStayPropertyContent } from "../components/LongStayPropertyContent";
 import { LeaseSizes } from "../components/LeaseMoments";
@@ -69,10 +70,14 @@ import {
   StayPrice,
   StayTrustCard
 } from "../components";
-import { leaseOf } from "../properties/monthlyHome";
+import { EventMarkLine } from "../components/event/EventMarkLine";
+import { homeFurnishing } from "../properties/furnishing";
+import { noteStayOpened } from "../events/visit";
+import { leaseOf, leaseOffers, leasePhotos, leaseRules } from "../properties/monthlyHome";
 import { building } from "../properties/building";
 import { stayFacts } from "../properties/stayFacts";
 import { sleepWords } from "../properties/sleeping";
+import { placeName } from "../properties/placeWords";
 import { sameText } from "../properties/textBlocks";
 import { kindOfType } from "../properties/stayFilters";
 import airtelLogo from "../../assets/payments/airtel.png";
@@ -451,9 +456,11 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
   const compactLandscape = width > height && height < 600;
   const { token } = useAuth();
   const { savedIds, toggleSave } = useSavedProperties(token);
-  const { id, slug, startBooking } = route.params;
+  const { id: given, slug, startBooking } = route.params;
   const bookingPromptShown = useRef(false);
   const [detail, setDetail] = useState<PublicPropertyDetail | null>(null);
+  // A card without the id (an event's place) learns it from the stay itself; 0 until then.
+  const id = given ?? detail?.id ?? 0;
   const [commission, setCommission] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -466,6 +473,7 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
   const page = useRef<ScrollView>(null);
   const pageTop = useRef<View>(null);
   const checkCard = useRef<View>(null);
+  const datesCard = useRef<View>(null);
   const [reviews, setReviews] = useState<PropertyReviewsResponse | null>(null);
   const [reviewsLoading, setReviewsLoading] = useState(true);
   const [reviewSheetVisible, setReviewSheetVisible] = useState(false);
@@ -484,10 +492,11 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
         propertyTitle: detail?.title,
         roomCode: roomCode ?? null,
         checkIn: checkIn || null,
-        checkOut: checkOut || null
+        checkOut: checkOut || null,
+        eventSlug: route.params.eventSlug
       });
     },
-    [token, navigation, id, detail?.title, checkIn, checkOut]
+    [token, navigation, id, slug, detail?.slug, detail?.title, checkIn, checkOut, route.params.eventSlug]
   );
 
   // Ordering entitlement is resolved from the signed-in guest's own reservation on every
@@ -500,7 +509,7 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
       // screen must never show room ordering while a fresh checkout-sensitive
       // lookup is still in flight.
       setRoomOrdering(null);
-      if (!token) return undefined;
+      if (!token || !id) return undefined;
       let cancelled = false;
       fetchNrmsActiveRoomOrdering(token, id).then((stay) => {
         if (!cancelled) setRoomOrdering(stay);
@@ -530,6 +539,7 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
   );
 
   const loadReviews = useCallback(() => {
+    if (!id) return;
     setReviewsLoading(true);
     fetchPropertyReviews(id)
       .then((data) => setReviews(data))
@@ -563,6 +573,13 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
     }
   }
 
+  function scrollToCard(card: RefObject<View | null>) {
+    // Both are measured on the screen, so what lies between them never matters.
+    pageTop.current?.measureInWindow((_x, top) => {
+      card.current?.measureInWindow((_cx, y) => page.current?.scrollTo({ y: Math.max(0, y - top - spacing[4]), animated: true }));
+    });
+  }
+
   async function applyDates(ci: string, co: string) {
     setCheckIn(ci);
     setCheckOut(co);
@@ -584,24 +601,27 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
 
   // Dates chosen on the list are already chosen here.
   useEffect(() => {
-    if (route.params.checkIn && route.params.checkOut) void applyDates(route.params.checkIn, route.params.checkOut);
+    if (id && route.params.checkIn && route.params.checkOut) void applyDates(route.params.checkIn, route.params.checkOut);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [id]);
 
   const [leaseRoom, setLeaseRoom] = useState<string | null>(null);
+  const [byMonth, setByMonth] = useState(Boolean(route.params.monthly));
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [data, sysCommission] = await Promise.all([fetchPropertyDetail(slug || id), fetchSystemCommission()]);
+      const [data, sysCommission] = await Promise.all([fetchPropertyDetail(slug || (given ?? 0)), fetchSystemCommission()]);
       setDetail(data);
+      if (data.slug || slug) void noteStayOpened(data.slug || slug!, token);
       setCommission(getPropertyCommission(data.services, sysCommission));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load this stay.");
     } finally {
       setLoading(false);
     }
-  }, [id, slug]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [given, slug]);
 
   useEffect(() => {
     void load();
@@ -610,8 +630,11 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
   useEffect(() => {
     if (!startBooking || !detail || detail.rentalMode === "LONG_STAY" || route.params.monthly || bookingPromptShown.current) return;
     bookingPromptShown.current = true;
-    setCalendarVisible(true);
-  }, [detail, route.params.monthly, startBooking]);
+    if (!route.params.checkIn || !route.params.checkOut) return setCalendarVisible(true);
+    // The nights are already chosen, so the page opens at them, with the rooms under.
+    const settle = setTimeout(() => scrollToCard(datesCard), 450);
+    return () => clearTimeout(settle);
+  }, [detail, route.params.checkIn, route.params.checkOut, route.params.monthly, startBooking]);
 
   useEffect(() => {
     loadReviews();
@@ -636,14 +659,14 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
     );
   }
 
-  const lease = leaseOf(detail, Boolean(route.params.monthly), leaseRoom);
+  const lease = leaseOf(detail, byMonth, leaseRoom);
   const location = [
     detail.locationPrecision === "EXACT" ? detail.street : null,
     detail.ward,
     detail.district,
     detail.regionName,
     detail.country
-  ].filter(Boolean).join(", ");
+  ].map((part) => placeName(part ?? "")).filter((part, i, all) => part && all.indexOf(part) === i).join(", ");
   const parsed = parsePropertyServices(detail.services);
   // Closest first; "near airport" style labels already shown as a named place are not repeated.
   const nearKey = (s: string) => s.toLowerCase().replace(/[^a-z]/g, "");
@@ -669,41 +692,58 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
   const selectedWholeUnit = entireUnit ? normalizedRooms.find((room) => room.bookingMode === "ENTIRE_UNIT") || normalizedRooms[0] : null;
   const grossBasePrice = detail.basePrice != null ? priceWithCommission(Number(detail.basePrice), commission) : null;
 
+  // Offered both ways: the visitor chooses at the top of the page, whichever list they came from.
+  const waysFrom = detail.rentalMode !== "LONG_STAY" ? detail.monthly : null;
+  const ways = waysFrom ? (
+    <StayWays
+      monthly={byMonth}
+      onChange={setByMonth}
+      night={grossBasePrice != null ? { amount: grossBasePrice, currency: detail.currency || "TZS" } : null}
+      month={{ amount: lease?.terms.monthlyRent ?? waysFrom.monthlyRent, currency: waysFrom.currency }}
+    />
+  ) : null;
+
   if (lease) {
     const { terms, roomCode, options } = lease;
     const availableFrom = terms.availableFrom;
     const window = availableFrom ? stayDateWindow(availableFrom) : null;
     const property = detail.slug || slug;
     const unit = roomCode ? normalizedRooms.find((room) => room.sourceCode === roomCode) : undefined;
+    const furnishing = homeFurnishing(rooms, terms.furnished, roomCode, terms.residencyRules?.monthlyAmenities);
+    const photos = leasePhotos(detail, terms, roomCode);
+    const offers = leaseOffers(detail, terms, roomCode, amenities);
     // One unit of a building is described by itself, not by the building's totals.
     const home = { ...detail, longStay: terms, ...(unit ? { totalBedrooms: unit.bedrooms.length || null, totalBathrooms: null, maxGuests: unit.maxGuestsPerUnit ?? null } : {}) };
     return (
       <SafeAreaView style={styles.root} edges={["top", "left", "right", "bottom"]}>
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
           <HeroGallery
-            images={detail.images}
+            key={roomCode ?? "home"}
+            images={photos.images}
             roomsSpec={detail.roomsSpec}
-            homePhotoAreas={detail.photoAreas ?? null}
+            homePhotoAreas={photos.areas}
             title={detail.title}
             location={location}
             onBack={() => navigation.goBack()}
           />
           <View style={[styles.body, compactLandscape && styles.bodyCompact]}>
+            {ways ? <View style={styles.ways}>{ways}</View> : null}
             <LongStayPropertyContent
               property={home}
               roomCode={roomCode}
+              furnishing={furnishing}
               unitPicker={options.length > 1 ? (
                 <LeaseSizes options={options} value={roomCode} onChange={setLeaseRoom} />
               ) : null}
               room={unit ?? normalizedRooms.find((room) => room.bookingMode === "ENTIRE_UNIT") ?? normalizedRooms[0]}
-              amenities={amenities}
-              includedServices={includedServices}
-              houseRules={houseRules}
+              amenities={offers}
+              includedServices={includedServices.filter((item) => offers.includes(item))}
+              houseRules={leaseRules(detail, terms, houseRules)}
               reservationAction={terms.open && !terms.reserved && property && availableFrom && window && window.first <= window.last ? (
                 <AppButton
                   title={token ? "Choose move-in" : "Sign in to reserve"}
                   onPress={() => token
-                    ? navigation.navigate("LongStayReservation", { property, title: detail.title, availableFrom, minTermMonths: terms.minTermMonths, maxTermMonths: terms.maxTermMonths, roomCode })
+                    ? navigation.navigate("LongStayReservation", { property, title: detail.title, availableFrom, minTermMonths: terms.minTermMonths, maxTermMonths: terms.maxTermMonths, roomCode, brings: furnishing?.lists?.brings ?? undefined })
                     : navigation.navigate("Login")}
                 />
               ) : null}
@@ -756,10 +796,7 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
   });
 
   function showCheck() {
-    // Both are measured on the screen, so what lies between them never matters.
-    pageTop.current?.measureInWindow((_x, top) => {
-      checkCard.current?.measureInWindow((_cx, card) => page.current?.scrollTo({ y: Math.max(0, card - top - spacing[4]), animated: true }));
-    });
+    scrollToCard(checkCard);
   }
 
   return (
@@ -778,6 +815,7 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
 
         <View style={[styles.body, compactLandscape && styles.bodyCompact]}>
           <AppStack gap={compactLandscape ? 4 : 6}>
+            {ways}
             <StayFactsLine facts={facts} check={check} hotel={kindOfType(detail.type) !== "HOMES"} onCheck={verificationRecord ? showCheck : undefined} />
 
             {detail.description ? (
@@ -869,8 +907,14 @@ export function PropertyDetailScreen({ navigation, route }: Props) {
               </AppStack>
             </AppCard> : null}
 
-            <StayDates today={todayYmd()} checkIn={checkIn} checkOut={checkOut} loading={availLoading} left={availRooms}
-              sells={entireUnit ? "place" : unitsListing ? "unit" : "room"} onDates={applyDates} onCalendar={() => setCalendarVisible(true)} />
+            {detail.rentalMode === "LONG_STAY" ? null : <EventMarkLine propertyId={detail.id} checkIn={checkIn} checkOut={checkOut}
+              onNights={(nights) => { if (nights) void applyDates(nights.checkIn, nights.checkOut); scrollToCard(datesCard); }}
+              onOpen={(event) => navigation.navigate("Event", { slug: event }, { pop: true })} />}
+
+            <View ref={datesCard} collapsable={false}>
+              <StayDates today={todayYmd()} checkIn={checkIn} checkOut={checkOut} loading={availLoading} left={availRooms}
+                sells={entireUnit ? "place" : unitsListing ? "unit" : "room"} onDates={applyDates} onCalendar={() => setCalendarVisible(true)} />
+            </View>
 
             {/* Rooms */}
             {!entireUnit && rooms.length > 0 ? (
@@ -1347,8 +1391,8 @@ function HeroGallery({
         {location ? (
           <View style={styles.heroLocation}>
             <MapPin color={colors.white} size={15} />
-            <AppText variant="bodySmall" tone="inverse" numberOfLines={1} style={styles.flex}>
-              {location}
+            <AppText variant="bodySmall" tone="inverse" numberOfLines={2} style={styles.flex}>
+              {location.replace(/, Tanzania$/, "")}
             </AppText>
           </View>
         ) : null}
@@ -1738,6 +1782,7 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     padding: spacing[4]
   },
+  ways: { marginBottom: spacing[4] },
   bodyCompact: {
     paddingHorizontal: spacing[3],
     paddingVertical: spacing[2]

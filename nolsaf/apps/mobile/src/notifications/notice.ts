@@ -1,6 +1,6 @@
 import type { NotificationItem } from "./types";
 
-export type NoticeKind = "signIn" | "stay" | "longStay" | "group" | "tour" | "ride" | "event" | "cancel" | "welcome" | "other";
+export type NoticeKind = "signIn" | "stay" | "longStay" | "group" | "tour" | "ride" | "event" | "cancel" | "home" | "welcome" | "other";
 export type NoticeWay = { screen: string; params?: object; label: string } | { link: string; label: string } | null;
 
 /** The screens a message from the server may open. */
@@ -10,6 +10,7 @@ export function noticeKind({ title, type, meta }: NotificationItem): NoticeKind 
   const kind = String(meta?.notificationKind || "");
   const screen = String(meta?.action?.screen || "");
   if (/new sign-in/i.test(title)) return "signIn";
+  if (type === "home_request") return "home";
   if (kind.startsWith("long_stay")) return "longStay";
   if (kind.startsWith("event_hire") || /^event (hire|request)/i.test(title)) return "event";
   if (type === "cancellation" || kind.startsWith("cancellation") || screen === "CancelBooking") return "cancel";
@@ -25,7 +26,9 @@ const ownPage = (link: unknown): link is string => typeof link === "string" && /
 
 /** Where the message leads: its own screen, else the page its kind belongs to. */
 export function noticeWay(item: NotificationItem): NoticeWay {
-  const action = item.meta?.action;
+  const action = item.meta?.action, stay = item.meta?.bookingReference;
+  // A stay on its way to another place has a page of its own.
+  if (typeof stay === "string" && /^bk_/.test(stay) && /^booking_(move_|relocated$)/.test(String(item.meta?.kind || ""))) return { screen: "MoveStay", params: { reference: stay }, label: item.meta.kind === "booking_relocated" ? "See my new place" : "See the move" };
   if (OPENS.has(String(action?.screen || ""))) {
     return { screen: String(action.screen), params: action.params && typeof action.params === "object" ? action.params : undefined, label: "Open it" };
   }
@@ -34,6 +37,7 @@ export function noticeWay(item: NotificationItem): NoticeWay {
     case "longStay": return { screen: "MyLongStays", label: "Open my long stays" };
     case "group": return { screen: "MyGroupStays", label: "Open my group stays" };
     case "cancel": return { screen: "MyCancellations", label: "Open my cancellations" };
+    case "home": return { screen: "HomeRequest", label: "See the answer" };
     case "ride": return { screen: "MyRides", label: "Open my rides" };
     case "tour": return { screen: "MyTours", label: "Open my tours" };
     case "stay": return { screen: "MyBookings", label: "Open my bookings" };

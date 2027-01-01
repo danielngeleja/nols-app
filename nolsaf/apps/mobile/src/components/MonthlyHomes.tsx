@@ -3,11 +3,13 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { cardSize, type PublicPropertyCard } from "../properties";
+import { furnishingKind } from "../properties/furnishing";
 import { cardRent } from "../properties/monthlyHome";
 import { colors, radius, spacing } from "../theme";
 import { tidyPlace } from "../tours/display";
 import { AppText } from "./AppText";
 import { StayPrice } from "./DisplayPrice";
+import { OWN } from "./FurnitureLine";
 import { RemoteImage } from "./RemoteImage";
 
 const HEIGHT = 196;
@@ -33,7 +35,7 @@ export function MonthlyHomes({ homes, loading, onMore, onOpen }: Props) {
   useEffect(() => { if (homes.length && homes.length <= SHOWN) onMore(); }, [homes.length, onMore]);
 
   if (!home) return <View accessibilityLabel="Loading homes" accessibilityState={{ busy: true }} style={[styles.big, styles.empty]} />;
-  const rent = cardRent(home);
+  const rent = cardRent(home), comes = furnishingKind(rent?.furnishing?.kind);
   const rooms = home.totalBedrooms ? `${home.totalBedrooms} ${home.totalBedrooms === 1 ? "bedroom" : "bedrooms"}` : "";
   const place = [...new Set([home.ward, home.district, home.city, home.regionName].map((part) => tidyPlace(part)).filter(Boolean))];
   const about = [[place[0], place.length > 1 ? place[place.length - 1] : ""].filter(Boolean).join(", "), cardSize(home) || rooms].filter(Boolean).join(" · ");
@@ -44,6 +46,7 @@ export function MonthlyHomes({ homes, loading, onMore, onOpen }: Props) {
         <Pressable accessibilityRole="button" accessibilityLabel={`${name}. Open`} onPress={() => onOpen(home)} style={({ pressed }) => [styles.big, pressed && styles.pressed]}>
           {under ? <RemoteImage uri={under} fadeMs={0} style={StyleSheet.absoluteFill} /> : null}
           <RemoteImage key={home.id} uri={photo} placeholderColor={under ? "transparent" : undefined} style={StyleSheet.absoluteFill} fallback={<View style={styles.none}><Home color={colors.brand[300]} size={30} /></View>} />
+          {comes ? <View style={styles.comes}><AppText variant="caption" weight="bold" tone="primary" style={comes.key === "UNFURNISHED" && styles.own}>{comes.name}</AppText></View> : null}
         </Pressable>
         {homes.length > 1 ? (
           <ScrollView nestedScrollEnabled showsVerticalScrollIndicator={false} scrollEventThrottle={200} style={styles.side}
@@ -83,6 +86,8 @@ const styles = StyleSheet.create({
   wrap: { gap: spacing[3] },
   row: { flexDirection: "row", gap: GAP },
   big: { flex: 1, height: HEIGHT, borderRadius: 10, overflow: "hidden", backgroundColor: colors.brand[50] },
+  comes: { position: "absolute", top: 8, left: 8, paddingHorizontal: 8, paddingVertical: 3, borderRadius: radius.sm, backgroundColor: colors.white },
+  own: { color: OWN },
   empty: { flex: 0, width: "100%" },
   none: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
   side: { flexGrow: 0, width: SMALL + 18, height: HEIGHT },

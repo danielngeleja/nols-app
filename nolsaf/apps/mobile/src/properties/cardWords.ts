@@ -2,11 +2,17 @@ import { placeName } from "./placeWords";
 import { cardSize, kindOfType, PROPERTY_TYPES } from "./stayFilters";
 import type { PublicPropertyCard } from "./types";
 
-/** Region first, then the district: "Dar es Salaam, Kinondoni". */
-export function cardPlace(card: Pick<PublicPropertyCard, "regionName" | "district" | "location" | "country">): string {
-  const parts = [card.regionName, card.district].map((part) => placeName(part ?? "")).filter(Boolean);
-  const names = parts.length ? parts : (card.location || card.country || "").split(",").map(placeName).filter(Boolean);
-  return names.filter((name, i) => names.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === i).join(", ");
+type Place = Pick<PublicPropertyCard, "ward" | "district" | "city" | "regionName" | "location" | "country">;
+const sameName = (a: string, b: string) => a.toLowerCase().replace(/[^a-z0-9]/g, "") === b.toLowerCase().replace(/[^a-z0-9]/g, "");
+const once = (names: string[]) => names.filter((name, i) => name && names.findIndex((other) => sameName(other, name)) === i);
+
+/**
+ * Where a place is on one line, ward first and each name once: "Sinza, Ubungo, Dar es Salaam".
+ * A card cuts the end with dots, so what is nearest always shows. The street is on the place's own page.
+ */
+export function cardPlace(card: Place): string {
+  const names = once([card.ward, card.district || card.city, card.regionName || card.city].map((part) => placeName(part ?? "")));
+  return (names.length ? names : once((card.location || card.country || "").split(",").map(placeName))).join(", ");
 }
 
 /** The bedrooms a place lets, or what it is when nobody chooses by bedroom: "Hotel rooms". */

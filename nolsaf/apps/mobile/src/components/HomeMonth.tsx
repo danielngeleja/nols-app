@@ -24,7 +24,7 @@ const count = (value: number, one: string) => `${value} ${one}${value === 1 ? ""
 const sentence = (words: string[]) => { const text = words.join(", "); return text.charAt(0).toUpperCase() + text.slice(1); };
 
 /** The home from above, then one line that adds up what a month there costs. */
-export function HomeMonth({ terms, room, bathrooms, bedroomCount, people, amenities, includedServices, houseRules }: {
+export function HomeMonth({ terms, room, bathrooms, bedroomCount, people, amenities, includedServices, houseRules, ownBeds }: {
   terms?: LongStayDetails | null;
   room?: NormalizedRoom;
   bathrooms: number | null | undefined;
@@ -33,8 +33,10 @@ export function HomeMonth({ terms, room, bathrooms, bedroomCount, people, amenit
   amenities: string[];
   includedServices: string[];
   houseRules: HouseRules | null;
+  /** The bedrooms the tenant brings a bed to. */
+  ownBeds?: boolean[];
 }) {
-  const bedrooms = room?.bedrooms ?? [];
+  const bedrooms = (room?.bedrooms ?? []).map((bedroom, i) => ({ ...bedroom, ownBed: ownBeds?.[i] }));
   const facts = [bedroomCount ? count(bedroomCount, "bedroom") : "", bathrooms ? count(bathrooms, "bathroom") : "", people ? `up to ${people} ${people === 1 ? "person" : "people"}` : ""].filter(Boolean);
   const measures = houseRules?.safetyMeasures ?? [];
   const has = new Set([...amenities, ...measures].map(key));

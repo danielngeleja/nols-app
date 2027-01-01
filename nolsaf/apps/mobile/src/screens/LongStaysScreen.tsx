@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, FlatList, Keyboard, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 
 import { RentRangeField, LoadProblem, PageLoading, AppButton, AppText, PropertyCard, SafeScreen, ScreenHeader, StateView } from "../components";
+import { NewHere } from "../components/near/NewHere";
 import { LongStayBar } from "../components/LongStayBar";
+import { FurnishingKinds } from "../components/FurnishingKinds";
 import { LongStayGuide } from "../components/LongStayGuide";
 import { type BarChoice, topRegions } from "../properties/longStayBar";
 import { isMonthlyCard } from "../properties/monthlyHome";
@@ -22,7 +24,6 @@ const homeTypes = [
   ["HOUSE", "House"], ["APARTMENT", "Apartment"], ["CONDO", "Condo"],
   ["VILLA", "Villa"], ["TOWNHOUSE", "Townhouse"], ["BUNGALOW", "Bungalow"],
 ] as const;
-const furnishings = [["FURNISHED", "Furnished"], ["SEMI", "Partly furnished"], ["UNFURNISHED", "Unfurnished"]] as const;
 const sorts = [["newest", "Newest"], ["price_asc", "Lowest rent"], ["price_desc", "Highest rent"]] as const;
 
 function FilterOption({ label, accessibilityLabel, selected, onPress }: {
@@ -49,10 +50,9 @@ export function LongStaysScreen({ navigation }: Props) {
   const [places, setPlaces] = useState<string[]>([]);
   const extras = [
     ...homeTypes.filter(([value]) => filters.types?.split(",").includes(value)).map(([, label]) => label),
-    furnishings.find(([value]) => value === filters.furnishing)?.[1],
     filters.inspectedOnly ? "Checked by NoLSAF" : null,
   ].filter(Boolean).join(", ");
-  const filtered = Boolean(query || extras || filters.noDeposit || filters.region || filters.rentCurrency || filters.minBedrooms || filters.leaseMonths);
+  const filtered = Boolean(query || extras || filters.furnishing || filters.noDeposit || filters.region || filters.rentCurrency || filters.minBedrooms || filters.leaseMonths);
 
   function choose(next: Partial<BarChoice>) {
     if (next.text !== undefined) {
@@ -94,6 +94,9 @@ export function LongStaysScreen({ navigation }: Props) {
           places={places} onChange={choose} onRange={() => { Keyboard.dismiss(); setSheet("rent"); }} />
         {extras ? <AppText variant="caption" tone="muted" numberOfLines={2} style={styles.extras}>{extras}</AppText> : null}
       </View>
+      <NewHere monthly />
+      <FurnishingKinds value={filters.furnishing} search={{ rental: "long-stay", q: query, ...filters, furnishing: undefined, sort: undefined }}
+        onPick={(furnishing) => { Keyboard.dismiss(); setFilters((current) => ({ ...current, furnishing })); }} />
       <LongStayResults
         key={JSON.stringify([query, filters])}
         query={query}
@@ -198,7 +201,7 @@ function LongStayResults({ query, filters, sortLabel, onSort, onGuide, onNoDepos
       )}
       renderItem={({ item }) => <PropertyCard property={item} onPress={() => onSelect(item)} />}
       ListEmptyComponent={loading ? (
-        <PageLoading label="Loading long stays" />
+        <View><PageLoading label="Loading long stays" /></View>
       ) : error ? (
         <LoadProblem what="Long stays" message={error} onRetry={retry} />
       ) : (
@@ -313,13 +316,6 @@ function LongStayFiltersSheet({ mode, filters, onClose, onApply }: {
                     </View>
                   ))}
                 </View>
-                <View style={styles.field}>
-                  <AppText variant="label" weight="semiBold">Furnishing</AppText>
-                  <View style={styles.fieldRow}>
-                    {furnishings.map(([value, label]) => <FilterOption key={value} label={label} selected={draft.furnishing === value}
-                      onPress={() => setDraft({ ...draft, furnishing: draft.furnishing === value ? undefined : value })} />)}
-                  </View>
-                </View>
               </View>
               <View style={styles.togglePanel}>
                 <View style={styles.toggleRow}>
@@ -341,7 +337,7 @@ function LongStayFiltersSheet({ mode, filters, onClose, onApply }: {
                   setMinimum("");
                   setMaximum("");
                   setDraft({ ...draft, rentCurrency: priceSort ? draft.rentCurrency : undefined });
-                } else setDraft({ ...draft, sort: undefined, types: undefined, furnishing: undefined, inspectedOnly: undefined, rentCurrency: minimum || maximum ? draft.rentCurrency : undefined });
+                } else setDraft({ ...draft, sort: undefined, types: undefined, inspectedOnly: undefined, rentCurrency: minimum || maximum ? draft.rentCurrency : undefined });
               }} />
               <View style={styles.flex}><AppButton title="Show homes" onPress={apply} /></View>
             </View>

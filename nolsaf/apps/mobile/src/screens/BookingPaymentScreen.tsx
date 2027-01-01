@@ -1,90 +1,33 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { CheckCircle2, Clock3, CreditCard, Landmark, ReceiptText, ShieldCheck, Smartphone } from "lucide-react-native";
+import { ArrowRight, House, ReceiptText, Ticket } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Image, ImageSourcePropType, Pressable, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 
 import { useAuth } from "../auth";
-import {
-  fetchInvoice,
-  initiateBankPayment,
-  initiateCardPayment,
-  initiateMnoPayment,
-  type InvoiceData,
-  type MnoProvider
-} from "../bookings";
-import {
-  LoadProblem,
-  PageLoading,
-  RideAfterPaying,
-  AmountText,
-  AppButton,
-  AppCard,
-  AppInput,
-  AppStack,
-  AppText,
-  BottomActionBar,
-  CodeText,
-  MnoPhoneStatus,
-  SafeScreen,
-  ScreenHeader,
-  StayReceiptSheet
-} from "../components";
-import { useSecureScreen } from "../lib/secureScreen";
+import { fetchInvoice, initiateBankPayment, initiateCardPayment, initiateMnoPayment, type InvoiceData } from "../bookings";
+import { AppButton, AppText, LoadProblem, PageLoading, RideAfterPaying, SafeScreen, ScreenHeader, StayReceiptSheet } from "../components";
+import { EntryHold } from "../components/event/EntryHold";
+import { PayForm } from "../components/pay/PayForm";
+import { PayBar, PayPage, type BillLine } from "../components/pay/PayPage";
+import { PayEnd, PayWaiting } from "../components/pay/PayStates";
+import { payDays, payMoney } from "../components/pay/payWords";
+import { usePayFields } from "../components/pay/usePayFields";
+import { PAYMENT_WAIT_SECONDS, type PayStatus } from "../components/pay/ways";
+import { entryWord } from "../events/eventEntry";
+import { orderIn } from "../events/tickets";
 import { ApiError } from "../lib/apiClient";
-import { getBankOtpInstruction } from "../lib/bankOtp";
 import { classifyCardCheckoutResult } from "../lib/cardCheckout";
-import { capTzPhoneInput, normalizeTzPhone } from "../lib/phone";
+import { normalizeTzPhone } from "../lib/phone";
+import { useSecureScreen } from "../lib/secureScreen";
 import { RootStackParamList } from "../navigation/types";
-import { capTanzaniaMnoNationalInput, inspectTanzaniaMnoInput, withTanzaniaMnoCountryCode } from "../payments";
-import { colors, radius, spacing } from "../theme";
-
-import { fetchPaymentMethodAvailability, toAvailabilityMap } from "../lib/serviceAvailability";
-
-import airtelLogo from "../../assets/payments/airtel.png";
-import azampesaLogo from "../../assets/payments/azampesa.png";
-import crdbLogo from "../../assets/payments/crdb.png";
-import visaLogo from "../../assets/payments/visa.png";
-import halopesaLogo from "../../assets/payments/halopesa.png";
-import mixxLogo from "../../assets/payments/mixx.png";
-import mpesaLogo from "../../assets/payments/mpesa.png";
-import nmbLogo from "../../assets/payments/nmb.png";
+import { inspectTanzaniaMnoInput, withTanzaniaMnoCountryCode } from "../payments";
+import { colors, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "BookingPayment">;
 
-type PayStatus = "idle" | "pending" | "success" | "timeout" | "failed";
-type Channel = "MNO" | "BANK" | "CARD";
-
 const CARD_RETURN_URL = "nolsaf://card-return";
-
-const PAYMENT_WAIT_SECONDS = 4 * 60;
 const POLL_MAX_ATTEMPTS = 45;
-const UNAVAILABLE_FALLBACK = "This payment method is temporarily unavailable. Please choose another method.";
-
-function explainUnavailableMethod(name: string, reason: string | null) {
-  Alert.alert(`${name} unavailable`, reason?.trim() || UNAVAILABLE_FALLBACK, [{ text: "Got it" }]);
-}
-
-const PROVIDERS: Array<{ id: MnoProvider; name: string; logo: ImageSourcePropType }> = [
-  { id: "Mpesa", name: "M-Pesa", logo: mpesaLogo },
-  { id: "Tigo", name: "Mixx by Yas", logo: mixxLogo },
-  { id: "Airtel", name: "Airtel Money", logo: airtelLogo },
-  { id: "Halopesa", name: "HaloPesa", logo: halopesaLogo },
-  { id: "Azampesa", name: "AzamPesa", logo: azampesaLogo }
-];
-
-// AzamPay Bank Checkout only settles CRDB and NMB. Listing more would let a
-// guest pick a bank that always fails. Add others only when AzamPay confirms them.
-// To show real logos, drop crdb.png / nmb.png into assets/payments and set `logo`.
-const BANKS: Array<{ code: string; name: string; tagline: string; color: string; logo?: ImageSourcePropType }> = [
-  { code: "CRDB", name: "CRDB Bank", tagline: "Pay from your CRDB account", color: "#0E7C3A", logo: crdbLogo },
-  { code: "NMB", name: "NMB Bank", tagline: "Pay from your NMB account", color: "#00A1DE", logo: nmbLogo }
-];
-
-function formatCountdown(total: number): string {
-  const s = Math.max(0, Math.floor(total));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
 
 export function BookingPaymentScreen({ navigation, route }: Props) {
   useSecureScreen();
@@ -95,43 +38,13 @@ export function BookingPaymentScreen({ navigation, route }: Props) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [invoice, setInvoice] = useState<InvoiceData | null>(null);
 
-  const [channel, setChannel] = useState<Channel>("MNO");
-  const [provider, setProvider] = useState<MnoProvider | null>(null);
-  const [phone, setPhone] = useState("");
-  const [bankCode, setBankCode] = useState("");
-  const [bankAccount, setBankAccount] = useState("");
-  const [bankMobile, setBankMobile] = useState("");
-  const [bankOtp, setBankOtp] = useState("");
+  const fields = usePayFields();
+  const { channel, provider, phone, bankCode, bankAccount, bankMobile, bankOtp } = fields;
   const [status, setStatus] = useState<PayStatus>("idle");
   const [receiptOpen, setReceiptOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [paymentRef, setPaymentRef] = useState<string | null>(null);
   const [remaining, setRemaining] = useState(PAYMENT_WAIT_SECONDS);
-  const mnoPhoneState = inspectTanzaniaMnoInput(withTanzaniaMnoCountryCode(phone), provider);
-
-  // Admin-controlled availability, fetched live so nothing is hardcoded. Fails
-  // open (empty map = everything enabled) so a network hiccup never blocks paying.
-  const [payAvailability, setPayAvailability] = useState<Map<string, { isEnabled: boolean; reason: string | null }>>(
-    new Map()
-  );
-  const methodGate = useCallback(
-    (key: string) => payAvailability.get(key) ?? { isEnabled: true, reason: null },
-    [payAvailability]
-  );
-
-  useEffect(() => {
-    let alive = true;
-    fetchPaymentMethodAvailability()
-      .then((rows) => {
-        if (alive) setPayAvailability(toAvailabilityMap(rows));
-      })
-      .catch(() => {
-        // Fail open: leave every method enabled if we cannot reach the endpoint.
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -355,671 +268,69 @@ export function BookingPaymentScreen({ navigation, route }: Props) {
   }
 
   if (loading) {
-    return (
-      <SafeScreen scroll={false}>
-        <ScreenHeader title="Payment" onBack={() => navigation.goBack()} />
-        <View style={styles.center}>
-          <PageLoading label="Loading your payment" />
-        </View>
-      </SafeScreen>
-    );
+    return <SafeScreen scroll={false}><View style={styles.center}><PageLoading label="Loading your payment" /></View></SafeScreen>;
   }
-
   if (loadError || !invoice) {
-    return (
-      <SafeScreen scroll={false}>
-        <ScreenHeader title="Payment" onBack={() => navigation.goBack()} />
-        <View style={styles.center}>
-          <LoadProblem what="Your payment" message={loadError || "Invoice not found."} onRetry={load} />
-        </View>
-      </SafeScreen>
-    );
+    return <SafeScreen scroll={false}><ScreenHeader title="Payment" onBack={() => navigation.goBack()} /><View style={styles.center}><LoadProblem what="Your payment" message={loadError || "Invoice not found."} onRetry={load} /></View></SafeScreen>;
   }
 
-  const currency = invoice.currency || "TZS";
-  const breakdown = invoice.priceBreakdown;
-  const bookingCode = invoice.booking.bookingCode;
-  const bankInstruction = getBankOtpInstruction(bankCode);
-  const bankReady = Boolean(bankCode && bankAccount.trim() && normalizeTzPhone(bankMobile) && bankOtp.trim());
+  const { booking, property, event, priceBreakdown: cost } = invoice;
+  const money = (amount: number) => payMoney(amount, invoice.currency || "TZS");
+  const order = orderIn(event?.tickets), code = booking.bookingCode, total = money(invoice.totalAmount), full = event?.state === "FULL";
+  const lines: BillLine[] = cost ? [
+    { label: "The stay", amount: money(cost.accommodationSubtotal) },
+    ...(cost.transportFare > 0 ? [{ label: "Transport", amount: money(cost.transportFare) }] : []),
+    ...(event?.amount ? [{ label: `${entryWord(event.entries)}, ${event.title}`, amount: money(event.amount) }] : []),
+    // Tax is always shown, even when there is none.
+    { label: `Tax${cost.taxPercent ? ` (${cost.taxPercent}%)` : ""}`, amount: money(cost.taxAmount) },
+    ...(cost.discount > 0 ? [{ label: "Discount", amount: money(cost.discount), less: true }] : [])
+  ] : [{ label: "The stay", amount: total }];
+  const bill = {
+    title: property.title, photo: property.primaryImage, Blank: House, total, lines,
+    about: [`${booking.nights} ${booking.nights === 1 ? "night" : "nights"}`, payDays(booking.checkIn, booking.checkOut), booking.roomCode].filter(Boolean).join(" · ")
+  };
+  const home = () => navigation.navigate("MyBookings", undefined, { pop: true });
 
-  // ── Success ──
   if (status === "success") {
     return (
-      <SafeScreen contentStyle={styles.body}>
-        <View style={styles.successMark}>
-          <CheckCircle2 color={colors.success} size={40} />
-        </View>
-        <AppText variant="title" weight="extraBold" style={styles.center}>
-          Payment successful
-        </AppText>
-        <AppText variant="bodySmall" tone="muted" style={styles.center}>
-          Your stay at {invoice.property.title} is confirmed.
-        </AppText>
-
-        <AppCard>
-          <AppStack gap={3}>
-            <AppText variant="label" weight="bold" tone="muted">
-              BOOKING CODE
-            </AppText>
-            {bookingCode ? (
-              <CodeText value={bookingCode} variant="title" weight="bold" tone="primary" maxLines={1} />
-            ) : (
-              <AppText variant="bodySmall" tone="muted">
-                Your booking code is being generated and will appear in My Bookings shortly.
-              </AppText>
-            )}
-            <AppText variant="caption" tone="soft">
-              Present this code at check in.
-            </AppText>
-          </AppStack>
-        </AppCard>
-
-        {invoice.booking.includeTransport !== false && token ? (
-          <RideAfterPaying
-            token={token}
-            stay={{ propertyId: invoice.property.id, checkIn: invoice.booking.checkIn, checkOut: invoice.booking.checkOut }}
-            onOpen={(ride) => navigation.navigate("RideDetail", ride)}
-          />
+      <PayPage status={status} bill={bill}>
+        <PayEnd title="You are booked" text={code ? `Your stay at ${property.title} is confirmed.` : "Your booking code will be in My Bookings shortly."} code={code} codeNote="Show this code at check-in">
+          {event?.entries ? (
+            <View style={styles.entries}>
+              <View style={styles.badge}><Ticket color={full ? "#8a4526" : colors.primary} size={20} /></View>
+              <View style={styles.flex}>
+                <AppText variant="bodySmall" weight="bold">{full ? "Your entry money is coming back" : `${entryWord(event.entries)} for ${event.title}`}</AppText>
+                <AppText variant="label" tone="muted">{full ? "The last entries had gone when your payment arrived. Your stay is confirmed." : "One ticket for each runner."}</AppText>
+              </View>
+            </View>
+          ) : null}
+          {order && event && !full ? <AppButton title="Open tickets" variant="secondary" icon={<Ticket color={colors.primary} size={18} />} onPress={() => navigation.navigate("EventTickets", { order })} /> : null}
+          {booking.includeTransport !== false && token ? <RideAfterPaying token={token} stay={{ propertyId: property.id, checkIn: booking.checkIn, checkOut: booking.checkOut }} onOpen={(ride) => navigation.navigate("RideDetail", ride)} /> : null}
+          <AppButton title="Go to My Bookings" icon={<ArrowRight color={colors.white} size={18} />} onPress={home} />
+          {code && token ? <AppButton title="Download receipt" variant="secondary" icon={<ReceiptText color={colors.primary} size={18} />} onPress={() => setReceiptOpen(true)} /> : null}
+          <AppButton title="Back to home" variant="ghost" onPress={() => navigation.navigate("Onboarding", undefined, { pop: true })} />
+        </PayEnd>
+        {receiptOpen && code && token ? (
+          <StayReceiptSheet visible token={token} bookingKey={booking.id} bookingCode={code} propertyTitle={property.title} checkIn={booking.checkIn} checkOut={booking.checkOut}
+            amountLabel={`${Number(invoice.totalAmount).toLocaleString()} ${invoice.currency || "TZS"}`} onClose={() => setReceiptOpen(false)} />
         ) : null}
-
-        {bookingCode && token ? (
-          <AppButton
-            title="Download receipt"
-            variant="secondary"
-            icon={<ReceiptText color={colors.primary} size={18} />}
-            onPress={() => setReceiptOpen(true)}
-          />
-        ) : null}
-        <AppButton
-          title="Go to My Bookings"
-          icon={<ReceiptText color={colors.white} size={18} />}
-          onPress={() => navigation.navigate("MyBookings", undefined, { pop: true })}
-        />
-        <AppButton title="Back to home" variant="secondary" onPress={() => navigation.navigate("Onboarding", undefined, { pop: true })} />
-
-        {receiptOpen && bookingCode && token ? (
-          <StayReceiptSheet
-            visible
-            token={token}
-            bookingKey={invoice.booking.id}
-            bookingCode={bookingCode}
-            propertyTitle={invoice.property.title}
-            checkIn={invoice.booking.checkIn}
-            checkOut={invoice.booking.checkOut}
-            amountLabel={`${Number(invoice.totalAmount).toLocaleString()} ${invoice.currency || "TZS"}`}
-            onClose={() => setReceiptOpen(false)}
-          />
-        ) : null}
-      </SafeScreen>
+      </PayPage>
     );
   }
-
-  // ── Pending ──
   if (status === "pending") {
-    return (
-      <SafeScreen contentStyle={styles.body}>
-        <ScreenHeader title="Waiting for payment" onBack={() => navigation.goBack()} />
-        <AppCard>
-          <AppStack gap={4}>
-            <View style={styles.pendingHead}>
-              <ActivityIndicator color={colors.primary} />
-              <View style={styles.flex}>
-                <AppText variant="titleSm" weight="bold">
-                  {channel === "BANK" ? "Confirm in your bank" : channel === "CARD" ? "Verifying your card" : "Check your phone"}
-                </AppText>
-                <AppText variant="bodySmall" tone="muted">
-                  {channel === "BANK"
-                    ? `We are confirming the ${BANKS.find((b) => b.code === bankCode)?.name || "bank"} checkout using the OTP you generated.`
-                    : channel === "CARD"
-                      ? "We are confirming your card payment. This can take a moment."
-                      : `We sent a payment request to ${phone}. Approve the prompt on your mobile money account to confirm.`}
-                </AppText>
-              </View>
-            </View>
-            <View style={styles.countdownBox}>
-              <Clock3 color={colors.primary} size={16} />
-              <AppText variant="title" weight="extraBold" tone="primary">
-                {formatCountdown(remaining)}
-              </AppText>
-              <AppText variant="caption" tone="soft">
-                time left
-              </AppText>
-            </View>
-            {paymentRef ? (
-              <View style={styles.refRow}>
-                <AppText variant="caption" tone="soft">
-                  Reference
-                </AppText>
-                <CodeText value={paymentRef} maxLines={1} />
-              </View>
-            ) : null}
-            <AppText variant="caption" tone="soft" style={styles.center}>
-              Keep this screen open while we confirm.
-            </AppText>
-          </AppStack>
-        </AppCard>
-      </SafeScreen>
-    );
+    return <PayPage status={status} onBack={() => navigation.goBack()} bill={bill}><PayWaiting fields={fields} seconds={remaining} reference={paymentRef} /></PayPage>;
   }
-
-  // ── Idle / failed / timeout: choose method + pay ──
   return (
-    <View style={styles.flex}>
-      <SafeScreen contentStyle={styles.body}>
-        <ScreenHeader title="Payment" subtitle="Choose how to pay to confirm your stay." onBack={() => navigation.goBack()} />
-
-        {status === "timeout" ? (
-          <View style={styles.noticeWarn}>
-            <AppText variant="caption" weight="semiBold" tone="warning">
-              We did not get a confirmation yet. Your booking is saved. You can send the request again below.
-            </AppText>
-          </View>
-        ) : null}
-
-        {/* Summary */}
-        <AppCard>
-          <AppStack gap={3}>
-            <View style={styles.summaryHead}>
-              {invoice.property.primaryImage ? (
-                <Image source={{ uri: invoice.property.primaryImage }} style={styles.summaryImage} />
-              ) : (
-                <View style={[styles.summaryImage, styles.summaryImageEmpty]} />
-              )}
-              <View style={styles.flex}>
-                <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
-                  {invoice.property.title}
-                </AppText>
-                <AppText variant="caption" tone="soft">
-                  {invoice.booking.nights} {invoice.booking.nights === 1 ? "night" : "nights"}
-                  {invoice.booking.roomCode ? ` · ${invoice.booking.roomCode}` : ""}
-                </AppText>
-              </View>
-            </View>
-            <View style={styles.divider} />
-            {breakdown ? (
-              <>
-                <Row label="Accommodation" value={`${breakdown.accommodationSubtotal.toLocaleString()} ${currency}`} />
-                {breakdown.transportFare > 0 ? (
-                  <Row label="Transport" value={`${breakdown.transportFare.toLocaleString()} ${currency}`} />
-                ) : null}
-                {/* Tax is always shown for transparency, even when it is 0. */}
-                <Row
-                  label={`Tax${breakdown.taxPercent ? ` (${breakdown.taxPercent}%)` : ""}`}
-                  value={`${(breakdown.taxAmount || 0).toLocaleString()} ${currency}`}
-                />
-                {breakdown.discount > 0 ? <Row label="Discount" value={`-${breakdown.discount.toLocaleString()} ${currency}`} /> : null}
-                <View style={styles.divider} />
-              </>
-            ) : null}
-            <View style={styles.priceRow}>
-              <AppText variant="bodySmall" weight="bold" style={styles.flex}>
-                Total
-              </AppText>
-              <AmountText amount={invoice.totalAmount} currency={currency} variant="titleSm" weight="extraBold" tone="primary" />
-            </View>
-          </AppStack>
-        </AppCard>
-
-        {/* Payment method */}
-        <AppCard>
-          <AppStack gap={3}>
-            <AppText variant="label" weight="bold" tone="muted">
-              PAY WITH
-            </AppText>
-
-            {/* Channel selector */}
-            <View style={styles.channelRow}>
-              {(
-                [
-                  { key: "MNO", label: "Mobile money", Icon: Smartphone, color: "#dc2626" },
-                  { key: "BANK", label: "Bank", Icon: Landmark, color: "#15803d" },
-                  { key: "CARD", label: "Card", Icon: CreditCard, color: "#6d28d9" }
-                ] as Array<{ key: Channel; label: string; Icon: typeof Smartphone; color: string }>
-              ).map(({ key, label, Icon, color }) => {
-                const on = channel === key;
-                return (
-                  <Pressable
-                    key={key}
-                    accessibilityRole="button"
-                    onPress={() => {
-                      setChannel(key);
-                      setError(null);
-                    }}
-                    style={[styles.channelTab, on && styles.channelTabOn]}
-                  >
-                    <Icon color={color} size={18} />
-                    <AppText variant="caption" weight="bold" tone={on ? "primary" : "default"} numberOfLines={1}>
-                      {label}
-                    </AppText>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <View style={styles.methodPanel}>
-              <AppStack gap={3}>
-            {channel === "MNO" ? (
-              <>
-                <View style={styles.providerGrid}>
-                  {PROVIDERS.map((p) => {
-                    const gate = methodGate(p.id);
-                    const disabled = !gate.isEnabled;
-                    const active = provider === p.id;
-                    return (
-                      <Pressable
-                        key={p.id}
-                        accessibilityRole="button"
-                        accessibilityLabel={disabled ? `${p.name}, unavailable` : p.name}
-                        accessibilityHint={disabled ? "Shows why this payment method is unavailable" : undefined}
-                        accessibilityState={{ disabled, selected: active }}
-                        onPress={() => {
-                          if (disabled) {
-                            explainUnavailableMethod(p.name, gate.reason);
-                            return;
-                          }
-                          setProvider(p.id);
-                        }}
-                        style={[styles.providerTile, active && styles.providerTileOn, disabled && styles.methodTileOff]}
-                      >
-                        <Image
-                          source={p.logo}
-                          style={[styles.providerLogo, disabled && styles.methodLogoOff]}
-                          resizeMode="contain"
-                        />
-                        <AppText
-                          variant="caption"
-                          weight="semiBold"
-                          tone={disabled ? "soft" : active ? "primary" : "muted"}
-                          numberOfLines={1}
-                        >
-                          {p.name}
-                        </AppText>
-                        {disabled ? (
-                          <AppText variant="caption" weight="semiBold" numberOfLines={1} style={styles.methodOffLabel}>
-                            Unavailable
-                          </AppText>
-                        ) : active ? (
-                          <View style={styles.providerCheck}>
-                            <CheckCircle2 color={colors.primary} size={16} />
-                          </View>
-                        ) : null}
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                <AppInput
-                  label="Mobile money number"
-                  prefix="+255"
-                  value={phone}
-                  onChangeText={(value) => setPhone(capTanzaniaMnoNationalInput(value))}
-                  placeholder="765 012 370"
-                  keyboardType="phone-pad"
-                  maxLength={13}
-                />
-                <MnoPhoneStatus state={mnoPhoneState} selectedProvider={provider} />
-              </>
-            ) : channel === "BANK" ? (
-              <>
-                <AppText variant="caption" weight="semiBold" tone="muted">
-                  Select your bank
-                </AppText>
-                <View style={styles.bankList}>
-                  {BANKS.map((b) => {
-                    const gate = methodGate(`BANK_${b.code}`);
-                    const disabled = !gate.isEnabled;
-                    const active = bankCode === b.code;
-                    return (
-                      <Pressable
-                        key={b.code}
-                        accessibilityRole="button"
-                        accessibilityLabel={disabled ? `${b.name}, unavailable` : b.name}
-                        accessibilityHint={disabled ? "Shows why this payment method is unavailable" : undefined}
-                        accessibilityState={{ disabled, selected: active }}
-                        onPress={() => {
-                          if (disabled) {
-                            explainUnavailableMethod(b.name, gate.reason);
-                            return;
-                          }
-                          setBankCode(b.code);
-                        }}
-                        style={[styles.bankTile, active && styles.bankTileOn, disabled && styles.methodTileOff]}
-                      >
-                        {b.logo ? (
-                          <Image
-                            source={b.logo}
-                            style={[styles.bankLogo, disabled && styles.methodLogoOff]}
-                            resizeMode="contain"
-                          />
-                        ) : (
-                          <View style={[styles.bankBadge, { backgroundColor: b.color }]}>
-                            <AppText variant="caption" weight="extraBold" tone="inverse">
-                              {b.code}
-                            </AppText>
-                          </View>
-                        )}
-                        <View style={styles.flex}>
-                          <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
-                            {b.name}
-                          </AppText>
-                          {!disabled ? (
-                            <AppText variant="caption" tone="soft" numberOfLines={1}>
-                              {b.tagline}
-                            </AppText>
-                          ) : null}
-                        </View>
-                        {disabled ? (
-                          <View style={styles.unavailablePill}>
-                            <AppText variant="caption" weight="semiBold" style={styles.unavailablePillText}>
-                              Unavailable
-                            </AppText>
-                          </View>
-                        ) : (
-                          <View style={[styles.bankRadio, active && styles.bankRadioOn]}>
-                            {active ? <CheckCircle2 color={colors.white} size={14} /> : null}
-                          </View>
-                        )}
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                {bankInstruction ? (
-                  <View style={styles.otpGuide}>
-                    <AppText variant="caption" weight="bold" tone="primary">
-                      {bankInstruction.title}
-                    </AppText>
-                    {bankInstruction.steps.map((step, index) => (
-                      <AppText key={step} variant="caption" tone="muted">
-                        {index + 1}. {step}
-                      </AppText>
-                    ))}
-                  </View>
-                ) : null}
-                <AppInput
-                  label="Bank account number"
-                  required
-                  value={bankAccount}
-                  onChangeText={setBankAccount}
-                  placeholder="Account number selected for OTP"
-                  keyboardType="number-pad"
-                  maxLength={30}
-                />
-                <AppInput
-                  label="Bank registered mobile number"
-                  required
-                  value={bankMobile}
-                  onChangeText={(t) => setBankMobile(capTzPhoneInput(t))}
-                  placeholder="07XXXXXXXX or +255 7XXXXXXXX"
-                  keyboardType="phone-pad"
-                  maxLength={13}
-                />
-                <AppInput
-                  label="Bank OTP"
-                  required
-                  value={bankOtp}
-                  onChangeText={setBankOtp}
-                  placeholder="Enter OTP from bank menu"
-                  keyboardType="number-pad"
-                  maxLength={50}
-                />
-                <AppText variant="caption" tone="soft">
-                  Use the OTP generated from your bank SIM menu. The OTP is submitted securely to confirm this checkout.
-                </AppText>
-              </>
-            ) : (
-              <>
-                <View style={styles.cardHead}>
-                  <Image source={visaLogo} style={styles.cardBrand} resizeMode="contain" />
-                  <View style={styles.cardMastercard}>
-                    <View style={[styles.mcDot, styles.mcRed]} />
-                    <View style={[styles.mcDot, styles.mcYellow]} />
-                  </View>
-                </View>
-                {methodGate("CARD").isEnabled ? (
-                  <View style={styles.cardNote}>
-                    <ShieldCheck color={colors.primary} size={16} />
-                    <AppText variant="caption" tone="muted" style={styles.flex}>
-                      You will be taken to a secure hosted checkout page to enter your card details, then brought back here.
-                      We never see your card number.
-                    </AppText>
-                  </View>
-                ) : (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Card payments, unavailable"
-                    accessibilityHint="Shows why card payments are unavailable"
-                    accessibilityState={{ disabled: true }}
-                    onPress={() => explainUnavailableMethod("Card payments", methodGate("CARD").reason)}
-                    style={styles.methodOffNote}
-                  >
-                    <AppText variant="caption" weight="semiBold" style={styles.methodOffNoteText}>
-                      Unavailable · Tap for details
-                    </AppText>
-                  </Pressable>
-                )}
-              </>
-            )}
-              </AppStack>
-            </View>
-          </AppStack>
-        </AppCard>
-
-        {error ? (
-          <View style={styles.errorBox}>
-            <AppText variant="caption" weight="semiBold" tone="danger">
-              {error}
-            </AppText>
-          </View>
-        ) : null}
-
-        <View style={styles.secureRow}>
-          <ShieldCheck color={colors.primary} size={15} />
-          <AppText variant="caption" tone="soft" style={styles.flex}>
-            Payments are processed securely through our payment partner.
-          </AppText>
-        </View>
-      </SafeScreen>
-
-      <BottomActionBar>
-        <AppButton
-          title={
-            status === "timeout" || status === "failed"
-              ? "Try again"
-              : channel === "CARD"
-                ? `Continue to card ${invoice.totalAmount.toLocaleString()} ${currency}`
-                : `Pay ${invoice.totalAmount.toLocaleString()} ${currency}`
-          }
-          icon={
-            channel === "BANK" ? (
-              <Landmark color={colors.white} size={18} />
-            ) : channel === "CARD" ? (
-              <CreditCard color={colors.white} size={18} />
-            ) : (
-              <Smartphone color={colors.white} size={18} />
-            )
-          }
-          onPress={channel === "BANK" ? handleBankPay : channel === "CARD" ? handleCardPay : handlePay}
-          disabled={
-            channel === "BANK"
-              ? !bankReady || !methodGate(`BANK_${bankCode}`).isEnabled
-              : channel === "CARD"
-                ? !methodGate("CARD").isEnabled
-                : !provider || !mnoPhoneState.canSubmit || !methodGate(provider).isEnabled
-          }
-        />
-      </BottomActionBar>
-    </View>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.priceRow}>
-      <AppText variant="bodySmall" tone="muted" style={styles.flex}>
-        {label}
-      </AppText>
-      <AppText variant="bodySmall" weight="semiBold">
-        {value}
-      </AppText>
-    </View>
+    <PayPage status={status} onBack={() => navigation.goBack()} bill={bill} over={event ? <EntryHold event={event} /> : null}
+      bar={<PayBar fields={fields} status={status} error={error} total={total} onLook={home} onPay={channel === "BANK" ? handleBankPay : channel === "CARD" ? handleCardPay : handlePay} />}>
+      <PayForm fields={fields} onTouch={() => setError(null)} />
+    </PayPage>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.surface },
-  body: { gap: spacing[4], paddingBottom: spacing[6] },
-  center: { alignItems: "center", justifyContent: "center", textAlign: "center" },
-  successMark: {
-    alignSelf: "center",
-    width: 72,
-    height: 72,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#e9f7ef",
-    marginTop: spacing[4]
-  },
-  pendingHead: { flexDirection: "row", alignItems: "flex-start", gap: spacing[3], minWidth: 0 },
-  countdownBox: {
-    alignItems: "center",
-    gap: spacing[1],
-    borderRadius: radius.md,
-    backgroundColor: colors.brand[50],
-    paddingVertical: spacing[4]
-  },
-  refRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[3] },
-  summaryHead: { flexDirection: "row", alignItems: "center", gap: spacing[3], minWidth: 0 },
-  summaryImage: { width: 56, height: 56, borderRadius: radius.md, backgroundColor: colors.brand[50] },
-  summaryImageEmpty: { borderWidth: 1, borderColor: colors.border },
-  divider: { height: 1, backgroundColor: colors.border },
-  priceRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], minWidth: 0 },
-  channelRow: { flexDirection: "row", gap: spacing[2] },
-  channelTab: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: "column",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing[1],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingVertical: spacing[3],
-    paddingHorizontal: spacing[1]
-  },
-  channelTabOn: { backgroundColor: colors.brand[50], borderColor: colors.primary },
-  cardHead: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
-  cardBrand: { width: 56, height: 34 },
-  cardMastercard: { flexDirection: "row", alignItems: "center" },
-  mcDot: { width: 22, height: 22, borderRadius: radius.full },
-  mcRed: { backgroundColor: "#EB001B" },
-  mcYellow: { backgroundColor: "#F79E1B", marginLeft: -8, opacity: 0.9 },
-  cardNote: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: spacing[2],
-    minWidth: 0,
-    borderRadius: radius.md,
-    backgroundColor: colors.brand[50],
-    padding: spacing[3]
-  },
-  methodPanel: {
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: "#f3faf9",
-    padding: spacing[3]
-  },
-  bankList: { gap: spacing[2] },
-  bankTile: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    minWidth: 0,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[3]
-  },
-  bankTileOn: { borderColor: colors.primary, backgroundColor: colors.brand[50] },
-  bankBadge: {
-    minWidth: 52,
-    height: 38,
-    borderRadius: radius.sm,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: spacing[2]
-  },
-  bankLogo: { width: 52, height: 38 },
-  bankRadio: {
-    width: 22,
-    height: 22,
-    borderRadius: radius.full,
-    borderWidth: 2,
-    borderColor: colors.border,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  bankRadioOn: { backgroundColor: colors.primary, borderColor: colors.primary },
-  otpGuide: {
-    gap: spacing[1],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.brand[100],
-    backgroundColor: colors.white,
-    padding: spacing[3]
-  },
-  providerGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
-  providerTile: {
-    width: "48%",
-    minWidth: 0,
-    alignItems: "center",
-    gap: spacing[2],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingVertical: spacing[3],
-    paddingHorizontal: spacing[2]
-  },
-  providerTileOn: { borderColor: colors.primary, backgroundColor: colors.brand[50] },
-  providerLogo: { width: 64, height: 28 },
-  providerCheck: { position: "absolute", top: 6, right: 6 },
-  // Keep disabled methods concise; their admin-provided reason is shown on tap.
-  methodTileOff: { backgroundColor: colors.surface, borderColor: colors.border },
-  methodLogoOff: { opacity: 0.5 },
-  methodOffLabel: { marginTop: 2, color: colors.warningText },
-  methodOffNote: {
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.warningSurface,
-    backgroundColor: colors.warningSurface,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[3]
-  },
-  methodOffNoteText: { color: colors.warningText },
-  unavailablePill: {
-    backgroundColor: colors.warningSurface,
-    paddingHorizontal: spacing[2],
-    paddingVertical: 4,
-    borderRadius: 999
-  },
-  unavailablePillText: { color: colors.warningText },
-  errorBox: {
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.danger,
-    backgroundColor: "#fdecec",
-    padding: spacing[3]
-  },
-  noticeWarn: {
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.warning,
-    backgroundColor: "#fff7ed",
-    padding: spacing[3]
-  },
-  secureRow: { flexDirection: "row", alignItems: "center", gap: spacing[2], minWidth: 0 }
+  flex: { flex: 1, minWidth: 0 },
+  center: { flex: 1, justifyContent: "center" },
+  entries: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  badge: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] }
 });

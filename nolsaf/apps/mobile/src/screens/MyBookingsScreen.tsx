@@ -13,7 +13,9 @@ import {
   Clock3,
   CreditCard,
   House,
+  LifeBuoy,
   ReceiptText,
+  Route,
   Share2,
   TicketsPlane,
   UsersRound
@@ -24,6 +26,9 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, Share, StyleSheet, Vie
 import { useAuth } from "../auth";
 import { BookingListItem, fetchMyBookings, paymentCaseClosedNotPaid, paymentCaseOpen } from "../bookings";
 import { LoadProblem, PageLoading, AppText, CustomerBottomNav, SafeScreen, StateView, StayReceiptSheet } from "../components";
+import { TicketRow } from "../components/event/TicketRow";
+import { useKeptTickets } from "../components/event/useTickets";
+import { orderIn, savedBeside, validIn } from "../events/tickets";
 import { fetchMyGroupBookings } from "../groupStays";
 import { RootStackParamList } from "../navigation/types";
 import { fetchCustomerTourBookings } from "../tours";
@@ -121,6 +126,9 @@ function formatAmount(amount: number | null) {
   if (amount == null) return null;
   return `${Number(amount).toLocaleString()} TZS`;
 }
+
+/** Entries were paid in the same payment as the stay. */
+const paidTogether = (booking: BookingListItem) => (booking.totalAmount == null ? null : Number(booking.totalAmount) + Number(booking.event?.amount ?? 0));
 
 function draftPayability(booking: BookingListItem) {
   if (!isDraftBooking(booking)) return { canPay: false };
@@ -329,7 +337,8 @@ export function MyBookingsScreen({ navigation }: Props) {
 
   const groups = useMemo(() => {
     const byCheckIn = (a: BookingListItem, b: BookingListItem) => String(a.checkIn || "").localeCompare(String(b.checkIn || ""));
-    const upcoming = items.filter((item) => !isDraftBooking(item) && !isPastStay(item)).sort(byCheckIn);
+    // A stay being moved may need an answer, so it stands first.
+    const upcoming = items.filter((item) => !isDraftBooking(item) && !isPastStay(item)).sort((a, b) => Number(Boolean(b.moving)) - Number(Boolean(a.moving)) || byCheckIn(a, b));
     const pay = items.filter(isOpenDraft).sort(byCheckIn);
     const closed = items.filter((item) => isDraftBooking(item) && !isOpenDraft(item));
     const past = items.filter((item) => !isDraftBooking(item) && isPastStay(item)).sort((a, b) => byCheckIn(b, a));
@@ -339,6 +348,10 @@ export function MyBookingsScreen({ navigation }: Props) {
   // Open on the tab that has something, unless the traveller picked one.
   const activeTab: TabKey = tab ?? (groups.upcoming.length ? "upcoming" : groups.pay.length ? "pay" : groups.past.length ? "past" : "upcoming");
   const visible = activeTab === "upcoming" ? groups.upcoming : activeTab === "pay" ? groups.pay : groups.past;
+
+  // Tickets come onto the phone by themselves, and stand here when their stay is not on the list or the list cannot load.
+  const kept = useKeptTickets(groups.upcoming.map((item) => item.event?.tickets), !loading && !error);
+  const apart = loading ? [] : savedBeside(kept, items.map((item) => item.event?.tickets));
 
   const openBookingAction = useCallback(
     (booking: BookingListItem) => {
@@ -417,12 +430,16 @@ export function MyBookingsScreen({ navigation }: Props) {
             <Pill Icon={CreditCard} label="Payments" onPress={() => navigation.navigate("Payments")} />
           </ScrollView>
 
+          {apart.map(({ order, page }) => (
+            <TicketRow key={order} alone title={page.event.title} entries={validIn(page)} note={error ? "Saved on this phone" : page.event.dates} onOpen={() => navigation.navigate("EventTickets", { order })} />
+          ))}
+
           {loading ? (
             <View style={styles.loading}>
               <PageLoading label="Loading your bookings" />
             </View>
           ) : error ? (
-            <LoadProblem what="Your bookings" message={error} onRetry={load} />
+            <LoadProblem what="Your bookings" message={error} onRetry={load} slim={apart.length > 0} />
           ) : items.length === 0 ? (
             <StateView
               Icon={Luggage} title="No bookings yet"
@@ -469,10 +486,12 @@ export function MyBookingsScreen({ navigation }: Props) {
                   onAddTransport={() => addTransport(booking)}
                   onOpenRide={(ride) => navigation.navigate("RideDetail", { id: ride.id, ref: ride.rideReference })}
                   onReceipt={() => setReceiptFor(booking)}
+                  onTickets={(order) => navigation.navigate("EventTickets", { order })}
                   onShare={() => void shareStay(booking)}
+                  onMove={() => (booking.bookingReference ? navigation.navigate("MoveStay", { reference: booking.bookingReference, title: booking.property?.title || undefined }) : undefined)}
                   onCancel={() =>
                     booking.bookingCode
-                      ? navigation.navigate("CancelBooking", { bookingCode: booking.bookingCode, propertyTitle: booking.property?.title || "NoLSAF stay" })
+                      ? navigation.navigate("CancelBooking", { reference: booking.bookingReference, bookingCode: booking.bookingCode, propertyTitle: booking.property?.title || "NoLSAF stay" })
                       : undefined
                   }
                 />
@@ -498,7 +517,9 @@ export function MyBookingsScreen({ navigation }: Props) {
                           onAddTransport={() => undefined}
                           onOpenRide={() => undefined}
                           onReceipt={() => undefined}
+                          onTickets={() => undefined}
                           onShare={() => undefined}
+                          onMove={() => undefined}
                           onCancel={() => undefined}
                         />
                       ))
@@ -521,7 +542,7 @@ export function MyBookingsScreen({ navigation }: Props) {
           propertyTitle={receiptFor.property?.title || "NoLSAF stay"}
           checkIn={receiptFor.checkIn}
           checkOut={receiptFor.checkOut}
-          amountLabel={formatAmount(receiptFor.totalAmount)}
+          amountLabel={formatAmount(paidTogether(receiptFor))}
           bookedLabel={bookedSpaceLabel(receiptFor)}
           onClose={() => setReceiptFor(null)}
         />
@@ -561,7 +582,9 @@ function StayPass({
   onAddTransport,
   onOpenRide,
   onReceipt,
+  onTickets,
   onShare,
+  onMove,
   onCancel
 }: {
   booking: BookingListItem;
@@ -571,15 +594,19 @@ function StayPass({
   onAddTransport: () => void;
   onOpenRide: (ride: RideListItem) => void;
   onReceipt: () => void;
+  onTickets: (order: string) => void;
   onShare: () => void;
+  onMove: () => void;
   onCancel: () => void;
 }) {
   const stage = stayStage(booking);
+  const order = orderIn(booking.event?.tickets);
   const draft = isDraftBooking(booking);
   const past = isPastStay(booking);
   const hold = draft ? paymentHold(booking) : null;
   const payable = draft && draftPayability(booking).canPay;
   const closed = draft && !payable && !hold;
+  const moving = Boolean(booking.moving) && !draft && !past;
   const paid = !draft && booking.isPaid;
   const title = booking.property?.title || "NoLSAF stay";
   const area = [booking.property?.district, booking.property?.regionName || booking.property?.city].filter(Boolean).join(", ");
@@ -588,7 +615,7 @@ function StayPass({
   const space = bookedSpaceLabel(booking);
   const when = closed ? null : draft ? (hold ? null : heldFor(booking)) : past ? null : countdown(booking);
   const staying = when === "staying now";
-  const amount = formatAmount(booking.totalAmount);
+  const amount = formatAmount(paidTogether(booking));
   const failed = payable && (booking.paymentOutcome === "FAILED" || booking.paymentOutcome === "NO_RESULT" || paymentCaseClosedNotPaid(booking));
   const checkIn = booking.checkIn ? new Date(booking.checkIn) : null;
   const tileOk = Boolean(checkIn && !Number.isNaN(checkIn.getTime()));
@@ -685,9 +712,28 @@ function StayPass({
         </View>
       ) : null}
 
+      {booking.event && order ? <TicketRow title={booking.event.title} entries={booking.event.entries} onOpen={() => onTickets(order)} /> : null}
+
+      {booking.movedFrom && !past && !moving ? (
+        <Pressable accessibilityRole="button" onPress={onMove} style={styles.moved}>
+          <Route color={colors.primary} size={14} />
+          <AppText variant="caption" style={styles.flex} numberOfLines={2}>Moved here from {booking.movedFrom.title}{booking.codeStatus === "ACTIVE" ? ". Use the new code" : ""}</AppText>
+          <ChevronRight color={colors.softText} size={14} />
+        </Pressable>
+      ) : null}
+
       {/* The one next step */}
-      <View style={styles.foot}>
-        {draft ? (
+      <View style={[styles.foot, moving && styles.footMove]}>
+        {moving ? (
+          <>
+            <Route color={colors.warningText} size={16} />
+            <View style={styles.flex}>
+              <AppText variant="label" weight="bold" numberOfLines={1}>This stay is being moved</AppText>
+              <AppText variant="caption" tone="muted" numberOfLines={1}>Same dates, nothing more to pay</AppText>
+            </View>
+            <Pressable accessibilityRole="button" onPress={onMove} style={({ pressed }) => [styles.btn, pressed && styles.pressed]}><AppText variant="caption" weight="bold" tone="inverse">See the move</AppText></Pressable>
+          </>
+        ) : draft ? (
           <>
             <AppText variant="caption" weight="bold" tone={closed ? "muted" : "default"} style={styles.flex} numberOfLines={1}>
               {closed ? (amount ? `Previous estimate ${amount}` : "Check current price") : amount || "Amount pending"}
@@ -751,7 +797,13 @@ function StayPass({
             {sharing ? <ActivityIndicator color={colors.softText} size="small" /> : <Share2 color={colors.softText} size={13} />}
             <AppText variant="caption" tone="soft">Share trip</AppText>
           </Pressable>
-          {booking.bookingCode ? (
+          {booking.bookingReference && !moving ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Something is wrong with this stay" onPress={onMove} style={styles.linkBtn} hitSlop={6}>
+              <LifeBuoy color={colors.softText} size={13} />
+              <AppText variant="caption" tone="soft">Problem</AppText>
+            </Pressable>
+          ) : null}
+          {booking.bookingCode && !moving ? (
             <Pressable accessibilityRole="button" onPress={onCancel} style={[styles.linkBtn, styles.cancelLink]} hitSlop={6}>
               <Ban color={colors.danger} size={13} />
               <AppText variant="caption" tone="danger">Cancel</AppText>
@@ -829,6 +881,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing[2],
     minHeight: 44
   },
+  footMove: { backgroundColor: "#fff6e9" },
+  moved: { minHeight: 40, flexDirection: "row", alignItems: "center", gap: spacing[2], borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingHorizontal: spacing[3], backgroundColor: "#eef8f5" },
   footRow: { flex: 1, flexDirection: "row", alignItems: "center", gap: spacing[2] },
   btn: { borderRadius: radius.md, backgroundColor: colors.primary, paddingHorizontal: spacing[3], paddingVertical: 6 },
   btnGhost: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.primary, paddingHorizontal: spacing[3], paddingVertical: 5 },

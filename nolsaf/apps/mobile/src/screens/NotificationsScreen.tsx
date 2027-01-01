@@ -1,7 +1,7 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import * as Notifications from "expo-notifications";
 import * as WebBrowser from "expo-web-browser";
-import { BedDouble, Bell, BellRing, CalendarHeart, Car, Gift, KeyRound, type LucideIcon, Mountain, RefreshCcw, ShieldCheck, Trash2, UsersRound } from "lucide-react-native";
+import { BedDouble, Bell, BellRing, CalendarHeart, Car, Gift, KeyRound, type LucideIcon, Mountain, RefreshCcw, ShieldCheck, Trash2, UsersRound, MapPinned } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, Pressable, RefreshControl, SectionList, StyleSheet, View } from "react-native";
 
@@ -28,7 +28,7 @@ type Props = NativeStackScreenProps<RootStackParamList, "Notifications">;
 type Tab = "unread" | "viewed";
 
 const ICONS: Record<NoticeKind, LucideIcon> = {
-  signIn: ShieldCheck, stay: BedDouble, longStay: KeyRound, group: UsersRound, tour: Mountain, ride: Car, event: CalendarHeart, cancel: RefreshCcw, welcome: Gift, other: Bell
+  signIn: ShieldCheck, stay: BedDouble, longStay: KeyRound, group: UsersRound, tour: Mountain, ride: Car, event: CalendarHeart, cancel: RefreshCcw, home: MapPinned, welcome: Gift, other: Bell
 };
 
 export function NotificationsScreen({ navigation, route }: Props) {

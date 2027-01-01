@@ -1,5 +1,5 @@
-import { ChevronRight, Lock } from "lucide-react-native";
-import { ReactNode, useEffect, useRef } from "react";
+import { Check, ChevronRight, Lock } from "lucide-react-native";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
@@ -10,11 +10,14 @@ import { NolsafLogoMark } from "./NolsafLogoMark";
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
-const RING = 84;
-const STROKE = 8;
+const RING = 76;
+const STROKE = 7;
 const R = (RING - STROKE) / 2;
 const CIRC = 2 * Math.PI * R;
-const DASHES = 14;
+/** The small ring of one check that is not full. */
+const MARK = 22;
+const MARK_R = 9;
+const MARK_CIRC = 2 * Math.PI * MARK_R;
 
 /** The parts the score is built from, in the order a traveller reads them, with their most points. */
 const PARTS: Array<{ key: "review" | "licences" | "plan" | "level" | "travellers"; label: string; max: number }> = [
@@ -25,20 +28,26 @@ const PARTS: Array<{ key: "review" | "licences" | "plan" | "level" | "travellers
   { key: "travellers", label: "Traveller reviews", max: 30 }
 ];
 
-/** Low reads red, middle amber, strong green: the same rule for the ring and every bar. */
+/** Low reads red, middle amber, strong green: the same rule for the ring and every check. */
 function toneFor(ratio: number) {
   if (ratio < 0.4) return colors.danger;
   if (ratio < 0.6) return colors.warning;
   return colors.primary;
 }
 
+/** One stop under the score: everything stands on the line that leaves the ring. */
+function Stop({ mark, last, children }: { mark: ReactNode; last?: boolean; children: ReactNode }) {
+  return <View style={styles.stop}><View style={styles.rail}><View style={[styles.thread, last && styles.threadEnd]} />{mark}</View><View style={styles.answer}>{children}</View></View>;
+}
+
 /**
- * Where NoLSAF stands on a trip: a ring with the NoLSAF Trust Score, one word, and the parts it
- * is built from. A verified operator has a score from day one; traveller reviews show as the
- * part still to come until a finished trip is rated. The score comes from the API
- * (lib/nolsafTrust.ts); this card only draws it.
+ * Where NoLSAF stands on a trip, as one line: the NoLSAF Trust Score, the checks it is built from,
+ * the payment NoLSAF holds, and the operator who runs the trip, with what they want to say.
+ * Traveller reviews show as the check still to come until a finished trip is rated. The score
+ * comes from the API (lib/nolsafTrust.ts); this card only draws it.
  */
-export function NolsafTrustCard({ trust, operator }: { trust: NolsafTrust; operator?: { name: string; logo?: ReactNode; onPress: () => void } }) {
+export function NolsafTrustCard({ trust, operator, note }: { trust: NolsafTrust; /** What the operator wants to say, under their name. */ note?: string | null; operator?: { name: string; logo?: ReactNode; onPress: () => void } }) {
+  const [noteOpen, setNoteOpen] = useState(false);
   const fill = useRef(new Animated.Value(0)).current;
   const checking = trust.score == null;
   const pct = checking ? 0 : Math.max(0, Math.min(100, trust.score as number)) / 100;
@@ -105,77 +114,57 @@ export function NolsafTrustCard({ trust, operator }: { trust: NolsafTrust; opera
         </View>
 
         <View style={styles.words}>
-          <AppText variant="caption" weight="bold" tone="primary">
+          <AppText variant="label" weight="semiBold" tone="muted">
             NoLSAF Trust Score
           </AppText>
-          <AppText variant="titleSm" weight="bold" style={{ color: checking ? colors.ink : tone }}>
+          <AppText variant="title" weight="bold" style={{ color: checking ? colors.ink : tone }}>
             {word}
           </AppText>
-          <AppText variant="caption" tone="muted">
-            {line}
-          </AppText>
+          {/* With the checks on the line below, the sentence would only repeat them. */}
+          {parts ? null : <AppText variant="label" tone="muted">{line}</AppText>}
         </View>
       </View>
 
-      {parts ? (
-        <View style={styles.parts}>
-          {PARTS.map((p) => {
-            const got = parts[p.key];
-            if (got == null) {
-              return (
-                <View key={p.key} style={styles.part} accessible accessibilityLabel={`${p.label}: comes after the first finished trips`}>
-                  <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.partLabel}>
-                    {p.label}
-                  </AppText>
-                  <View style={styles.dashes}>
-                    {Array.from({ length: DASHES }, (_, i) => (
-                      <View key={i} style={styles.dash} />
-                    ))}
-                  </View>
-                  <AppText variant="caption" weight="semiBold" tone="soft" style={styles.partValue}>
-                    Next
-                  </AppText>
-                </View>
-              );
-            }
-            const ratio = Math.max(0, Math.min(1, got / p.max));
-            const barTone = toneFor(ratio);
-            return (
-              <View key={p.key} style={styles.part} accessible accessibilityLabel={`${p.label}: ${got} of ${p.max}`}>
-                <AppText variant="caption" numberOfLines={1} style={styles.partLabel}>
-                  {p.label}
-                </AppText>
-                <View style={styles.bar}>
-                  <View style={[styles.barFill, { width: `${ratio * 100}%`, backgroundColor: barTone }]} />
-                </View>
-                <AppText variant="caption" weight="semiBold" tone="soft" style={styles.partValue}>
-                  {got}/{p.max}
-                </AppText>
+      <View>
+        {parts ? PARTS.map(({ key, label, max }) => {
+          const got = parts[key], ratio = got == null ? 0 : Math.max(0, Math.min(1, got / max)), full = ratio === 1;
+          return (
+            <Stop key={key} mark={full ? <View style={[styles.mark, styles.markFull]}><Check color={colors.white} size={13} strokeWidth={3.2} /></View> : (
+              <View style={styles.mark}>
+                <Svg width={MARK} height={MARK}>
+                  <Circle cx={MARK / 2} cy={MARK / 2} r={MARK_R} stroke={colors.brand[100]} strokeWidth={4} fill="none" />
+                  {got ? <Circle cx={MARK / 2} cy={MARK / 2} r={MARK_R} stroke={toneFor(ratio)} strokeWidth={4} fill="none" strokeDasharray={`${MARK_CIRC * ratio} ${MARK_CIRC}`} transform={`rotate(-90 ${MARK / 2} ${MARK / 2})`} /> : null}
+                </Svg>
               </View>
-            );
-          })}
-        </View>
-      ) : null}
-
-      <View style={styles.promise}>
-        <Lock color={colors.primary} size={13} />
-        <AppText variant="caption" tone="muted" style={styles.flex}>
-          Your payment is held by NoLSAF until your trip starts.
-        </AppText>
+            )}>
+              <View accessible accessibilityLabel={got == null ? `${label}: comes after the first finished trips` : `${label}: ${got} of ${max}`} style={styles.check}>
+                <AppText variant="bodySmall" weight="medium" tone={got == null ? "muted" : "default"} style={styles.flex}>{label}</AppText>
+                {got == null ? <AppText variant="label" tone="muted">Not yet</AppText> : <AppText variant="bodySmall" weight="bold" style={{ color: toneFor(ratio) }}>{got}<AppText variant="label" tone="muted">/{max}</AppText></AppText>}
+              </View>
+            </Stop>
+          );
+        }) : null}
+        <Stop last={!operator} mark={<View style={[styles.mark, styles.markFull]}><Lock color={colors.white} size={12} strokeWidth={2.6} /></View>}>
+          <AppText variant="bodySmall" weight="medium" style={styles.held}>NoLSAF holds your payment until your trip starts</AppText>
+        </Stop>
+        {operator ? (
+          <Stop last mark={operator.logo ?? <View style={[styles.mark, styles.markFull]} />}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Run by ${operator.name}, see the operator`} onPress={operator.onPress} style={({ pressed }) => [styles.operator, pressed && styles.pressed]}>
+              <View style={styles.flex}>
+                <AppText variant="label" tone="muted">Run by</AppText>
+                <AppText variant="bodySmall" weight="bold" numberOfLines={2}>{operator.name}</AppText>
+              </View>
+              <ChevronRight color={colors.primary} size={18} />
+            </Pressable>
+          </Stop>
+        ) : null}
+        {note?.trim() ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={`Note from the operator: ${note.trim()}`} onPress={() => setNoteOpen((open) => !open)} style={styles.note}>
+            <View style={styles.tip} />
+            <AppText variant="bodySmall" numberOfLines={noteOpen ? undefined : 4}>{note.trim()}</AppText>
+          </Pressable>
+        ) : null}
       </View>
-
-      {operator ? (
-        <Pressable accessibilityRole="button" accessibilityLabel={`Run by ${operator.name}, see the operator`} onPress={operator.onPress} style={({ pressed }) => [styles.operator, pressed && styles.pressed]}>
-          {operator.logo}
-          <AppText variant="caption" tone="soft">
-            Run by
-          </AppText>
-          <AppText variant="caption" weight="bold" numberOfLines={1} style={styles.flex}>
-            {operator.name}
-          </AppText>
-          <ChevronRight color={colors.softText} size={16} />
-        </Pressable>
-      ) : null}
     </View>
   );
 }
@@ -188,37 +177,25 @@ const styles = StyleSheet.create({
     backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing[4],
-    gap: spacing[3]
+    padding: spacing[4]
   },
   top: { flexDirection: "row", alignItems: "center", gap: spacing[4] },
   ring: { width: RING, height: RING },
   ringCenter: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center" },
   outOf: { marginTop: -2 },
   words: { flex: 1, minWidth: 0, gap: 2 },
-  parts: { gap: spacing[2] },
-  part: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
-  partLabel: { width: 108 },
-  bar: { flex: 1, height: 6, borderRadius: radius.full, backgroundColor: colors.brand[50], overflow: "hidden" },
-  barFill: { height: "100%", borderRadius: radius.full },
-  dashes: { flex: 1, height: 6, flexDirection: "row", gap: 3 },
-  dash: { flex: 1, borderRadius: 2, backgroundColor: colors.brand[100] },
-  partValue: { width: 38, textAlign: "right" },
-  promise: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    borderRadius: radius.md,
-    backgroundColor: colors.brand[50],
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2]
-  },
-  operator: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[2],
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-    paddingTop: spacing[3]
-  }
+  // Every stop stands under the middle of the ring.
+  stop: { flexDirection: "row", gap: spacing[4] },
+  rail: { width: RING, alignItems: "center", paddingTop: 7 },
+  thread: { position: "absolute", top: 0, bottom: 0, width: 2, backgroundColor: colors.brand[200] },
+  threadEnd: { bottom: undefined, height: 16 },
+  answer: { flex: 1, minWidth: 0 },
+  mark: { width: MARK, height: MARK, borderRadius: MARK / 2, alignItems: "center", justifyContent: "center", backgroundColor: colors.white },
+  markFull: { backgroundColor: colors.primary },
+  check: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  held: { paddingTop: 8, paddingBottom: 9 },
+  operator: { minHeight: 50, flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  // The operator speaks: the tip points at their logo.
+  note: { marginTop: spacing[2], borderRadius: 10, paddingHorizontal: 14, paddingVertical: 11, backgroundColor: colors.brand[50] },
+  tip: { position: "absolute", top: -6, left: RING / 2 - 7, width: 14, height: 14, borderRadius: 2, backgroundColor: colors.brand[50], transform: [{ rotate: "45deg" }] }
 });

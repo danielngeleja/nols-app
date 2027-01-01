@@ -62,6 +62,11 @@ assert(
   "Android must verify nolsaf.com/register App Links."
 );
 
+for (const host of ["nolsaf.com", "www.nolsaf.com"]) for (const path of ["/public/events", "/public/entries/"]) {
+  assert(androidLinks.some((filter) => filter.autoVerify === true && filter.data?.some((entry) => entry.host === host && entry.pathPrefix === path)),
+    `Android must verify ${host}${path} App Links.`);
+}
+
 const splashPlugin = app.plugins?.find((plugin) => Array.isArray(plugin) && plugin[0] === "expo-splash-screen");
 const splashImage = Array.isArray(splashPlugin) ? splashPlugin[1]?.image : app.splash?.image;
 for (const asset of [app.icon, splashImage, app.android?.adaptiveIcon?.foregroundImage]) {

@@ -4,6 +4,7 @@ import { Animated, Easing, Image, Linking, Platform, Pressable, StyleSheet, useW
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
 
+import { MAP_STYLE } from "../near/mapView";
 import { env } from "../lib/env";
 import { useReducedMotion } from "../lib/useReducedMotion";
 import { placeLines } from "../properties/placeWords";
@@ -64,13 +65,12 @@ export function LocationMapCard({ latitude, longitude, address, precision, radiu
     const circleSize = Math.round((2 * area) / metresPerPixel * imageScale);
     // The logo and credits leave the picture only because MapCredit shows them.
     const mapUrl = hasCoords && token
-      ? `https://api.mapbox.com/styles/v1/mapbox/light-v11/static/${longitude},${latitude},${zoom},0/${requestWidth}x${requestHeight}@2x?attribution=false&logo=false&access_token=${encodeURIComponent(token)}`
+      ? `${MAP_STYLE}/${longitude},${latitude},${zoom},0/${requestWidth}x${requestHeight}@2x?attribution=false&logo=false&access_token=${encodeURIComponent(token)}`
       : "";
     const mapVisible = Boolean(mapUrl && failedUrl !== mapUrl);
     return mapVisible ? (
       <>
         <MapPicture uri={mapUrl} onError={() => setFailedUrl(mapUrl)} label={approximate ? "Map of the property’s approximate neighbourhood" : "Map of the property"} />
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.tint]} />
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.middle]}>
           {approximate ? <SoftArea size={circleSize} /> : null}
           <View style={styles.home}>{approximate ? <House color={colors.white} size={15} /> : <MapPin color={colors.white} size={16} />}</View>
@@ -196,7 +196,6 @@ const styles = StyleSheet.create({
   mapWrap: { width: "100%", overflow: "hidden", backgroundColor: colors.brand[50] },
   map: { width: "100%", height: "100%" },
   // Turns the grey map into our green.
-  tint: { backgroundColor: "rgba(2,102,94,0.07)" },
   middle: { alignItems: "center", justifyContent: "center" },
   area: { position: "absolute" },
   home: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: colors.primary, borderWidth: 2, borderColor: colors.white },

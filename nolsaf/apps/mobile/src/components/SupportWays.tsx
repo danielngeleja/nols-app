@@ -17,6 +17,14 @@ const FIRST: Required<Support> = { supportEmail: "support@nolsaf.com", supportPh
 
 const open = (url: string, shown: string) => void Linking.openURL(url).catch(() => Alert.alert("Could not open", shown));
 
+/** Calls NoLSAF on the number the server gave this phone last. */
+export async function callNoLSAF() {
+  const saved = await AsyncStorage.getItem(KEY).then((value) => (value ? (JSON.parse(value) as Support) : null)).catch(() => null);
+  const fresh = saved?.supportPhone ? saved : await apiRequest<Support>("/api/public/support", { timeoutMs: 4000 }).catch(() => null);
+  const phone = fresh?.supportPhone || FIRST.supportPhone!;
+  open(`tel:${phone.replace(/[^\d+]/g, "")}`, phone);
+}
+
 /** The ways to reach us on one line. The last contacts heard are kept, as a call needs no internet. */
 export function SupportWays({ onHelp }: { onHelp: () => void }) {
   const [support, setSupport] = useState<Support | null>(null);

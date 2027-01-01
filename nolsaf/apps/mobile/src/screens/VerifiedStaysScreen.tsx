@@ -23,6 +23,7 @@ import {
 } from "../components";
 import { PendingBookingsCart } from "../components/PendingBookingsCart";
 import { CalendarRangeSheet } from "../components/CalendarRangeSheet";
+import { NewHere } from "../components/near/NewHere";
 import { SectionLine } from "../components/SectionLine";
 import { TANZANIA_REGIONS as REGIONS } from "../data/destinations";
 import { RootStackParamList } from "../navigation/types";
@@ -284,6 +285,8 @@ export function VerifiedStaysScreen({ navigation, route }: Props) {
       />
 
       <StayTabs value={tabOf(filters)} onChange={(tab) => setFilters((now) => withTab(now, tab))} edge={edge} />
+
+      <NewHere dates={dates} />
 
       <View style={styles.resultsBar}>
         <AppText accessibilityRole="header" accessibilityLiveRegion="polite" variant="label" tone="muted" style={styles.resultsLabel}>

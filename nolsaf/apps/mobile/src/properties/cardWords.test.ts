@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { cardKind, cardPlace, stayNote } from "./cardWords";
 
 describe("stay card words", () => {
-  it("puts the region before the district, once", () => {
-    const place = (regionName: string | null, district: string | null, location = "") => cardPlace({ regionName, district, location, country: "Tanzania" });
-    expect(place("DAR-ES-SALAAM", "KINONDONI")).toBe("Dar es Salaam, Kinondoni");
-    expect(place("Dodoma", "DODOMA")).toBe("Dodoma");
-    expect(place(null, null, "MAKUTOPORA, Dodoma")).toBe("Makutopora, Dodoma");
-    expect(place(null, null)).toBe("Tanzania");
+  it("says ward, district and region on one line, once each", () => {
+    const place = (parts: Partial<Parameters<typeof cardPlace>[0]>) => cardPlace({ ward: null, district: null, city: null, regionName: null, location: "", country: "Tanzania", ...parts });
+    expect(place({ ward: "MABIBO", district: "UBUNGO", city: "DAR ES SALAAM", regionName: "DAR-ES-SALAAM" })).toBe("Mabibo, Ubungo, Dar es Salaam");
+    expect(place({ district: "DODOMA", regionName: "Dodoma" })).toBe("Dodoma");
+    expect(place({ location: "MAKUTOPORA, Dodoma" })).toBe("Makutopora, Dodoma");
+    expect(place({})).toBe("Tanzania");
   });
 
   it("says the bedrooms, or what the place is", () => {

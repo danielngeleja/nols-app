@@ -116,7 +116,7 @@ export function TourBookingDocumentSheet({ kind, token, booking, onClose }: {
             {error ? (
               <LoadProblem what={kind === "voucher" ? "Your voucher" : "Your receipt"} message={error} onRetry={() => setAttempt((n) => n + 1)} />
             ) : !document ? (
-              <PageLoading label={`Loading your ${kind}`} />
+              <PageLoading inline label={`Loading your ${kind}`} />
             ) : (
               <>
                 {voucher && status ? (

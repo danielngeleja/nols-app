@@ -3,6 +3,7 @@ import { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { PublicPropertyDetail } from "../properties";
+import type { HomeFurnishing } from "../properties/furnishing";
 import { HouseRules } from "../properties/propertyServices";
 import { NormalizedRoom } from "../properties/roomSpec";
 import { colors, radius, spacing } from "../theme";
@@ -10,6 +11,7 @@ import { AppCard } from "./AppCard";
 import { AppStack } from "./AppStack";
 import { AppText } from "./AppText";
 import { StayPrice } from "./DisplayPrice";
+import { HomeFurniture } from "./HomeFurniture";
 import { HomeMonth } from "./HomeMonth";
 import { InspectionSeal } from "./InspectionSeal";
 import { LeaseBreakdown } from "./LeaseBreakdown";
@@ -17,11 +19,6 @@ import { LeaseMoments } from "./LeaseMoments";
 import { PropertyDescriptionBlock } from "./PropertyDescriptionBlock";
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-const furnishingLabels: Record<string, string> = {
-  FURNISHED: "Furnished",
-  SEMI: "Semi-furnished",
-  UNFURNISHED: "Unfurnished"
-};
 
 function formatDate(value: string) {
   const date = new Date(value);
@@ -39,6 +36,7 @@ export function LongStayPropertyContent({
   includedServices,
   houseRules,
   roomCode = null,
+  furnishing,
   unitPicker,
   reservationAction,
   enquiryActions,
@@ -52,6 +50,8 @@ export function LongStayPropertyContent({
   includedServices: string[];
   houseRules: HouseRules | null;
   roomCode?: string | null;
+  /** What the home comes with, when the owner said it. */
+  furnishing?: HomeFurnishing | null;
   /** Where the home lets several unit types by the month. */
   unitPicker?: ReactNode;
   reservationAction: ReactNode;
@@ -71,7 +71,6 @@ export function LongStayPropertyContent({
     !terms?.open ? "Reservations unavailable" :
     terms.availableFrom ? `Available from ${formatDate(terms.availableFrom)}` : "Availability on request";
   const lower = terms?.minimumLeasePrice && terms.minimumLeasePrice.monthlyRent < terms.monthlyRent ? terms.minimumLeasePrice.monthlyRent : null;
-  const furnishing = terms?.furnished ? furnishingLabels[terms.furnished] : null;
   const bedrooms = room?.bedrooms ?? [];
   const bedroomCount = property.totalBedrooms || bedrooms.length;
   const occupancy = terms?.residencyRules?.maxOccupants ?? (room?.maxGuestsPerUnit || property.maxGuests);
@@ -98,7 +97,7 @@ export function LongStayPropertyContent({
               <AppText variant="label" tone="muted">
                 {terms.maxTermMonths && terms.maxTermMonths > terms.minTermMonths
                   ? `${terms.minTermMonths} to ${months(terms.maxTermMonths)}`
-                  : `${months(terms.minTermMonths)} or more`}{furnishing ? `, ${furnishing.toLowerCase()}` : ""}
+                  : `${months(terms.minTermMonths)} or more`}
               </AppText>
               {lower ? <AppText variant="label" weight="semiBold" tone="primary">{lower.toLocaleString("en-US")} {terms.currency} a month for a {terms.minTermMonths}-month lease</AppText> : null}
             </View>
@@ -122,9 +121,10 @@ export function LongStayPropertyContent({
           </AppStack>
         </AppCard>
       ) : null}
+      {furnishing ? <HomeFurniture key={`comes-${roomCode ?? "home"}`} furnishing={furnishing} /> : null}
       {report ? <InspectionSeal key={`check-${property.id}`} report={report} /> : null}
       <HomeMonth terms={terms} room={room} bathrooms={property.totalBathrooms} bedroomCount={bedroomCount} people={occupancy}
-        amenities={allAmenities} includedServices={includedServices} houseRules={houseRules} />
+        amenities={allAmenities} includedServices={includedServices} houseRules={houseRules} ownBeds={furnishing?.ownBeds} />
       {description ? <PropertyDescriptionBlock key={`words-${property.id}`} description={description} /> : null}
       {reviews}
       {location}

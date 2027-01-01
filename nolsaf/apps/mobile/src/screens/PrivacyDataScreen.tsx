@@ -3,7 +3,7 @@ import { useFocusEffect } from "@react-navigation/native";
 import {
   AlertTriangle,
   BedDouble,
-  CarFront,
+  Coffee,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -13,12 +13,12 @@ import {
   FileText,
   LockKeyhole,
   Mail,
+  Megaphone,
   MessageSquare,
-  SlidersHorizontal,
-  TicketsPlane,
+  Phone,
+  ShieldCheck,
   Trash2,
   UserRound,
-  UsersRound,
   X
 } from "lucide-react-native";
 import { useCallback, useState } from "react";
@@ -26,6 +26,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, TextInput
 
 import { useAuth } from "../auth";
 import { LoadProblem, PageLoading, AppButton, AppText, OptionPickerSheet, SafeScreen, ScreenHeader, SheetModal, useSheetBottomInset } from "../components";
+import { TravelRoad } from "../components/AccountTop";
 import { KARIBU_DIETARY, KARIBU_DRINKS, setKaribuSharing } from "../karibu";
 import { ApiError, getErrorMessage } from "../lib/apiClient";
 import { RootStackParamList } from "../navigation/types";
@@ -60,11 +61,12 @@ const when = (iso: string) => {
   return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: EAT })}, ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: EAT })} EAT`;
 };
 
-/** Who can see each kind of data; same rows as the web privacy page and the policy. */
-const ACCESS: { what: string; property: string }[] = [
-  { what: "Name and phone", property: "Your stay" },
-  { what: "Stays and rides", property: "Their own" },
-  { what: "Welcome preferences", property: "If shared" }
+/** Who else can see each kind of data; the same facts as the web privacy page and the policy. */
+const SEEN: { Icon: IconType; what: string; who: string; none?: boolean }[] = [
+  { Icon: Phone, what: "Name and phone", who: "The place you stay at" },
+  { Icon: BedDouble, what: "Stays and rides", who: "Each sees only its own" },
+  { Icon: Coffee, what: "Welcome preferences", who: "Only if you share them" },
+  { Icon: Megaphone, what: "Advertisers", who: "See nothing", none: true }
 ];
 
 const isLocked = (err: unknown) => {
@@ -135,14 +137,8 @@ export function PrivacyDataScreen({ navigation }: Props) {
   const sharedItems = [...wp.drinkLikes.map((d) => DRINK[d] ?? d), ...wp.dietaryTags.map((t) => DIET[t] ?? t)];
   const memberSince = new Date(summary.memberSince).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: EAT });
 
-  const holdings: { Icon: IconType; label: string; value: string; hint: string; warn?: boolean; onPress: () => void }[] = [
-    { Icon: UserRound, label: "Profile", value: profileMissing.length ? "Incomplete" : "Complete", hint: profileMissing.length ? `Add your ${profileMissing.join(" and ")}` : "Name, email and phone", warn: profileMissing.length > 0, onPress: () => navigation.navigate("ProfileCompletion") },
-    { Icon: BedDouble, label: "Stays", value: String(counts.stays), hint: counts.upcomingStays ? `${counts.upcomingStays} upcoming` : `${counts.completedStays} completed`, onPress: () => navigation.navigate("MyBookings") },
-    { Icon: TicketsPlane, label: "Tours", value: String(counts.tours ?? 0), hint: (counts.tours ?? 0) === 1 ? "Tour package" : "Tour packages", onPress: () => navigation.navigate("MyTours") },
-    { Icon: UsersRound, label: "Group stays", value: String(counts.groupStays ?? 0), hint: "Requested for a group", onPress: () => navigation.navigate("MyGroupStays") },
-    { Icon: CarFront, label: "Rides", value: String(counts.rides), hint: counts.rides === 1 ? "Ride booked" : "Rides booked", onPress: () => navigation.navigate("MyRides") },
-    { Icon: SlidersHorizontal, label: "Welcome preferences", value: wp.saved ? "Set" : "Not set", hint: wp.saved ? (wp.shareWithProperty ? "Shared with your stay" : "Private to you") : "Optional", onPress: () => navigation.navigate("KaribuStory", { focus: "preferences" }) }
-  ];
+  const toWelcome = () => navigation.navigate("KaribuStory", { focus: "preferences" });
+  const held = { stays: counts.stays, rides: counts.rides, tours: counts.tours ?? 0, groupStays: counts.groupStays ?? 0 };
 
   return (
     <SafeScreen contentStyle={styles.screen}>
@@ -150,132 +146,80 @@ export function PrivacyDataScreen({ navigation }: Props) {
         <ScreenHeader title="Privacy and your data" subtitle={`With NoLSAF since ${memberSince}`} onBack={() => navigation.goBack()} />
 
         <View style={styles.section}>
-          <AppText variant="titleSm" weight="extraBold" style={styles.sectionTitle}>What your account holds</AppText>
-          <View style={styles.grid}>
-            {holdings.map(({ Icon, label, value, hint, warn, onPress }) => (
-              <Pressable key={label} accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.holding, pressed && styles.pressed]}>
-                <View style={styles.holdingTop}>
-                  <View style={styles.darkTile}><Icon color={colors.brand[200]} size={15} /></View>
-                  <ChevronRight color={colors.softText} size={15} />
-                </View>
-                <AppText variant="caption" tone="soft">{label}</AppText>
-                <AppText variant="titleSm" weight="extraBold">{value}</AppText>
-                <AppText variant="caption" weight={warn ? "bold" : "regular"} tone={warn ? "warning" : "soft"} numberOfLines={1}>{hint}</AppText>
-              </Pressable>
-            ))}
-          </View>
+          <AppText accessibilityRole="header" variant="titleSm" weight="bold">What we keep for you</AppText>
+          <TravelRoad counts={held} onOpen={(key) => navigation.navigate(({ stays: "MyBookings", rides: "MyRides", tours: "MyTours", groupStays: "MyGroupStays" } as const)[key])} more={[
+            { Icon: UserRound, title: "Profile", value: profileMissing.length ? "Add" : "Done", onPress: () => navigation.navigate("ProfileCompletion") },
+            { Icon: Coffee, title: "Welcome", value: wp.saved ? "Set" : "Add", onPress: toWelcome }
+          ]} />
         </View>
 
         <View style={styles.section}>
           <View style={styles.titleRow}>
-            <AppText variant="titleSm" weight="extraBold" style={styles.sectionTitle}>Your choices</AppText>
-            {status ? <AppText variant="caption" weight="bold" tone={status.ok ? "success" : "danger"}>{status.text}</AppText> : null}
+            <AppText accessibilityRole="header" variant="titleSm" weight="bold">You decide</AppText>
+            {status ? <AppText accessibilityLiveRegion="polite" variant="label" weight="bold" tone={status.ok ? "success" : "danger"}>{status.text}</AppText> : null}
           </View>
-          <View style={styles.card}>
-            <View style={styles.choice}>
-              <View style={styles.choiceTop}>
-                <View style={styles.darkTile}><SlidersHorizontal color={colors.brand[200]} size={15} /></View>
+          <View style={styles.panel}>
+            <View style={styles.pad}>
+              <View style={styles.line}>
                 <View style={styles.flex}>
-                  <AppText variant="bodySmall" weight="extraBold">Share welcome preferences with the property</AppText>
-                  <AppText variant="caption" tone="soft">Staff at the place you are staying see them during your stay only. Off means they see nothing.</AppText>
+                  <AppText variant="bodySmall" weight="bold">Share my welcome preferences</AppText>
+                  <AppText variant="label" tone="muted">{wp.shareWithProperty ? "The place sees them during your stay only" : "The place sees nothing"}</AppText>
                 </View>
-                <Switch value={wp.shareWithProperty} disabled={sharing} onValueChange={(v) => void setShare(v)} trackColor={{ true: colors.primary, false: colors.border }} />
+                <Switch accessibilityLabel="Share my welcome preferences" value={wp.shareWithProperty} disabled={sharing} onValueChange={(v) => void setShare(v)} thumbColor={colors.white} trackColor={{ true: colors.primary, false: "#b6c5c0" }} />
               </View>
               {wp.saved && sharedItems.length > 0 ? (
-                <View style={styles.sharedRow}>
-                  <AppText variant="caption" weight="bold" tone="soft">{wp.shareWithProperty ? "They see:" : "Would share:"}</AppText>
-                  {sharedItems.map((item) => (
-                    <View key={item} style={styles.pill}><AppText variant="caption" weight="semiBold">{item}</AppText></View>
-                  ))}
-                  <Pressable accessibilityRole="button" onPress={() => navigation.navigate("KaribuStory", { focus: "preferences" })} hitSlop={6}>
-                    <AppText variant="caption" weight="extraBold" tone="primary">Edit</AppText>
-                  </Pressable>
-                </View>
-              ) : (
-                <Pressable accessibilityRole="button" onPress={() => navigation.navigate("KaribuStory", { focus: "preferences" })} style={styles.sharedRow} hitSlop={6}>
-                  <AppText variant="caption" tone="soft">Nothing to share yet.</AppText>
-                  <AppText variant="caption" weight="extraBold" tone="primary">Add your preferences</AppText>
-                </Pressable>
-              )}
-            </View>
-
-            <View style={[styles.choice, styles.divider]}>
-              <View style={styles.choiceTop}>
-                <View style={styles.darkTile}><Download color={colors.brand[200]} size={15} /></View>
-                <View style={styles.flex}>
-                  <AppText variant="bodySmall" weight="extraBold">Download a copy of your data</AppText>
-                  <AppText variant="caption" tone="soft">
-                    Your profile and up to 1,000 recent records in each category: stays, tours, group stays, rides, cancellations, reviews, saved stays,
-                    trip estimates, notification choices, and Karibu preferences and welcomes. As a readable PDF or a machine-readable JSON file.
-                  </AppText>
-                </View>
-              </View>
-              {summary.exportLocked ? (
-                <View style={styles.lockedBox}>
-                  <AlertTriangle color={colors.danger} size={15} />
-                  <AppText variant="caption" weight="semiBold" style={styles.lockedText}>
-                    Data downloads are locked on your account after too many wrong codes. Contact support@nolsaf.com and we will unlock them once we confirm it is you.
-                  </AppText>
+                <View style={[styles.tags, !wp.shareWithProperty && styles.tagsOff]}>
+                  {sharedItems.map((item) => <View key={item} style={styles.tag}><AppText variant="label" weight="medium">{item}</AppText></View>)}
                 </View>
               ) : null}
-              <AppText variant="caption" tone="soft">
-                {summary.lastExportAt ? `Last downloaded ${when(summary.lastExportAt)}` : "Never downloaded"}
-              </AppText>
-              <AppButton
-                title="Request my data"
-                variant="secondary"
-                disabled={Boolean(summary.exportLocked)}
-                onPress={() => setRequesting(true)}
-                icon={<LockKeyhole color={colors.primary} size={16} />}
-              />
+              <Pressable accessibilityRole="button" onPress={toWelcome} style={styles.go}>
+                <AppText variant="label" weight="bold" tone="primary">{wp.saved && sharedItems.length > 0 ? "Change them" : "Add your preferences"}</AppText><ChevronRight color={colors.primary} size={16} />
+              </Pressable>
+            </View>
+            <View style={[styles.pad, styles.ruled]}>
+              <View style={styles.line}>
+                <View style={styles.flex}>
+                  <AppText variant="bodySmall" weight="bold">Get a copy of your data</AppText>
+                  <AppText variant="label" tone="muted">{summary.lastExportAt ? `Last: ${when(summary.lastExportAt)}` : "Everything above, in one file"}</AppText>
+                </View>
+                {summary.exportLocked ? <LockKeyhole color={colors.danger} size={20} /> : (
+                  <Pressable accessibilityRole="button" accessibilityLabel="Get a copy of my data" hitSlop={6} onPress={() => setRequesting(true)} style={({ pressed }) => [styles.get, pressed && styles.pressed]}>
+                    <Download color={colors.white} size={16} /><AppText variant="label" weight="bold" tone="inverse">Get it</AppText>
+                  </Pressable>
+                )}
+              </View>
+              {summary.exportLocked ? <AppText variant="label" weight="semiBold" tone="danger">Locked after too many wrong codes. Write to support@nolsaf.com and we unlock it once we know it is you.</AppText> : null}
             </View>
           </View>
         </View>
 
         <View style={styles.section}>
-          <AppText variant="titleSm" weight="extraBold" style={styles.sectionTitle}>Who sees what</AppText>
-          <View style={styles.card}>
-            <View style={[styles.tableRow, styles.tableHead]}>
-              <AppText variant="caption" weight="bold" tone="soft" style={styles.tableWhat}> </AppText>
-              {["You", "NoLSAF", "Property", "Ads"].map((h) => (
-                <AppText key={h} variant="caption" weight="bold" tone="soft" style={styles.tableCell}>{h}</AppText>
+          <AppText accessibilityRole="header" variant="titleSm" weight="bold">Who else sees it</AppText>
+          <View style={styles.panel}>
+            <View style={styles.seen}>
+              <View pointerEvents="none" style={styles.thread} />
+              {SEEN.map(({ Icon, what, who, none }) => (
+                <View key={what} accessible style={styles.sight}>
+                  <View style={[styles.eye, none && styles.eyeNone]}><Icon color={none ? colors.danger : colors.primary} size={17} /></View>
+                  <AppText variant="label" weight="semiBold" style={styles.flex}>{what}</AppText>
+                  <AppText variant="label" weight={none ? "bold" : "regular"} tone={none ? "danger" : "muted"} style={styles.who}>{who}</AppText>
+                </View>
               ))}
             </View>
-            {ACCESS.map((row) => (
-              <View key={row.what} style={[styles.tableRow, styles.divider]}>
-                <AppText variant="caption" weight="semiBold" style={styles.tableWhat}>{row.what}</AppText>
-                <View style={styles.tableCell}><Check color={colors.success} size={15} strokeWidth={3} /></View>
-                <View style={styles.tableCell}><Check color={colors.success} size={15} strokeWidth={3} /></View>
-                <AppText variant="caption" weight="bold" tone="warning" style={styles.tableCell}>{row.property}</AppText>
-                <View style={styles.tableCell}><X color={colors.danger} size={15} strokeWidth={3} /></View>
-              </View>
-            ))}
-            <Pressable accessibilityRole="button" onPress={() => navigation.navigate("AccountResources", { mode: "policies" })} style={[styles.policyLink, styles.divider]}>
-              <FileText color={colors.primary} size={14} />
-              <AppText variant="caption" weight="extraBold" tone="primary">Read the privacy policy</AppText>
-              <AppText variant="caption" tone="soft" style={styles.flex}> · Your data is never sold.</AppText>
+            <Pressable accessibilityRole="button" onPress={() => navigation.navigate("Policy", { policy: "privacy" })} style={({ pressed }) => [styles.policy, styles.ruled, pressed && styles.pressed]}>
+              <ShieldCheck color={colors.primary} size={18} /><AppText variant="label" weight="bold" tone="primary" style={styles.flex}>Your data is never sold</AppText><ChevronRight color={colors.primary} size={17} />
             </Pressable>
           </View>
         </View>
 
-        <View style={[styles.card, styles.dangerCard]}>
-          <View style={styles.choiceTop}>
-            <View style={styles.dangerTile}><Trash2 color={colors.danger} size={15} /></View>
-            <View style={styles.flex}>
-              <AppText variant="bodySmall" weight="extraBold">Delete your account</AppText>
-              <AppText variant="caption" tone="soft">Closes your account and removes your personal data. Receipts and records we must keep by law are retained as the policy explains.</AppText>
-            </View>
+        <Pressable accessibilityRole="button" onPress={() => navigation.navigate("AccountPreferences")} style={({ pressed }) => [styles.panel, styles.leave, pressed && styles.pressed]}>
+          <Trash2 color={colors.danger} size={19} />
+          <View style={styles.flex}>
+            <AppText variant="bodySmall" weight="bold" tone="danger">Delete my account</AppText>
+            <AppText variant="label" tone={counts.upcomingStays > 0 ? "warning" : "muted"}>{counts.upcomingStays > 0 ? `You have ${counts.upcomingStays} upcoming ${counts.upcomingStays === 1 ? "stay. Finish or cancel it" : "stays. Finish or cancel them"} first.` : "Only receipts the law asks for stay"}</AppText>
           </View>
-          {counts.upcomingStays > 0 ? (
-            <View style={styles.warnBox}>
-              <AlertTriangle color={colors.warning} size={14} />
-              <AppText variant="caption" weight="semiBold" tone="warning" style={styles.flex}>
-                You have {counts.upcomingStays} upcoming {counts.upcomingStays === 1 ? "stay" : "stays"}. Finish or cancel {counts.upcomingStays === 1 ? "it" : "them"} first.
-              </AppText>
-            </View>
-          ) : null}
-          <AppButton title="See how" variant="ghost" onPress={() => navigation.navigate("AccountPreferences")} />
-        </View>
+          <ChevronRight color={colors.danger} size={18} />
+        </Pressable>
       </View>
 
       {requesting && token ? (
@@ -665,28 +609,27 @@ const styles = StyleSheet.create({
   centerText: { textAlign: "center" },
   pressed: { opacity: 0.85 },
   section: { gap: spacing[3] },
-  sectionTitle: { paddingHorizontal: 2 },
   titleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing[2] },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
-  holding: { flexGrow: 1, flexBasis: "46%", minWidth: 140, gap: 2, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, padding: spacing[3], ...shadows.card },
-  holdingTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: spacing[2] },
   darkTile: { width: 34, height: 34, borderRadius: radius.md, alignItems: "center", justifyContent: "center", backgroundColor: colors.primaryDeep },
-  card: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, overflow: "hidden", ...shadows.card },
-  divider: { borderTopWidth: 1, borderTopColor: colors.border },
-  choice: { gap: spacing[3], padding: spacing[4] },
-  choiceTop: { flexDirection: "row", alignItems: "flex-start", gap: spacing[3] },
-  sharedRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing[2], paddingLeft: 46 },
-  pill: { borderRadius: radius.full, borderWidth: 1, borderColor: colors.border, paddingHorizontal: spacing[2], paddingVertical: 2 },
+  panel: { overflow: "hidden", borderRadius: radius.md, borderWidth: 1, borderColor: "#c6ddd5", backgroundColor: colors.white },
+  ruled: { borderTopWidth: 1, borderColor: "#dfebe7" },
+  pad: { gap: spacing[2], padding: spacing[4] },
+  line: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  tags: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 },
+  tagsOff: { opacity: 0.45 },
+  tag: { borderRadius: radius.sm, paddingHorizontal: 9, paddingVertical: 4, backgroundColor: "#e6f3ee" },
+  go: { alignSelf: "flex-start", minHeight: 34, flexDirection: "row", alignItems: "center", gap: 3 },
+  get: { minHeight: 40, flexDirection: "row", alignItems: "center", gap: 7, borderRadius: radius.full, paddingHorizontal: spacing[4], backgroundColor: colors.primary },
+  seen: { paddingHorizontal: spacing[4], paddingVertical: spacing[3] },
+  thread: { position: "absolute", left: spacing[4] + 16, top: 36, bottom: 36, width: 2, backgroundColor: "#a9cfc3" },
+  sight: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  eye: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "#a9cfc3", backgroundColor: "#eef8f5" },
+  eyeNone: { borderColor: "#f0c4c0", backgroundColor: "#fef4f3" },
+  who: { maxWidth: "48%", textAlign: "right" },
+  policy: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: spacing[3], paddingHorizontal: spacing[4] },
+  leave: { flexDirection: "row", alignItems: "center", gap: spacing[3], borderColor: "#f6d3d0", padding: spacing[4] },
   lockedBox: { flexDirection: "row", alignItems: "flex-start", gap: spacing[2], borderRadius: radius.md, borderWidth: 1, borderColor: "#fecaca", backgroundColor: "#fef2f2", padding: spacing[3] },
   lockedText: { flex: 1, color: "#991b1b" },
-  tableRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: spacing[3], paddingVertical: spacing[3] },
-  tableHead: { paddingVertical: spacing[2] },
-  tableWhat: { flex: 1.6, minWidth: 0 },
-  tableCell: { flex: 1, alignItems: "center", textAlign: "center" },
-  policyLink: { flexDirection: "row", alignItems: "center", gap: 6, padding: spacing[3] },
-  dangerCard: { gap: spacing[3], padding: spacing[4], borderColor: "#fecaca" },
-  dangerTile: { width: 34, height: 34, borderRadius: radius.md, alignItems: "center", justifyContent: "center", backgroundColor: "#fef2f2" },
-  warnBox: { flexDirection: "row", alignItems: "flex-start", gap: spacing[2], borderRadius: radius.md, backgroundColor: "#fffbeb", padding: spacing[3] },
   overlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(2,12,10,0.58)" },
   sheet: { gap: spacing[4], borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, backgroundColor: colors.white, padding: spacing[5], maxHeight: "90%", ...shadows.sheet },
   sheetHead: { flexDirection: "row", alignItems: "center", gap: spacing[3] },

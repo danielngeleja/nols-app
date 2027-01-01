@@ -7,11 +7,10 @@
  *
  *   1. Top       photos in their own rounded card (swipe, story bars, slow drift), then logo and name
  *   2. Trust     a trust line: up to four facts NoLSAF checked, as stops on one line
- *   3. Feel      the kinds of experiences they run, as slim chips in two sliding rows
- *   4. Trips     slim trip rows: day tile, title, sliding route line, included icons, price
+ *   3. Feel      the kinds of experiences they run, each with its icon
+ *   4. Trips     one landscape; the car drives from trip to trip, with the prices as tabs under it
  *   5. Story     about (justified, folds behind a chevron) and the crew, as photos
- *   6. Facts     offer, places, fleet, specialties: one FactPanel (split bar, then a row per group)
- *                (header with count, named groups, two column grid, one chevron to unfold)
+ *   6. Facts     offer, places, fleet, specialties: plain rows, no boxes
  *
  * A sticky bar keeps the lowest price and a way to the trips in reach the whole time.
  * Every remote photo goes through RemoteImage, so a broken upload never shows an empty box.
@@ -26,7 +25,6 @@ import {
   Building2,
   Car,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock3,
@@ -40,7 +38,6 @@ import {
   Lock,
   MapPin,
   Mountain,
-  Package,
   ShieldCheck,
   Smartphone,
   Star,
@@ -48,7 +45,7 @@ import {
   Users,
   Waves
 } from "lucide-react-native";
-import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   Animated,
@@ -64,6 +61,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { LoadProblem, PageLoading, AppText, PhotoScrim, RemoteImage, SafeScreen } from "../components";
 import { PhotoTour } from "../components/PhotoTour";
+import { type TripChoice, TripDrive } from "../components/TripDrive";
 import { packedOf, tripLength } from "../components/tripInsights";
 import { RootStackParamList } from "../navigation/types";
 import {
@@ -75,6 +73,7 @@ import {
   tidyPlace,
   tidyTourTitle
 } from "../tours";
+import { tripScene } from "../tours/tripScene";
 import { colors, radius, shadows, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "TourOperator">;
@@ -306,7 +305,7 @@ export function TourOperatorScreen({ route, navigation }: Props) {
     { icon: BadgeCheck, strong: "Verified", soft: "by NoLSAF", tone: "primary" }
   ];
   if (rated) credentials.push({ icon: Star, strong: (operator.averageRating as number).toFixed(1), soft: `${operator.totalRatings} ${operator.totalRatings === 1 ? "review" : "reviews"}`, tone: "gold" });
-  if (operator.registeredParks.length) credentials.push({ icon: ShieldCheck, strong: String(operator.registeredParks.length), soft: operator.registeredParks.length === 1 ? "park permit" : "park permits" });
+  if (operator.registeredParks.length) credentials.push({ icon: ShieldCheck, strong: String(operator.registeredParks.length), soft: operator.registeredParks.length === 1 ? "permit" : "permits" });
   if (operator.completedTrips > 0) credentials.push({ icon: Compass, strong: String(operator.completedTrips), soft: "trips done" });
   if (operator.teamSize != null && operator.teamSize > 0) credentials.push({ icon: Users, strong: String(operator.teamSize), soft: "on the team" });
   if (operator.yearsInOperation != null && operator.yearsInOperation > 0) credentials.push({ icon: Clock3, strong: `${operator.yearsInOperation}+`, soft: operator.yearsInOperation === 1 ? "year running" : "years running" });
@@ -453,29 +452,18 @@ export function TourOperatorScreen({ route, navigation }: Props) {
           </View>
 
           {/* 2. Trust line: what NoLSAF checked, as stops on one line */}
-          <View style={styles.trust}>
-            <View style={styles.trustHead}>
-              <ShieldCheck color={colors.primary} size={14} />
-              <AppText variant="caption" weight="bold" tone="muted" style={styles.flex}>
-                Why you can trust them
-              </AppText>
-              <View style={styles.trustTag}>
-                <AppText variant="caption" weight="semiBold" tone="primary">
-                  Checked by NoLSAF
-                </AppText>
-              </View>
-            </View>
+          <View>
             <View style={styles.trustLine}>
               {trustNodes.length > 1 ? <View style={[styles.trustTrack, { left: `${50 / trustNodes.length}%`, right: `${50 / trustNodes.length}%` }]} /> : null}
               {trustNodes.map((c, i) => (
                 <View key={`${c.strong}-${c.soft}`} style={styles.trustNode}>
                   <View style={[styles.trustDot, i === 0 && styles.trustDotOn]}>
-                    <c.icon color={i === 0 ? colors.white : colors.primary} size={15} />
+                    <c.icon color={i === 0 ? colors.white : colors.primary} size={16} />
                   </View>
-                  <AppText variant="bodySmall" weight="bold" numberOfLines={1} style={styles.trustValue}>
+                  <AppText variant="body" weight="bold" numberOfLines={1} style={styles.trustValue}>
                     {c.strong}
                   </AppText>
-                  <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.trustLabel}>
+                  <AppText variant="label" tone="muted" numberOfLines={1} style={styles.trustLabel}>
                     {c.soft}
                   </AppText>
                 </View>
@@ -485,48 +473,28 @@ export function TourOperatorScreen({ route, navigation }: Props) {
         </View>
 
         <View style={styles.sheet} onLayout={(e) => setSheetY(e.nativeEvent.layout.y)}>
-          {/* 3. Feel: every kind they run, two rows that slide */}
+          {/* 3. Feel: every kind they run; the one most trips belong to stands out */}
           {operator.tourismTypes.length ? (
-            <View style={styles.section}>
-              <SectionHead title="Experiences" meta={`${operator.tourismTypes.length} ${operator.tourismTypes.length === 1 ? "kind" : "kinds"}`} />
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={styles.rail}>
-                <View style={styles.expGrid}>
-                  {[0, 1].map((row) => (
-                    <View key={row} style={styles.expRow}>
-                      {operator.tourismTypes
-                        .filter((_, i) => (operator.tourismTypes.length > 3 ? i % 2 === row : row === 0))
-                        .map((t) => {
-                          const TIcon = categoryIcon(t);
-                          const top = t === topExperience;
-                          return (
-                            <View key={t} style={[styles.expChip, top && styles.expChipTop]}>
-                              <View style={[styles.expIcon, top && styles.expIconTop]}>
-                                <TIcon color={top ? colors.white : colors.primary} size={13} />
-                              </View>
-                              <AppText variant="caption" weight="semiBold" numberOfLines={1}>
-                                {t.replace(/\s*&\s*/g, " and ")}
-                              </AppText>
-                              {top ? (
-                                <AppText variant="caption" weight="semiBold" tone="primary">
-                                  Most trips
-                                </AppText>
-                              ) : null}
-                            </View>
-                          );
-                        })}
+            <View style={[styles.band, styles.section]}>
+              <SectionHead title="Experiences" />
+              <View style={styles.expGrid}>
+                {operator.tourismTypes.map((t) => {
+                  const TIcon = categoryIcon(t), top = t === topExperience;
+                  return (
+                    <View key={t} accessible accessibilityLabel={top ? `${t}, most of their trips` : t} style={styles.expItem}>
+                      <TIcon color={colors.primary} size={19} strokeWidth={top ? 2.5 : 1.9} />
+                      <AppText variant="bodySmall" weight={top ? "bold" : "medium"} tone={top ? "primary" : "default"} style={styles.flex}>{t.replace(/\s*&\s*/g, " and ")}</AppText>
                     </View>
-                  ))}
-                </View>
-              </ScrollView>
+                  );
+                })}
+              </View>
             </View>
           ) : null}
 
           {/* 4. Trips */}
-          <View style={styles.section} onLayout={(e) => setTripsY(e.nativeEvent.layout.y)}>
-            <SectionHead title="Choose your trip" meta={`${operator.packageCount} ${operator.packageCount === 1 ? "trip" : "trips"}`} />
-            {operator.packages.map((pkg, index) => (
-              <TripCard key={`${String(pkg.id ?? index)}-${pkg.title}`} pkg={pkg} badge={badges.get(pkg)} onPress={() => openPackage(pkg)} />
-            ))}
+          <View style={[styles.band, styles.section]} onLayout={(e) => setTripsY(e.nativeEvent.layout.y)}>
+            <SectionHead title="Choose your trip" meta="Price per person" />
+            <TripDrive trips={operator.packages.map((pkg) => tripChoice(pkg, badges.get(pkg)))} onOpen={(index) => openPackage(operator.packages[index])} />
             <View style={styles.payLine}>
               <View style={styles.payIcons}>
                 <Smartphone color={colors.primary} size={15} />
@@ -543,7 +511,7 @@ export function TourOperatorScreen({ route, navigation }: Props) {
           {/* 5. People */}
           {/* 5. Story */}
           {about ? (
-            <View style={styles.section}>
+            <View style={[styles.band, styles.section]}>
               <SectionHead title={`About ${name}`} />
               <Pressable disabled={!longAbout} onPress={toggleAbout} accessibilityHint={longAbout ? "Shows the full story" : undefined}>
                 <AppText variant="bodySmall" tone="muted" style={styles.aboutText} numberOfLines={aboutOpen || !longAbout ? undefined : 5}>
@@ -567,7 +535,7 @@ export function TourOperatorScreen({ route, navigation }: Props) {
           ) : null}
 
           {crew.length ? (
-            <View style={styles.section}>
+            <View style={[styles.band, styles.section]}>
               <SectionHead title="Meet the crew" meta={operator.teamSize ? `${operator.teamSize} people` : undefined} />
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={styles.rail}>
                 {crew.map((uri, i) => (
@@ -581,15 +549,15 @@ export function TourOperatorScreen({ route, navigation }: Props) {
 
           {/* 6. What is covered, where, and with what: one panel pattern so the page reads as a set */}
           {offerGroups.length ? (
-            <FactPanel icon={Package} title="What they offer" summary={`${offerCount} ${offerCount === 1 ? "service" : "services"}`} groups={offerGroups} />
+            <View style={styles.band}><OfferList count={offerCount} groups={offerGroups} /></View>
           ) : null}
 
           {parks.length || regions.length ? (
-            <RouteLine parks={parks} regions={regions} />
+            <View style={styles.band}><RouteLine parks={parks} regions={regions} /></View>
           ) : null}
 
           {hasFleet ? (
-            <View style={styles.section}>
+            <View style={[styles.band, styles.section]}>
               {operator.vehiclePhotos.length ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={styles.rail}>
                   {operator.vehiclePhotos.map((uri, i) => (
@@ -606,7 +574,7 @@ export function TourOperatorScreen({ route, navigation }: Props) {
           ) : null}
 
           {operator.specializations.length ? (
-            <KnownFor items={operator.specializations} />
+            <View style={styles.band}><KnownFor items={operator.specializations} /></View>
           ) : null}
         </View>
       </Animated.ScrollView>
@@ -634,7 +602,7 @@ export function TourOperatorScreen({ route, navigation }: Props) {
         </View>
         <Pressable
           accessibilityRole="button"
-          onPress={() => pageRef.current?.scrollTo({ y: Math.max(0, sheetY + tripsY - spacing[3]), animated: true })}
+          onPress={() => pageRef.current?.scrollTo({ y: Math.max(0, sheetY + tripsY), animated: true })}
           style={({ pressed }) => [styles.ctaBtn, pressed && styles.pressed]}
         >
           <AppText variant="bodySmall" weight="extraBold" tone="inverse">
@@ -668,164 +636,38 @@ export function TourOperatorScreen({ route, navigation }: Props) {
 /*   is it worth it, is it for us                                      */
 /* ------------------------------------------------------------------ */
 
-type TripBadge = { label: string; icon: Icon };
+
 
 /**
  * One honest label per card when an operator has two or more trips, so choosing between them
  * takes a glance instead of a careful read. A label is only given to a clear winner.
  */
-function tripBadges(packages: DiscoveryPackage[]): Map<DiscoveryPackage, TripBadge> {
-  const out = new Map<DiscoveryPackage, TripBadge>();
+function tripBadges(packages: DiscoveryPackage[]): Map<DiscoveryPackage, string> {
+  const out = new Map<DiscoveryPackage, string>();
   if (packages.length < 2) return out;
-  const award = (label: string, icon: Icon, score: (p: DiscoveryPackage) => number | null, lowWins: boolean) => {
+  const award = (label: string, score: (p: DiscoveryPackage) => number | null, lowWins: boolean) => {
     const scored = packages.map((p) => ({ p, s: score(p) })).filter((x): x is { p: DiscoveryPackage; s: number } => x.s != null);
     if (scored.length < 2) return;
     const best = lowWins ? Math.min(...scored.map((x) => x.s)) : Math.max(...scored.map((x) => x.s));
     const winners = scored.filter((x) => x.s === best);
     if (winners.length !== 1 || out.has(winners[0].p)) return;
-    out.set(winners[0].p, { label, icon });
+    out.set(winners[0].p, label);
   };
-  award("Lowest price", Tag, (p) => p.pricePerPerson, true);
-  award("Most parks", Binoculars, (p) => routeStops(p.destination || "").length || null, false);
-  award("Shortest", Clock3, (p) => tripLength(p).days, true);
-  award("Longest", Compass, (p) => tripLength(p).days, false);
+  award("Lowest price", (p) => p.pricePerPerson, true);
+  award("Most parks", (p) => routeStops(p.destination || "").length || null, false);
+  award("Shortest", (p) => tripLength(p).days, true);
+  award("Longest", (p) => tripLength(p).days, false);
   return out;
 }
 
-const ICONS_SHOWN = 4;
-
-/**
- * A slim row, not a photo poster: the length on a solid tile, the name, the route as a line of
- * stops (it slides sideways when the stops do not fit), what is included as icons, and the price.
- * Enough to compare trips at a glance; the day by day plan is behind the tap.
- */
-function TripCard({ pkg, badge, onPress }: { pkg: DiscoveryPackage; badge?: TripBadge; onPress: () => void }) {
-  const scale = useRef(new Animated.Value(1)).current;
-  const press = (to: number) => Animated.spring(scale, { toValue: to, useNativeDriver: true, speed: 30, bounciness: to < 1 ? 0 : 6 }).start();
-  const Cat = categoryIcon(pkg.category || "");
-  const title = tidyTourTitle(pkg.title);
-  const duration = tidyDuration(pkg.duration);
-  const { days, nights } = tripLength(pkg);
-  const stops = routeStops(pkg.destination || "");
-  const packed = packedOf(pkg);
-  const shownIcons = packed.chips.slice(0, ICONS_SHOWN);
-  const moreCount = packed.chips.length - shownIcons.length + Math.max(0, packed.others);
-  const price = formatTourPrice(pkg.pricePerPerson, pkg.currency);
-  const planDays = pkg.itinerary.length;
-  const BadgeIcon = badge?.icon;
-
-  return (
-    <Animated.View style={{ transform: [{ scale }] }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={[title, duration, price ? `from ${price} per person` : null, badge?.label].filter(Boolean).join(", ")}
-        onPress={onPress}
-        onPressIn={() => press(0.98)}
-        onPressOut={() => press(1)}
-        style={styles.trip}
-      >
-        <View style={styles.tripHead}>
-          <View style={styles.dayTile}>
-            {days ? (
-              <>
-                <AppText variant="titleSm" weight="extraBold" tone="inverse" style={styles.dayNum}>
-                  {days}
-                </AppText>
-                <AppText variant="caption" tone="inverse" style={styles.dayWord}>
-                  {days === 1 ? "day" : "days"}
-                </AppText>
-                {nights ? (
-                  <AppText variant="caption" tone="inverse" style={styles.nightWord}>
-                    {nights} {nights === 1 ? "night" : "nights"}
-                  </AppText>
-                ) : null}
-              </>
-            ) : (
-              <Cat color={colors.white} size={20} />
-            )}
-          </View>
-          <View style={styles.flex}>
-            {badge && BadgeIcon ? (
-              <View style={styles.tripBadge}>
-                <BadgeIcon color={colors.primary} size={11} strokeWidth={2.4} />
-                <AppText variant="caption" weight="bold" tone="primary">
-                  {badge.label}
-                </AppText>
-              </View>
-            ) : null}
-            <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
-              {title}
-            </AppText>
-            {!days && duration ? (
-              <AppText variant="caption" tone="soft" numberOfLines={1}>
-                {duration}
-              </AppText>
-            ) : null}
-          </View>
-        </View>
-
-        {stops.length > 1 ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.route} style={styles.routeScroll}>
-            {stops.map((stop, i) => (
-              <View key={`${stop}-${i}`} style={[styles.routeLeg, i === stops.length - 1 && styles.routeLegLast]}>
-                <View style={styles.routeTrack}>
-                  <View style={[styles.routeDot, (i === 0 || i === stops.length - 1) && styles.routeDotEnd]} />
-                  {i < stops.length - 1 ? <View style={styles.routeLine} /> : null}
-                </View>
-                <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.routeName}>
-                  {stop}
-                </AppText>
-              </View>
-            ))}
-          </ScrollView>
-        ) : null}
-
-        {shownIcons.length ? (
-          <View style={styles.packed}>
-            {shownIcons.map((chip) => {
-              const ChipIcon = chip.icon;
-              return (
-                <View key={chip.key} style={styles.packedIcon} accessibilityLabel={chip.label}>
-                  <ChipIcon color={colors.primary} size={13} />
-                </View>
-              );
-            })}
-            <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.shrink}>
-              {moreCount > 0 ? `+${moreCount} more included` : shownIcons.map((c) => c.label).join(", ")}
-            </AppText>
-          </View>
-        ) : null}
-
-        <View style={styles.tripPrice}>
-          <View style={styles.flex}>
-            {price ? (
-              <>
-                <AppText variant="caption" tone="soft">
-                  From
-                </AppText>
-                <AppText variant="bodySmall" weight="extraBold" tone="primary" numberOfLines={1}>
-                  {price}
-                  <AppText variant="caption" tone="soft">
-                    {" "}/ person
-                  </AppText>
-                </AppText>
-              </>
-            ) : (
-              <AppText variant="bodySmall" weight="bold" tone="primary">
-                Price on request
-              </AppText>
-            )}
-          </View>
-          <View style={styles.tripDoor}>
-            <AppText variant="caption" weight="bold" tone="primary">
-              {planDays > 1 ? "See the days" : "See trip"}
-            </AppText>
-            <ChevronRight color={colors.primary} size={14} strokeWidth={2.4} />
-          </View>
-        </View>
-      </Pressable>
-    </Animated.View>
-  );
+/** One trip, in the words the chooser needs. The day by day plan is behind it. */
+function tripChoice(pkg: DiscoveryPackage, badge?: string): TripChoice {
+  const { days, nights } = tripLength(pkg), { chips, others } = packedOf(pkg);
+  const more = Math.max(0, chips.length - 3) + Math.max(0, others);
+  return {
+    title: tidyTourTitle(pkg.title), scene: tripScene(pkg), days, nights, length: tidyDuration(pkg.duration), price: formatTourPrice(pkg.pricePerPerson, pkg.currency), badge,
+    packed: [chips.slice(0, 3).map((chip) => chip.label).join(", "), more ? `+${more} more` : ""].filter(Boolean).join(" ")
+  };
 }
 
 function SectionHead({ title, meta }: { title: string; meta?: string }) {
@@ -885,15 +727,7 @@ function RouteLine({ parks, regions }: { parks: string[]; regions: string[] }) {
   if (!stops.length) return null;
   return (
     <View style={styles.panel}>
-      <View style={styles.panelHead}>
-        <MapPin color={colors.primary} size={16} strokeWidth={2.2} />
-        <AppText variant="body" weight="bold" numberOfLines={1} style={styles.flex}>
-          Where they take you
-        </AppText>
-        <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.panelSummary}>
-          {stops.length} {stops.length === 1 ? "area" : stops[0].name === "Places" ? "areas" : "circuits"}
-        </AppText>
-      </View>
+      <SectionHead title="Where they take you" meta={`${stops.length} ${stops.length === 1 ? "area" : stops[0].name === "Places" ? "areas" : "circuits"}`} />
 
       <View>
         {stops.map((stop, i) => {
@@ -955,77 +789,39 @@ function RouteLine({ parks, regions }: { parks: string[]; regions: string[] }) {
   );
 }
 
-/**
- * Fleet and equipment: each vehicle is a small card with divided cells (seats, how many, use),
- * then what comes on every trip as a ticked checklist.
- */
+/** The same kind of vehicle is said once, with how many there are and every way it is used. */
+function vehicleRows(fleet: DiscoveryOperator["fleet"]) {
+  const rows = new Map<string, { type: string; count: number; seats: Set<number>; words: Set<string> }>();
+  for (const { type, count, capacity, serviceMode, condition } of fleet) {
+    const key = type.trim().toLowerCase(), row = rows.get(key) ?? { type, count: 0, seats: new Set<number>(), words: new Set<string>() };
+    row.count += count ?? 1;
+    if (capacity) row.seats.add(capacity);
+    for (const word of [serviceMode, condition]) if (word?.trim()) row.words.add(word.trim());
+    rows.set(key, row);
+  }
+  return [...rows.values()].map(({ type, count, seats, words }) => {
+    const sizes = [...seats].sort((a, b) => a - b);
+    const about = [sizes.length ? `${sizes.join(" or ")} seats` : "", ...words].filter(Boolean).join(", ");
+    return { type, count, about: about.charAt(0).toUpperCase() + about.slice(1).toLowerCase() };
+  });
+}
+
+/** What they drive, then what comes on every trip. */
 function FleetPanel({ fleet, tools, fleetCount }: { fleet: DiscoveryOperator["fleet"]; tools: string[]; fleetCount: number }) {
   return (
-    <View style={styles.panel}>
-      <View style={styles.panelHead}>
-        <Car color={colors.primary} size={16} strokeWidth={2.2} />
-        <AppText variant="body" weight="bold" numberOfLines={1} style={styles.flex}>
-          Fleet and equipment
-        </AppText>
-        <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.panelSummary}>
-          {[fleetCount ? `${fleetCount} ${fleetCount === 1 ? "vehicle" : "vehicles"}` : null, tools.length ? `${tools.length} on board` : null].filter(Boolean).join(" · ")}
-        </AppText>
-      </View>
-
-      {fleet.map((v, i) => {
-        const cells = [
-          v.capacity ? { big: String(v.capacity), small: "seats" } : null,
-          v.count ? { big: String(v.count), small: "in fleet" } : null,
-          v.serviceMode ? { big: v.serviceMode, small: "use" } : null,
-          v.condition ? { big: v.condition, small: "condition" } : null
-        ]
-          .filter((c): c is { big: string; small: string } => Boolean(c))
-          .slice(0, 3);
-        return (
-          <View key={`${v.type}-${i}`} style={styles.vehicle}>
-            <View style={styles.vehicleTop}>
-              <View style={styles.vehicleIcon}>
-                <Car color={colors.white} size={16} strokeWidth={2.2} />
-              </View>
-              <AppText variant="bodySmall" weight="bold" numberOfLines={2} style={styles.flex}>
-                {v.type}
-              </AppText>
-            </View>
-            {cells.length ? (
-              <View style={styles.vehicleCells}>
-                {cells.map((c, ci) => (
-                  <View key={c.small} style={[styles.vehicleCell, ci > 0 && styles.vehicleCellSep]}>
-                    <AppText variant="bodySmall" weight="bold" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
-                      {c.big}
-                    </AppText>
-                    <AppText variant="caption" tone="soft" numberOfLines={1}>
-                      {c.small}
-                    </AppText>
-                  </View>
-                ))}
-              </View>
-            ) : null}
+    <View style={styles.section}>
+      <SectionHead title="Fleet and equipment" meta={fleetCount ? `${fleetCount} ${fleetCount === 1 ? "vehicle" : "vehicles"}` : undefined} />
+      {vehicleRows(fleet).map(({ type, count, about }) => (
+        <View key={type} accessible accessibilityLabel={`${count} ${type}. ${about}`} style={styles.vehicle}>
+          <Car color={colors.primary} size={24} strokeWidth={1.9} />
+          <View style={styles.flex}>
+            <AppText variant="bodySmall" weight="bold">{type}</AppText>
+            {about ? <AppText variant="label" tone="muted">{about}</AppText> : null}
           </View>
-        );
-      })}
-
-      {tools.length ? (
-        <View style={styles.boardWrap}>
-          <AppText variant="caption" weight="bold" tone="soft">
-            On board every trip
-          </AppText>
-          <View style={styles.board}>
-            {tools.map((t) => (
-              <View key={t} style={styles.boardItem}>
-                <CheckCircle2 color={colors.success} size={14} strokeWidth={2.2} />
-                <AppText variant="caption" weight="semiBold" numberOfLines={2} style={styles.shrink}>
-                  {t}
-                </AppText>
-              </View>
-            ))}
-          </View>
+          <AppText variant="titleSm" weight="extraBold" tone="primary">{count}</AppText>
         </View>
-      ) : null}
+      ))}
+      {tools.length ? <View style={styles.offers}><AppText variant="bodySmall" weight="bold">On board every trip</AppText><Ticks items={tools} /></View> : null}
     </View>
   );
 }
@@ -1041,7 +837,7 @@ function KnownFor({ items }: { items: string[] }) {
   if (!specialties.length) return null;
 
   return (
-    <View style={[styles.panel, styles.knownPanel]}>
+    <View style={styles.knownPanel}>
       <Pressable
         disabled={!hasMore}
         accessibilityRole={hasMore ? "button" : undefined}
@@ -1051,8 +847,7 @@ function KnownFor({ items }: { items: string[] }) {
         onPress={() => setExpanded((open) => !open)}
         style={({ pressed }) => [styles.knownHead, pressed && styles.knownHeadPressed]}
       >
-        <Star color={colors.primary} size={16} strokeWidth={2.2} />
-        <AppText variant="bodySmall" weight="bold" style={styles.flex}>Known for</AppText>
+        <AppText variant="titleSm" weight="bold" style={[styles.flex, styles.sectionTitle]}>Known for</AppText>
         <AppText variant="caption" tone="muted" style={styles.panelSummary}>{countLabel}</AppText>
         {hasMore ? <ChevronDown color={colors.primary} size={16} style={expanded ? styles.knownChevronOpen : undefined} /> : null}
       </Pressable>
@@ -1075,154 +870,49 @@ function KnownFor({ items }: { items: string[] }) {
   );
 }
 
-const CHIP_LIMIT = 8;
-const SPLIT_COLORS = [colors.primary, colors.brand[300], colors.brand[700], colors.brand[200], colors.brand[500]];
-
-/**
- * The one way this page lists facts: a white panel with what and how many, a thin bar that
- * shows how the groups split, then one slim row per group with a preview of what is inside.
- * Tap a row to open its items as chips; long groups end in a "+N more" chip.
- */
-function FactPanel({ icon: HeadIcon, title, summary, groups }: { icon: Icon; title: string; summary?: string; groups: FactGroup[] }) {
-  const [open, setOpen] = useState<Record<number, boolean>>({});
-  const [full, setFull] = useState<Record<number, boolean>>({});
-  const total = groups.reduce((n, g) => n + g.items.length, 0);
-  const split = groups.length > 1 && total > 0;
-  const colorOf = (g: FactGroup, i: number) => (g.title === "More" ? colors.border : SPLIT_COLORS[i % SPLIT_COLORS.length]);
-  const animate = () => LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+/** What they do for the traveller: one quiet row per group, opened with a touch. */
+function OfferList({ groups, count }: { groups: FactGroup[]; count: number }) {
+  const [open, setOpen] = useState<number | null>(null);
   const toggle = (i: number) => {
-    animate();
-    setOpen((o) => ({ ...o, [i]: !o[i] }));
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setOpen((now) => (now === i ? null : i));
   };
-  const showAll = (i: number) => {
-    animate();
-    setFull((f) => ({ ...f, [i]: true }));
-  };
-
-  const chips = (group: FactGroup, i: number) => {
-    const shown = full[i] ? group.items : group.items.slice(0, CHIP_LIMIT);
-    const rest = group.items.length - shown.length;
-    return (
-      <View style={styles.chipWrap}>
-        {shown.map((fact) => {
-          const FIcon = fact.icon;
+  return (
+    <View style={styles.offers}>
+      <SectionHead title="What they offer" meta={`${count} ${count === 1 ? "service" : "services"}`} />
+      <View>
+        {groups.map(({ title, icon: GIcon, items }, i) => {
+          const on = open === i;
           return (
-            <View key={fact.label} style={styles.factChip}>
-              {FIcon ? <FIcon color={group.tone === "success" ? colors.success : colors.primary} size={12} strokeWidth={2.2} /> : null}
-              <View style={styles.shrink}>
-                <AppText variant="caption" weight="semiBold" numberOfLines={2}>
-                  {fact.label}
-                </AppText>
-                {fact.sub ? (
-                  <AppText variant="caption" tone="soft" numberOfLines={2}>
-                    {fact.sub}
-                  </AppText>
-                ) : null}
-              </View>
+            <View key={title ?? i} style={i > 0 && styles.offerNext}>
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: on }} accessibilityLabel={`${title}, ${items.length}`} onPress={() => toggle(i)} style={({ pressed }) => [styles.offer, pressed && styles.pressed]}>
+                <GIcon color={colors.primary} size={20} />
+                <AppText variant="bodySmall" weight="bold" style={styles.flex}>{title}</AppText>
+                <AppText variant="bodySmall" weight="bold" tone="primary">{items.length}</AppText>
+                <View style={on && styles.turned}><ChevronDown color={colors.primary} size={18} /></View>
+              </Pressable>
+              {on ? <Ticks items={items.map((fact) => fact.label)} /> : null}
             </View>
           );
         })}
-        {rest > 0 ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Show ${rest} more`} onPress={() => showAll(i)} style={({ pressed }) => [styles.factChip, pressed && styles.pressed]} hitSlop={4}>
-            <AppText variant="caption" weight="bold" tone="primary">
-              +{rest} more
-            </AppText>
-          </Pressable>
-        ) : null}
       </View>
-    );
-  };
-
-  return (
-    <View style={styles.panel}>
-      <View style={styles.panelHead}>
-        <HeadIcon color={colors.primary} size={16} strokeWidth={2.2} />
-        <AppText variant="body" weight="bold" numberOfLines={1} style={styles.flex}>
-          {title}
-        </AppText>
-        {summary ? (
-          <AppText variant="caption" tone="soft" numberOfLines={1} style={styles.panelSummary}>
-            {summary}
-          </AppText>
-        ) : null}
-      </View>
-
-      {split ? (
-        <View style={styles.splitWrap}>
-          <View style={styles.splitBar}>
-            {groups.map((g, i) => (
-              <View key={g.title ?? i} style={{ flex: g.items.length, backgroundColor: colorOf(g, i) }} />
-            ))}
-          </View>
-          <View style={styles.legend}>
-            {groups.map((g, i) => (
-              <View key={g.title ?? i} style={styles.legendItem}>
-                <View style={[styles.legendSwatch, { backgroundColor: colorOf(g, i) }]} />
-                <AppText variant="caption" tone="soft">
-                  {g.title} {g.items.length}
-                </AppText>
-              </View>
-            ))}
-          </View>
-        </View>
-      ) : null}
-
-      {groups.length === 1 && !groups[0].title ? (
-        chips(groups[0], 0)
-      ) : (
-        <View>
-          {groups.map((group, i) => {
-            const GIcon = group.icon;
-            const isOpen = Boolean(open[i]);
-            const success = group.tone === "success";
-            return (
-              <View key={group.title ?? i} style={styles.groupRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: isOpen }}
-                  accessibilityLabel={`${group.title}, ${group.items.length}`}
-                  onPress={() => toggle(i)}
-                  style={({ pressed }) => [styles.groupHead, pressed && styles.pressed]}
-                >
-                  <View style={[styles.groupIcon, success && styles.groupIconSuccess]}>
-                    <GIcon color={success ? colors.success : colors.primary} size={15} strokeWidth={2.2} />
-                  </View>
-                  <View style={styles.flex}>
-                    <AppText variant="bodySmall" weight="bold" numberOfLines={1}>
-                      {group.title}
-                    </AppText>
-                    <AppText variant="caption" tone="soft" numberOfLines={1}>
-                      {group.items
-                        .slice(0, 3)
-                        .map((f) => f.label)
-                        .join(", ")}
-                    </AppText>
-                  </View>
-                  <View style={styles.groupCount}>
-                    <AppText variant="caption" weight="bold" tone="primary">
-                      {group.items.length}
-                    </AppText>
-                  </View>
-                  <View style={isOpen ? styles.chevronUp : null}>
-                    <ChevronDown color={colors.softText} size={16} />
-                  </View>
-                </Pressable>
-                {isOpen ? <View style={styles.groupBody}>{chips(group, i)}</View> : null}
-              </View>
-            );
-          })}
-        </View>
-      )}
     </View>
   );
+}
+
+/** Short names, two beside each other, each with a tick. */
+function Ticks({ items }: { items: string[] }) {
+  return <View style={styles.ticks}>{items.map((item) => <View key={item} style={styles.tick}><Check color={colors.primary} size={15} strokeWidth={2.8} style={styles.tickMark} /><AppText variant="label" style={styles.flex}>{item}</AppText></View>)}</View>;
 }
 
 /* ------------------------------------------------------------------ */
 /* Styles                                                              */
 /* ------------------------------------------------------------------ */
 
+const GAP = 10;
+
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.surface },
+  root: { flex: 1, backgroundColor: colors.white },
   flex: { flex: 1, minWidth: 0 },
   shrink: { flexShrink: 1, minWidth: 0 },
   center: { textAlign: "center" },
@@ -1242,7 +932,7 @@ const styles = StyleSheet.create({
   inlineRow: { flexDirection: "row", alignItems: "center", gap: 5, minWidth: 0 },
 
   // 1. Top: photo card, identity, trust line
-  head: { paddingHorizontal: spacing[4], paddingTop: spacing[1], gap: spacing[3] },
+  head: { paddingHorizontal: spacing[4], paddingTop: spacing[1], paddingBottom: spacing[5], gap: spacing[3] },
   photoCard: { borderRadius: radius.lg, overflow: "hidden", backgroundColor: colors.primaryDeep },
   heroFallback: { flex: 1, alignItems: "center", justifyContent: "center" },
   story: { position: "absolute", top: spacing[3], left: spacing[3], right: spacing[3], flexDirection: "row", gap: 4 },
@@ -1290,31 +980,10 @@ const styles = StyleSheet.create({
   heroName: { letterSpacing: -0.2 },
 
   // Trust line
-  trust: {
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingTop: spacing[3],
-    paddingBottom: spacing[3],
-    gap: spacing[3]
-  },
-  trustHead: { flexDirection: "row", alignItems: "center", gap: 6 },
-  trustTag: { borderRadius: radius.full, backgroundColor: colors.brand[50], paddingHorizontal: spacing[2], paddingVertical: 2 },
   trustLine: { flexDirection: "row" },
-  trustTrack: { position: "absolute", top: 16, height: 2, backgroundColor: colors.brand[200] },
+  trustTrack: { position: "absolute", top: 17, height: 2, backgroundColor: colors.brand[100] },
   trustNode: { flex: 1, minWidth: 0, alignItems: "center", paddingHorizontal: 2 },
-  trustDot: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.white,
-    borderWidth: 2,
-    borderColor: colors.primary
-  },
+  trustDot: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
   trustDotOn: { backgroundColor: colors.primary },
   trustValue: { marginTop: 6, textAlign: "center" },
   trustLabel: { textAlign: "center" },
@@ -1342,108 +1011,18 @@ const styles = StyleSheet.create({
   },
 
   // The rest of the page
-  sheet: {
-    paddingHorizontal: spacing[4],
-    paddingTop: spacing[5],
-    gap: spacing[6]
-  },
+  // Each part is its own white band from side to side; the gap between two is where one ends.
+  sheet: { paddingTop: GAP, gap: GAP, backgroundColor: "#e3edea" },
+  band: { paddingHorizontal: spacing[4], paddingVertical: spacing[5], backgroundColor: colors.white },
   bleed: { marginHorizontal: -spacing[4] },
   rail: { gap: spacing[2], paddingHorizontal: spacing[4] },
   section: { gap: spacing[3] },
   sectionHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: spacing[3] },
   sectionTitle: { letterSpacing: -0.3 },
 
-  // 3. Feel: chips in two sliding rows
-  expGrid: { gap: spacing[2] },
-  expRow: { flexDirection: "row", gap: spacing[2] },
-  expChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingLeft: 4,
-    paddingRight: spacing[3],
-    paddingVertical: 4
-  },
-  expChipTop: { borderColor: colors.primary, backgroundColor: colors.brand[50] },
-  expIcon: {
-    width: 24,
-    height: 24,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50]
-  },
-  expIconTop: { backgroundColor: colors.primary },
+  expGrid: { flexDirection: "row", flexWrap: "wrap", rowGap: spacing[3] },
+  expItem: { width: "50%", flexDirection: "row", alignItems: "center", gap: 9, paddingRight: spacing[2] },
 
-  // 4. Trips: slim rows, no photo
-  trip: {
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    padding: spacing[3],
-    gap: spacing[3]
-  },
-  tripHead: { flexDirection: "row", gap: spacing[3], alignItems: "flex-start" },
-  dayTile: {
-    width: 52,
-    minHeight: 58,
-    borderRadius: radius.md,
-    backgroundColor: colors.primary,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 6
-  },
-  dayNum: { lineHeight: 22 },
-  dayWord: { opacity: 0.9, lineHeight: 14 },
-  nightWord: { opacity: 0.7, fontSize: 10, lineHeight: 13 },
-  tripBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    gap: 4,
-    borderRadius: radius.full,
-    backgroundColor: colors.brand[50],
-    paddingHorizontal: spacing[2],
-    paddingVertical: 2,
-    marginBottom: 4
-  },
-  routeScroll: { flexGrow: 0 },
-  // flexGrow lets the legs stretch to the full width when they fit; past that the row slides.
-  route: { flexGrow: 1, paddingRight: spacing[1] },
-  routeLeg: { flexGrow: 1, minWidth: 84, gap: 4 },
-  routeLegLast: { flexGrow: 0, minWidth: 0 },
-  routeTrack: { flexDirection: "row", alignItems: "center" },
-  routeDot: { width: 9, height: 9, borderRadius: radius.full, borderWidth: 2, borderColor: colors.primary, backgroundColor: colors.white },
-  routeDotEnd: { backgroundColor: colors.primary },
-  routeLine: { flex: 1, height: 2, backgroundColor: colors.brand[200], marginHorizontal: 3 },
-  routeName: { paddingRight: spacing[2] },
-
-  // What is included: icons first, the count after
-  packed: { flexDirection: "row", alignItems: "center", gap: 6 },
-  packedIcon: {
-    width: 26,
-    height: 26,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.brand[50]
-  },
-
-  // Price and the door to the rest
-  tripPrice: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing[3],
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-    paddingTop: spacing[3]
-  },
-  tripDoor: { flexDirection: "row", alignItems: "center", gap: 2 },
   payLine: {
     flexDirection: "row",
     alignItems: "center",
@@ -1472,42 +1051,15 @@ const styles = StyleSheet.create({
     borderColor: colors.brand[100]
   },
 
-  // 6. Fact panels: split bar, then one row per group
-  panel: {
-    borderRadius: radius.lg,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing[4],
-    gap: spacing[3]
-  },
-  panelHead: { flexDirection: "row", alignItems: "center", gap: spacing[2] },
+  panel: { gap: spacing[3] },
+  offers: { gap: spacing[2] },
+  offer: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: spacing[3] },
+  offerNext: { borderTopWidth: 1, borderTopColor: colors.brand[50] },
+  turned: { transform: [{ rotate: "180deg" }] },
+  ticks: { flexDirection: "row", flexWrap: "wrap", rowGap: 9, paddingTop: 2, paddingBottom: spacing[3] },
+  tick: { width: "50%", flexDirection: "row", alignItems: "flex-start", gap: 7, paddingRight: spacing[3] },
+  tickMark: { marginTop: 2 },
   panelSummary: { flexShrink: 1, textAlign: "right" },
-  splitWrap: { gap: spacing[2] },
-  splitBar: { flexDirection: "row", height: 8, borderRadius: radius.full, overflow: "hidden", gap: 2 },
-  legend: { flexDirection: "row", flexWrap: "wrap", columnGap: spacing[3], rowGap: 4 },
-  legendItem: { flexDirection: "row", alignItems: "center", gap: 4 },
-  legendSwatch: { width: 8, height: 8, borderRadius: 2 },
-  groupRow: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  groupHead: { flexDirection: "row", alignItems: "center", gap: spacing[3], paddingVertical: spacing[3] },
-  groupIcon: { width: 30, height: 30, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
-  groupIconSuccess: { backgroundColor: "#dcfce7" },
-  groupCount: { borderRadius: radius.full, backgroundColor: colors.brand[50], paddingHorizontal: spacing[2], paddingVertical: 2 },
-  chevronUp: { transform: [{ rotate: "180deg" }] },
-  groupBody: { paddingLeft: 30 + spacing[3], paddingBottom: spacing[3] },
-  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  factChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    maxWidth: "100%",
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing[2],
-    paddingVertical: 4
-  },
 
   // Where they take you: circuits as stops on one line
   stop: { flexDirection: "row", gap: spacing[3], paddingBottom: spacing[4] },
@@ -1549,22 +1101,13 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border
   },
 
-  // Fleet: vehicle cards with divided cells, then a ticked checklist
-  vehicle: { borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, overflow: "hidden" },
-  vehicleTop: { flexDirection: "row", alignItems: "center", gap: spacing[2], padding: spacing[3] },
-  vehicleIcon: { width: 30, height: 30, borderRadius: radius.sm, alignItems: "center", justifyContent: "center", backgroundColor: colors.primary },
-  vehicleCells: { flexDirection: "row", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  vehicleCell: { flex: 1, minWidth: 0, alignItems: "center", paddingVertical: spacing[2], paddingHorizontal: spacing[1] },
-  vehicleCellSep: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
-  boardWrap: { gap: spacing[2] },
-  board: { flexDirection: "row", flexWrap: "wrap", rowGap: spacing[2], borderRadius: radius.md, backgroundColor: colors.surface, padding: spacing[3] },
-  boardItem: { width: "50%", flexDirection: "row", alignItems: "center", gap: 6, paddingRight: spacing[2] },
+  vehicle: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
 
-  knownPanel: { padding: spacing[3], gap: spacing[1] },
-  knownHead: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: spacing[2], paddingHorizontal: spacing[1] },
+  knownPanel: { gap: spacing[1] },
+  knownHead: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: spacing[2] },
   knownHeadPressed: { backgroundColor: colors.brand[50], borderRadius: radius.sm },
   knownChevronOpen: { transform: [{ rotate: "180deg" }] },
-  knownGrid: { flexDirection: "row", flexWrap: "wrap", backgroundColor: colors.surface, borderRadius: radius.sm, padding: spacing[1] },
+  knownGrid: { flexDirection: "row", flexWrap: "wrap" },
   knownEntry: { flexDirection: "row", alignItems: "center", minHeight: 39, padding: spacing[1], gap: 6 },
   knownIcon: { width: 25, height: 25, alignItems: "center", justifyContent: "center", borderRadius: radius.xs, backgroundColor: colors.brand[50] },
 

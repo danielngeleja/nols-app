@@ -1,4 +1,4 @@
-import { BedDouble, CalendarDays, MapPin, ShieldCheck, Undo2, Wallet, X } from "lucide-react-native";
+import { BedDouble, CalendarDays, MapPin, ShieldCheck, Sofa, Undo2, Wallet, X } from "lucide-react-native";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { colors, radius, spacing } from "../theme";
@@ -11,6 +11,7 @@ const POINTS = [
   { Icon: BedDouble, title: "Beds", words: "2+ shows homes with two bedrooms or more." },
   { Icon: CalendarDays, title: "Months", words: "How long you want to stay. Each owner sets the shortest and longest lease, so you see only homes that accept yours." },
   { Icon: Wallet, title: "Rent", words: "The rent for one month. Some homes include water, power or internet, and others leave those bills to you." },
+  { Icon: Sofa, title: "Furniture", words: "Furnished: move in with your clothes. Semi-furnished: some things stay, you bring the rest. Unfurnished: an empty home. Each home shows what stays." },
   { Icon: ShieldCheck, title: "Checked homes", words: "NoLSAF visits a home before anyone can book it. To see only those, touch the order button." }
 ];
 

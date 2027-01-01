@@ -1,5 +1,5 @@
 import { useIsFocused } from "@react-navigation/native";
-import { Building2, Car, ChevronRight, House, type LucideIcon, Moon, TicketsPlane, UsersRound, Wallet } from "lucide-react-native";
+import { Building2, CalendarHeart, Car, ChevronRight, House, type LucideIcon, Moon, TicketsPlane, UsersRound, Wallet } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Animated, Easing, Pressable, StyleSheet, View } from "react-native";
 
@@ -12,15 +12,15 @@ const LIGHT = 56;
 /** How far past the last stop the light runs before it starts again. */
 const END = 1.2;
 
-type Props = { signedIn: boolean; onNights: () => void; onMonths: () => void; onGroup: () => void; onRide: () => void; onTours: () => void; onPay: () => void };
+type Props = { signedIn: boolean; onNights: () => void; onMonths: () => void; onGroup: () => void; onRide: () => void; onTours: () => void; onEvents: () => void; onPay: () => void };
 
-/** Everything a trip needs, as four stops on one line. A light travels down it and wakes each stop as it passes. */
-export function TripLine({ signedIn, onNights, onMonths, onGroup, onRide, onTours, onPay }: Props) {
+/** Everything a trip needs, as five stops on one line. A light travels down it and wakes each stop as it passes. */
+export function TripLine({ signedIn, onNights, onMonths, onGroup, onRide, onTours, onEvents, onPay }: Props) {
   const still = useReducedMotion();
   const focused = useIsFocused();
   const go = useRef(new Animated.Value(-0.2)).current;
-  const [tops, setTops] = useState([0, 0, 0, 0]);
-  const length = tops[3] ?? 0;
+  const [tops, setTops] = useState([0, 0, 0, 0, 0]);
+  const length = tops[4] ?? 0;
   const place = (i: number) => (y: number) => setTops((now) => now[i] === y ? now : now.map((old, at) => at === i ? y : old));
   const lit = (i: number) => {
     const at = length ? (tops[i] ?? 0) / length : 0;
@@ -53,7 +53,8 @@ export function TripLine({ signedIn, onNights, onMonths, onGroup, onRide, onTour
       </Stop>
       <Stop Icon={Car} title="Move" text={signIn || "Your airport and local rides"} lit={lit(1)} onTop={place(1)} onPress={onRide} />
       <Stop Icon={TicketsPlane} title="See" text="Tours from local operators" lit={lit(2)} onTop={place(2)} onPress={onTours} />
-      <Stop Icon={Wallet} title="Pay" text="The ways to pay on NoLSAF" lit={lit(3)} onTop={place(3)} onPress={onPay} last />
+      <Stop Icon={CalendarHeart} title="Join" text="Races and events, with a bed near" lit={lit(3)} onTop={place(3)} onPress={onEvents} />
+      <Stop Icon={Wallet} title="Pay" text="The ways to pay on NoLSAF" lit={lit(4)} onTop={place(4)} onPress={onPay} last />
     </View>
   );
 }

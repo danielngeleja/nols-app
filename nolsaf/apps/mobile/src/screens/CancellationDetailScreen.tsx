@@ -1,395 +1,124 @@
+import { useFocusEffect } from "@react-navigation/native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { BadgeCheck, CalendarDays, Check, RefreshCw, Search, Send, X } from "lucide-react-native";
-import { useCallback, useEffect, useState } from "react";
+import { SendHorizontal, Undo2 } from "lucide-react-native";
+import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from "react-native";
 
 import { useAuth } from "../auth";
-import {
-  CancellationDetail,
-  cancellationStatusMeta,
-  fetchCancellation,
-  refundOutcomeLabel,
-  sendCancellationMessage,
-  type CancellationMessage
-} from "../cancellations";
-import { LoadProblem, PageLoading, AppCard, AppStack, AppText, CodeText, SafeScreen, ScreenHeader } from "../components";
+import { type CancelClaim, cancelDates, cancelMoment, cancelSays, cancelStatus, cancelWord, fetchCancellation, isOver, sendCancellationMessage, tidyTitle, withdrawCancellation } from "../cancellations";
+import { AppButton, AppText, ConfirmSheet, LoadProblem, PageLoading, SafeScreen, ScreenHeader } from "../components";
+import { CancelRoad, RefundSum } from "../components/Refund";
 import { getErrorMessage } from "../lib/apiClient";
 import { RootStackParamList } from "../navigation/types";
 import { colors, fonts, radius, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "CancellationDetail">;
 
-function formatDate(iso?: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-}
-
-function formatTimestamp(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
+/** One request to cancel: where it is, the money, and what was said with NoLSAF. */
 export function CancellationDetailScreen({ navigation, route }: Props) {
-  const { token, user } = useAuth();
-  const { id } = route.params;
-
-  const [item, setItem] = useState<CancellationDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [sendError, setSendError] = useState<string | null>(null);
+  const { token } = useAuth(), { id } = route.params;
+  const [claim, setClaim] = useState<CancelClaim | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sure, setSure] = useState(false);
+  const [wrong, setWrong] = useState("");
+  const locked = useRef(false);
 
   const load = useCallback(async () => {
-    if (!token) {
-      setError("Please sign in to view this claim.");
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
+    if (!token) return setFailed("Please sign in to see your request.");
     try {
-      const res = await fetchCancellation(token, id);
-      setItem(res.item);
-    } catch (e) {
-      setError(getErrorMessage(e, "Could not load this cancellation claim."));
-    } finally {
-      setLoading(false);
+      setClaim((await fetchCancellation(token, id)).item);
+      setFailed(null);
+    } catch (problem) {
+      setFailed(getErrorMessage(problem, "Your request could not be read."));
     }
-  }, [token, id]);
+  }, [id, token]);
+  useFocusEffect(useCallback(() => { void load(); }, [load]));
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
+  async function work(job: () => Promise<unknown>, or: string) {
+    if (locked.current) return;
+    locked.current = true;
+    setBusy(true);
+    setWrong("");
+    let done = false;
+    try { await job(); done = true; } catch (problem) { setWrong(getErrorMessage(problem, or)); }
+    await load();
+    setBusy(false);
+    setSure(false);
+    locked.current = false;
+    return done;
+  }
   async function send() {
-    const body = draft.trim();
-    if (!token || !item || !body) return;
-    setSending(true);
-    setSendError(null);
-    try {
-      const res = await sendCancellationMessage(token, item.id, body);
-      setItem((prev) => (prev ? { ...prev, messages: [...prev.messages, res.message] } : prev));
-      setDraft("");
-    } catch (e) {
-      setSendError(getErrorMessage(e, "Could not send your message."));
-    } finally {
-      setSending(false);
-    }
+    const body = text.trim();
+    if (token && body && await work(() => sendCancellationMessage(token, id, body), "Your message was not sent. Try again.")) setText("");
   }
 
-  if (loading) {
-    return (
-      <SafeScreen scroll={false}>
-        <ScreenHeader title="Cancellation claim" onBack={() => navigation.goBack()} />
-        <View style={styles.center}>
-          <PageLoading label="Loading your claim" />
-        </View>
-      </SafeScreen>
-    );
-  }
+  const back = () => navigation.goBack();
+  if (!claim) return <SafeScreen contentStyle={styles.page}><ScreenHeader title="Your cancellation" onBack={back} />{failed ? <LoadProblem what="Your request" message={failed} onRetry={load} /> : <View style={styles.wait}><PageLoading label="Loading your request" /></View>}</SafeScreen>;
 
-  if (error || !item) {
-    return (
-      <SafeScreen scroll={false}>
-        <ScreenHeader title="Cancellation claim" onBack={() => navigation.goBack()} />
-        <View style={styles.center}>
-          <LoadProblem what="Your claim" message={error || "Claim not found."} onRetry={load} />
-        </View>
-      </SafeScreen>
-    );
-  }
-
-  const meta = cancellationStatusMeta(item.status);
-  const title = item.booking?.property?.title || "NoLSAF stay";
-  const area = [item.booking?.property?.regionName, item.booking?.property?.district, item.booking?.property?.city]
-    .filter(Boolean)
-    .join(", ");
+  const status = cancelStatus(claim.status), kept = status === "REJECTED" || status === "WITHDRAWN", over = isOver(claim.status);
+  const talk = [...(claim.reason ? [{ id: "why", me: true, body: claim.reason, at: claim.createdAt }] : []), ...claim.messages.map((one) => ({ id: String(one.id), me: one.senderRole === "USER", body: one.body, at: one.createdAt }))];
 
   return (
-    <SafeScreen contentStyle={styles.body}>
-      <ScreenHeader title={`Claim #${item.id}`} subtitle={title} onBack={() => navigation.goBack()} />
+    <SafeScreen contentStyle={styles.page}>
+      <ScreenHeader title={tidyTitle(claim.booking?.property?.title)} subtitle={cancelDates(claim.booking)} onBack={back} />
+      <View style={styles.card}>
+        <View style={styles.pad}>
+          <AppText accessibilityRole="header" variant="title" weight="bold" tone={status === "NEED_INFO" || status === "REJECTED" ? "warning" : status === "WITHDRAWN" ? "default" : "primary"}>{cancelWord(claim.status)}</AppText>
+          <AppText variant="label" tone="muted">{cancelSays(claim)}</AppText>
+          {claim.decisionNote && status !== "WITHDRAWN" ? <View style={styles.note}><AppText variant="label"><AppText variant="label" weight="bold">NoLSAF: </AppText>{claim.decisionNote}</AppText></View> : null}
+        </View>
+        <View style={[styles.road, styles.ruled]}><CancelRoad claim={claim} /></View>
+        {claim.money && !kept ? <View style={[styles.sum, styles.ruled]}><RefundSum money={claim.money} sent={status === "REFUNDED"} /></View> : null}
+      </View>
+      {wrong ? <AppText variant="label" weight="semiBold" tone="danger" accessibilityRole="alert">{wrong}</AppText> : null}
 
-      {/* Status + outcome */}
-      <AppCard>
-        <AppStack gap={3}>
-          <View style={styles.statusRow}>
-            <View style={styles.flex}>
-              <AppText variant="label" weight="bold" tone="soft" style={styles.eyebrow}>
-                STATUS
-              </AppText>
-              {item.policyEligible ? (
-                <AppText variant="caption" tone="muted">
-                  Policy outcome: <AppText variant="caption" weight="bold" tone="success">{refundOutcomeLabel(item.policyRefundPercent)}</AppText>
-                </AppText>
-              ) : null}
-            </View>
-            <View style={[styles.statusPill, { backgroundColor: meta.tint }]}>
-              <AppText variant="caption" weight="bold" style={{ color: meta.color, textTransform: "uppercase" }}>
-                {meta.label}
-              </AppText>
-            </View>
+      {talk.length || !over ? (
+        <View style={styles.card}>
+          <View style={styles.talk}>
+            <AppText accessibilityRole="header" variant="body" weight="bold">With NoLSAF</AppText>
+            {talk.map((one) => (
+              <View key={one.id} style={[styles.said, one.me && styles.mine]}>
+                <View style={[styles.bubble, one.me && styles.bubbleMine]}><AppText variant="bodySmall">{one.body}</AppText></View>
+                <AppText variant="caption" tone="muted">{one.me ? "You" : "NoLSAF"}, {cancelMoment(one.at)}</AppText>
+              </View>
+            ))}
           </View>
-
-          <StatusSteps status={item.status} />
-
-          {item.decisionNote ? (
-            <View style={styles.noteBox}>
-              <AppText variant="caption" weight="bold" tone="muted" style={styles.eyebrow}>
-                DECISION NOTE
-              </AppText>
-              <AppText variant="bodySmall">{item.decisionNote}</AppText>
+          {over ? null : (
+            <View style={[styles.write, styles.ruled]}>
+              <TextInput value={text} onChangeText={setText} multiline maxLength={4000} placeholder={status === "NEED_INFO" ? "Write your answer" : "Write to NoLSAF"} accessibilityLabel="Message to NoLSAF" placeholderTextColor={colors.softText} style={styles.input} />
+              <Pressable accessibilityRole="button" accessibilityLabel="Send" accessibilityState={{ disabled: busy || !text.trim() }} disabled={busy || !text.trim()} onPress={() => void send()} style={[styles.send, !text.trim() && styles.sendOff]}>
+                {busy && !sure ? <ActivityIndicator color={colors.white} size="small" /> : <SendHorizontal color={colors.white} size={19} />}
+              </Pressable>
             </View>
-          ) : null}
-        </AppStack>
-      </AppCard>
-
-      {/* Booking */}
-      <AppCard>
-        <AppStack gap={2}>
-          <AppText variant="label" weight="bold" tone="muted" style={styles.eyebrow}>
-            BOOKING
-          </AppText>
-          <AppText variant="bodySmall" weight="bold" numberOfLines={2}>
-            {title}
-          </AppText>
-          {area ? (
-            <AppText variant="caption" tone="muted" numberOfLines={2}>
-              {area}
-            </AppText>
-          ) : null}
-          <View style={styles.datesRow}>
-            <View style={styles.metaRow}>
-              <CalendarDays color={colors.primary} size={13} />
-              <AppText variant="caption" tone="muted">
-                {formatDate(item.booking?.checkIn)} → {formatDate(item.booking?.checkOut)}
-              </AppText>
-            </View>
-          </View>
-          <CodeText value={item.bookingCode} />
-        </AppStack>
-      </AppCard>
-
-      {/* Your reason */}
-      {item.reason ? (
-        <AppCard>
-          <AppStack gap={2}>
-            <AppText variant="label" weight="bold" tone="muted" style={styles.eyebrow}>
-              YOUR REASON
-            </AppText>
-            <AppText variant="bodySmall" tone="muted">
-              {item.reason}
-            </AppText>
-          </AppStack>
-        </AppCard>
+          )}
+        </View>
       ) : null}
 
-      {/* Messages */}
-      <AppCard>
-        <AppStack gap={3}>
-          <AppText variant="label" weight="bold" tone="muted" style={styles.eyebrow}>
-            MESSAGES
-          </AppText>
-          {item.messages.length === 0 ? (
-            <AppText variant="caption" tone="soft">
-              No messages yet. Send a note below if you need to add details for the review team.
-            </AppText>
-          ) : (
-            <AppStack gap={2}>
-              {item.messages.map((m) => (
-                <MessageBubble key={m.id} message={m} mine={user?.id != null && m.senderId === user.id} />
-              ))}
-            </AppStack>
-          )}
-
-          <View style={styles.composer}>
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              placeholder="Write a message..."
-              placeholderTextColor={colors.softText}
-              multiline
-              style={styles.composerInput}
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Send message"
-              disabled={sending || draft.trim().length === 0}
-              onPress={send}
-              style={[styles.sendBtn, (sending || draft.trim().length === 0) && styles.sendBtnOff]}
-            >
-              {sending ? <ActivityIndicator color={colors.white} size="small" /> : <Send color={colors.white} size={18} />}
-            </Pressable>
-          </View>
-          {sendError ? (
-            <AppText variant="caption" tone="danger">
-              {sendError}
-            </AppText>
-          ) : null}
-        </AppStack>
-      </AppCard>
+      {claim.canWithdraw ? <AppButton title="Keep my stay after all" variant="secondary" disabled={busy} icon={<Undo2 color={colors.primary} size={18} />} onPress={() => setSure(true)} /> : null}
+      <ConfirmSheet visible={sure} title="Keep your stay?" message="We stop the cancellation. Your booking stands and your check-in code still works." confirmLabel="Yes, I am coming" cancelLabel="No, still cancel" loading={busy}
+        onConfirm={() => { if (token) void work(() => withdrawCancellation(token, id), "The request could not be taken back. Try again."); }} onCancel={() => setSure(false)} />
     </SafeScreen>
   );
 }
 
-type Step = { label: string; Icon: typeof Check };
-
-const NORMAL_STEPS: Step[] = [
-  { label: "Submitted", Icon: Check },
-  { label: "Reviewing", Icon: Search },
-  { label: "Processing", Icon: RefreshCw },
-  { label: "Refunded", Icon: BadgeCheck }
-];
-
-const REJECTED_STEPS: Step[] = [
-  { label: "Submitted", Icon: Check },
-  { label: "Reviewing", Icon: Search },
-  { label: "Rejected", Icon: X }
-];
-
-/** Horizontal pipeline showing how far the request has moved. Each stage carries
- *  its own icon: completed and current stages fill with the accent colour and the
- *  current one gets a ring, while upcoming stages stay muted. A rejected claim
- *  swaps the final node for a red "Rejected" terminal; a refund turns the track
- *  green. NEED_INFO sits at the review stage. */
-function StatusSteps({ status }: { status: string }) {
-  const s = String(status || "").toUpperCase();
-  const rejected = s === "REJECTED";
-  const refunded = s === "REFUNDED";
-  const steps = rejected ? REJECTED_STEPS : NORMAL_STEPS;
-  const indexByStatus: Record<string, number> = { SUBMITTED: 0, REVIEWING: 1, NEED_INFO: 1, PROCESSING: 2, REFUNDED: 3 };
-  const current = rejected ? 2 : indexByStatus[s] ?? 0;
-  const accent = rejected ? colors.danger : refunded ? colors.success : colors.primary;
-  const haloByAccent =
-    accent === colors.danger ? "#fef2f2" : accent === colors.success ? "#f0fdf4" : colors.brand[50];
-
-  return (
-    <View style={styles.steps}>
-      {steps.map(({ label, Icon }, i) => {
-        const active = i <= current;
-        const isCurrent = i === current;
-        const last = i === steps.length - 1;
-        return (
-          <View key={label} style={styles.step}>
-            <View style={styles.stepTrack}>
-              <View style={[styles.stepLine, i === 0 && styles.stepLineHidden, active && { backgroundColor: accent }]} />
-              <View style={[styles.stepRing, isCurrent && { borderColor: accent, backgroundColor: haloByAccent }]}>
-                <View style={[styles.stepDot, active && { backgroundColor: accent, borderColor: accent }]}>
-                  <Icon color={active ? colors.white : colors.softText} size={14} strokeWidth={2.5} />
-                </View>
-              </View>
-              <View style={[styles.stepLine, last && styles.stepLineHidden, i < current && { backgroundColor: accent }]} />
-            </View>
-            <AppText
-              variant="caption"
-              weight={isCurrent ? "bold" : "regular"}
-              numberOfLines={1}
-              style={{ color: active ? accent : colors.softText, textAlign: "center" }}
-            >
-              {label}
-            </AppText>
-          </View>
-        );
-      })}
-    </View>
-  );
-}
-
-function MessageBubble({ message, mine }: { message: CancellationMessage; mine: boolean }) {
-  return (
-    <View style={[styles.bubbleWrap, mine ? styles.bubbleWrapMine : styles.bubbleWrapTheirs]}>
-      <View style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs]}>
-        {!mine ? (
-          <AppText variant="caption" weight="bold" tone="primary" style={styles.bubbleSender}>
-            NoLSAF team
-          </AppText>
-        ) : null}
-        <AppText variant="bodySmall" tone={mine ? "inverse" : "default"}>
-          {message.body}
-        </AppText>
-        <AppText variant="caption" tone={mine ? "inverse" : "soft"} style={styles.bubbleTime}>
-          {formatTimestamp(message.createdAt)}
-        </AppText>
-      </View>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  flex: { flex: 1, minWidth: 0 },
-  body: { gap: spacing[4], paddingBottom: spacing[8] },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing[5] },
-  eyebrow: { letterSpacing: 1 },
-  statusRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], minWidth: 0 },
-  statusPill: { borderRadius: radius.full, paddingHorizontal: spacing[3], paddingVertical: spacing[1] },
-  noteBox: {
-    gap: spacing[1],
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    padding: spacing[3]
-  },
-  steps: { flexDirection: "row", alignItems: "flex-start", paddingVertical: spacing[1] },
-  step: { flex: 1, minWidth: 0, alignItems: "center", gap: spacing[2] },
-  stepTrack: { flexDirection: "row", alignItems: "center", alignSelf: "stretch" },
-  stepLine: { flex: 1, height: 2, backgroundColor: colors.border },
-  stepLineHidden: { backgroundColor: "transparent" },
-  stepRing: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.full,
-    borderWidth: 2,
-    borderColor: "transparent",
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  stepDot: {
-    width: 28,
-    height: 28,
-    borderRadius: radius.full,
-    borderWidth: 2,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  datesRow: { flexDirection: "row", gap: spacing[3], marginTop: spacing[1] },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: spacing[1], minWidth: 0 },
-  bubbleWrap: { flexDirection: "row", minWidth: 0 },
-  bubbleWrapMine: { justifyContent: "flex-end" },
-  bubbleWrapTheirs: { justifyContent: "flex-start" },
-  bubble: { maxWidth: "86%", borderRadius: radius.md, paddingHorizontal: spacing[3], paddingVertical: spacing[2], gap: 2 },
-  bubbleMine: { backgroundColor: colors.primary, borderBottomRightRadius: 4 },
-  bubbleTheirs: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderBottomLeftRadius: 4 },
-  bubbleSender: { marginBottom: 1 },
-  bubbleTime: { marginTop: 2, opacity: 0.85 },
-  composer: { flexDirection: "row", alignItems: "flex-end", gap: spacing[2], minWidth: 0 },
-  composerInput: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 48,
-    maxHeight: 120,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.white,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[2],
-    color: colors.ink,
-    fontFamily: fonts.regular,
-    fontSize: 15
-  },
-  sendBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.primary
-  },
-  sendBtnOff: { backgroundColor: colors.softText }
+  page: { gap: spacing[4], paddingBottom: spacing[8] },
+  wait: { paddingVertical: spacing[8] },
+  card: { overflow: "hidden", borderRadius: radius.md, borderWidth: 1, borderColor: "#c6ddd5", backgroundColor: colors.white },
+  pad: { padding: spacing[4], gap: 2 },
+  ruled: { borderTopWidth: 1, borderColor: "#dfebe7" },
+  note: { marginTop: spacing[2], borderRadius: radius.sm, padding: spacing[3], backgroundColor: "#f1f5f3" },
+  road: { paddingHorizontal: 6, paddingTop: spacing[4], paddingBottom: spacing[3] },
+  sum: { paddingHorizontal: spacing[4], paddingVertical: 10 },
+  talk: { gap: spacing[3], padding: spacing[4] },
+  said: { alignItems: "flex-start", gap: 3, paddingRight: "12%" },
+  mine: { alignItems: "flex-end", paddingRight: 0, paddingLeft: "12%" },
+  bubble: { borderRadius: 12, borderBottomLeftRadius: 3, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: "#f1f5f3" },
+  bubbleMine: { borderBottomLeftRadius: 12, borderBottomRightRadius: 3, backgroundColor: "#dff2ec" },
+  write: { flexDirection: "row", alignItems: "flex-end", gap: spacing[2], padding: spacing[3] },
+  input: { flex: 1, minWidth: 0, minHeight: 44, maxHeight: 130, paddingHorizontal: 6, paddingVertical: 10, color: colors.ink, fontFamily: fonts.regular, fontSize: 16 },
+  send: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: colors.primary },
+  sendOff: { opacity: 0.35 }
 });

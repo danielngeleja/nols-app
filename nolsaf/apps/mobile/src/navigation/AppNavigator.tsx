@@ -2,8 +2,9 @@ import { LinkingOptions, NavigationContainer, DefaultTheme, getStateFromPath, us
 import { recordScreen } from "@nolsaf/native-ui";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import * as Notifications from "expo-notifications";
+import * as WebBrowser from "expo-web-browser";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Linking, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
 import { PendingBookingsCart } from "../components/PendingBookingsCart";
@@ -13,6 +14,9 @@ import { AccountPreferencesScreen } from "../screens/AccountPreferencesScreen";
 import { KaribuStoryScreen } from "../screens/KaribuStoryScreen";
 import { PrivacyDataScreen } from "../screens/PrivacyDataScreen";
 import { AccountResourcesScreen } from "../screens/AccountResourcesScreen";
+import { HelpTopicScreen } from "../screens/HelpTopicScreen";
+import { PolicyPartScreen } from "../screens/PolicyPartScreen";
+import { PolicyScreen } from "../screens/PolicyScreen";
 import { AccountSecurityScreen } from "../screens/AccountSecurityScreen";
 import { BusinessAccessScreen } from "../screens/BusinessAccessScreen";
 import { AddTransportScreen } from "../screens/AddTransportScreen";
@@ -21,6 +25,7 @@ import { BookingPaymentScreen } from "../screens/BookingPaymentScreen";
 import { BookingReviewScreen } from "../screens/BookingReviewScreen";
 import { CancelBookingScreen } from "../screens/CancelBookingScreen";
 import { CancellationDetailScreen } from "../screens/CancellationDetailScreen";
+import { MoveStayScreen } from "../screens/MoveStayScreen";
 import { MyCancellationsScreen } from "../screens/MyCancellationsScreen";
 import { CostCalculatorScreen } from "../screens/CostCalculatorScreen";
 import { ForgotPasswordScreen } from "../screens/ForgotPasswordScreen";
@@ -32,6 +37,12 @@ import { NotificationsScreen } from "../screens/NotificationsScreen";
 import { OnboardingScreen } from "../screens/OnboardingScreen";
 import { PaymentsScreen } from "../screens/PaymentsScreen";
 import { ProfileCompletionScreen } from "../screens/ProfileCompletionScreen";
+import { sendHeldHome } from "../near/homeRequest";
+import { todayIso } from "../nolscope/trip";
+import { FindHomeScreen } from "../screens/FindHomeScreen";
+import { HomeRequestScreen } from "../screens/HomeRequestScreen";
+import { NearStaysScreen } from "../screens/NearStaysScreen";
+import { PlaceFinderScreen } from "../screens/PlaceFinderScreen";
 import { PropertyDetailScreen } from "../screens/PropertyDetailScreen";
 import { PropertyVerificationScreen } from "../screens/PropertyVerificationScreen";
 import { NrmsMenuScreen } from "../screens/NrmsMenuScreen";
@@ -52,12 +63,16 @@ import { GroupStayDetailScreen } from "../screens/GroupStayDetailScreen";
 import { GroupStayRequestScreen } from "../screens/GroupStayRequestScreen";
 import { MyGroupStaysScreen } from "../screens/MyGroupStaysScreen";
 import { VerifiedStaysScreen } from "../screens/VerifiedStaysScreen";
+import { EventScreen } from "../screens/EventScreen";
+import { EventTicketsScreen } from "../screens/EventTicketsScreen";
+import { EventsScreen } from "../screens/EventsScreen";
 import { LongStaysScreen } from "../screens/LongStaysScreen";
 import { LongStayBookingScreen } from "../screens/LongStayBookingScreen";
 import { LongStayIdentityScreen } from "../screens/LongStayIdentityScreen";
 import { LongStayReservationScreen } from "../screens/LongStayReservationScreen";
 import { MyLongStaysScreen } from "../screens/MyLongStaysScreen";
 import { colors } from "../theme";
+import { EVENT_LINKS, websiteOnly } from "./links";
 import { RootStackParamList } from "./types";
 import { notificationIdFromResponse, registerPushDevice } from "../notifications/pushNotifications";
 
@@ -71,17 +86,36 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 // The property certificate link the API prints into QR codes carries the signed token as
 // `?t=`, and the web page also accepts `?token=`, so both spellings map onto the same
 // screen param here.
+/** Opens a page the app does not have on the website instead. */
+function onWebsite(url: string | null): boolean {
+  const page = websiteOnly(url);
+  if (page) void WebBrowser.openBrowserAsync(page).catch(() => undefined);
+  return Boolean(page);
+}
+
 const linking: LinkingOptions<RootStackParamList> = {
   prefixes: [...new Set(["nolsaf://", webOrigin(), "https://nolsaf.com", "https://www.nolsaf.com"])],
   config: {
+    // Going back from a link lands on the home page.
+    initialRouteName: "Onboarding",
     screens: {
       Register: "register",
+      ...EVENT_LINKS,
       PropertyVerification: {
         path: "verify/property",
         parse: { token: (value: string) => value },
         stringify: { token: (value: string) => value }
       }
     }
+  },
+  getInitialURL: async () => {
+    // The opening link must never keep the app from starting.
+    const url = await Promise.race([Linking.getInitialURL(), new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000))]);
+    return onWebsite(url) ? null : url;
+  },
+  subscribe: (listener) => {
+    const links = Linking.addEventListener("url", ({ url }) => { if (!onWebsite(url)) listener(url); });
+    return () => links.remove();
   },
   getStateFromPath: (path, options) => {
     // React Navigation matches query params by name, so rewrite the short `t=` the QR
@@ -105,6 +139,11 @@ const navigationTheme = {
   }
 };
 
+/** Pages with a cart of their own, or where the floating one would cover what is read. */
+/** A finger that moves the map must not also swipe the page away. */
+const MAP_PAGE = { gestureEnabled: false } as const;
+const NO_CART = new Set(["Search", "BookingPayment", "TourBookingPayment", "GroupStayDeposit", "TravellerGroups", "BusinessAccess", "LongStays", "VerifiedStays", "PlaceFinder", "NearStays", "FindHome", "HomeRequest", "Account", "CostCalculator", "ProfileCompletion", "PrivacyData", "AccountPreferences", "KaribuStory", "MyCancellations", "CancelBooking", "CancellationDetail", "MoveStay"]);
+
 export function AppNavigator() {
   const { status, user, token } = useAuth();
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
@@ -112,7 +151,7 @@ export function AppNavigator() {
   const updateCartVisibility = () => {
     const route = navigationRef.getCurrentRoute()?.name;
     recordScreen(route);
-    setHidePendingCart(route === "TravellerGroups" || route === "LongStays" || route === "VerifiedStays");
+    setHidePendingCart(NO_CART.has(String(route)));
   };
   const pendingPushId = useRef<number | null>(null);
   const handledPushResponse = useRef<string | null>(null);
@@ -129,6 +168,14 @@ export function AppNavigator() {
     });
     return () => { current = false; };
   }, [status, registrationComplete, token]);
+
+  // A home they asked for before they had an account goes to our team the moment they have one.
+  useEffect(() => {
+    if (status !== "authenticated" || !registrationComplete || !token) return;
+    let current = true;
+    void sendHeldHome(token, todayIso()).then((sent) => { if (sent && current && navigationRef.isReady()) navigationRef.navigate("HomeRequest"); });
+    return () => { current = false; };
+  }, [navigationRef, registrationComplete, status, token]);
 
   const openPendingPush = useCallback(() => {
     if (status !== "authenticated" || !registrationComplete || !navigationRef.isReady() || pendingPushId.current == null) return;
@@ -181,12 +228,14 @@ export function AppNavigator() {
             <Stack.Screen name="CostCalculator" component={CostCalculatorScreen} />
             <Stack.Screen name="MyRides" component={MyRidesScreen} />
             <Stack.Screen name="RideDetail" component={RideDetailScreen} />
+            <Stack.Screen name="EventTickets" component={EventTicketsScreen} getId={({ params }) => params.order} />
             <Stack.Screen name="MyBookings" component={MyBookingsScreen} />
             <Stack.Screen name="MyLongStays" component={MyLongStaysScreen} />
             <Stack.Screen name="LongStayBooking" component={LongStayBookingScreen} />
             <Stack.Screen name="LongStayReservation" component={LongStayReservationScreen} />
             <Stack.Screen name="LongStayIdentity" component={LongStayIdentityScreen} />
             <Stack.Screen name="CancelBooking" component={CancelBookingScreen} />
+            <Stack.Screen name="MoveStay" component={MoveStayScreen} />
             <Stack.Screen name="MyCancellations" component={MyCancellationsScreen} />
             <Stack.Screen name="CancellationDetail" component={CancellationDetailScreen} />
             <Stack.Screen name="MyTours" component={MyToursScreen} />
@@ -202,15 +251,24 @@ export function AppNavigator() {
             <Stack.Screen name="SafetyCenter" component={SafetyCenterScreen} />
             <Stack.Screen name="SavedProperties" component={SavedPropertiesScreen} />
             <Stack.Screen name="AccountResources" component={AccountResourcesScreen} />
+            <Stack.Screen name="HelpTopic" component={HelpTopicScreen} />
+            <Stack.Screen name="Policy" component={PolicyScreen} />
+            <Stack.Screen name="PolicyPart" component={PolicyPartScreen} />
             <Stack.Screen name="TravellerGroups" component={TravellerGroupsScreen} />
             <Stack.Screen name="GroupStayRequest" component={GroupStayRequestScreen} />
             <Stack.Screen name="MyGroupStays" component={MyGroupStaysScreen} />
+            <Stack.Screen name="HomeRequest" component={HomeRequestScreen} />
             <Stack.Screen name="GroupStayDetail" component={GroupStayDetailScreen} />
             <Stack.Screen name="GroupStayDeposit" component={GroupStayDepositPaymentScreen} />
             <Stack.Screen name="AccountSecurity" component={AccountSecurityScreen} />
             <Stack.Screen name="ProfileCompletion" component={ProfileCompletionScreen} />
             <Stack.Screen name="VerifiedStays" component={VerifiedStaysScreen} />
             <Stack.Screen name="LongStays" component={LongStaysScreen} />
+            <Stack.Screen name="PlaceFinder" component={PlaceFinderScreen} options={MAP_PAGE} />
+            <Stack.Screen name="NearStays" component={NearStaysScreen} options={MAP_PAGE} />
+            <Stack.Screen name="FindHome" component={FindHomeScreen} />
+            <Stack.Screen name="Events" component={EventsScreen} />
+            <Stack.Screen name="Event" component={EventScreen} getId={({ params }) => params.slug} />
             <Stack.Screen name="TourPackages" component={TourPackagesScreen} />
             <Stack.Screen name="TourOperator" component={TourOperatorScreen} />
             <Stack.Screen name="TourPackageDetail" component={TourPackageDetailScreen} />
@@ -231,8 +289,16 @@ export function AppNavigator() {
             <Stack.Screen name="Login" component={LoginScreen} />
             <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
             <Stack.Screen name="Register" component={RegisterScreen} />
+            <Stack.Screen name="Policy" component={PolicyScreen} />
+            <Stack.Screen name="PolicyPart" component={PolicyPartScreen} />
+            <Stack.Screen name="EventTickets" component={EventTicketsScreen} getId={({ params }) => params.order} />
             <Stack.Screen name="VerifiedStays" component={VerifiedStaysScreen} />
             <Stack.Screen name="LongStays" component={LongStaysScreen} />
+            <Stack.Screen name="PlaceFinder" component={PlaceFinderScreen} options={MAP_PAGE} />
+            <Stack.Screen name="NearStays" component={NearStaysScreen} options={MAP_PAGE} />
+            <Stack.Screen name="FindHome" component={FindHomeScreen} />
+            <Stack.Screen name="Events" component={EventsScreen} />
+            <Stack.Screen name="Event" component={EventScreen} getId={({ params }) => params.slug} />
             <Stack.Screen name="TourPackages" component={TourPackagesScreen} />
             <Stack.Screen name="TourOperator" component={TourOperatorScreen} />
             <Stack.Screen name="TourPackageDetail" component={TourPackageDetailScreen} />

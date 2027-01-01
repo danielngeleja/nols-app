@@ -301,9 +301,7 @@ export function NrmsMenuScreen({ navigation, route }: Props) {
         />
 
         {loading ? (
-          <AppCard style={styles.centerCard}>
-            <PageLoading label="Loading the menu" />
-          </AppCard>
+          <PageLoading label="Loading the menu" />
         ) : error && !stayClosed ? (
           <LoadProblem what="The menu" message={error} onRetry={load} />
         ) : error ? (

@@ -11,8 +11,8 @@ import {
   ShieldCheck,
   XCircle
 } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Image, Pressable, StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Image, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { useAuth } from "../auth";
 import {
@@ -21,6 +21,8 @@ import {
   fetchSystemCommission,
   getPropertyCommission,
   priceWithCommission,
+  type CreateBookingInput,
+  type CreateBookingResult,
   type GuestSex
 } from "../bookings";
 import {
@@ -39,7 +41,11 @@ import {
   TransportBundle,
   type TransportSelection
 } from "../components";
+import { EventRunners } from "../components/event/EventRunners";
+import { useEventOffer } from "../components/event/useEventOffer";
 import { convertFromTzs, formatCurrency, useCurrency } from "../currency";
+import { entryWord, eventBill, missingFor, mostRunners, NOBODY, readyRunner, type Runner } from "../events/eventEntry";
+import { visitForBooking } from "../events/visit";
 import { ApiError } from "../lib/apiClient";
 import { capTzPhoneInput, normalizeTzPhone } from "../lib/phone";
 import { fetchTransportAvailability } from "../lib/serviceAvailability";
@@ -154,7 +160,7 @@ function LockedField({ label, value }: { label: string; value: string }) {
 export function BookingReviewScreen({ navigation, route }: Props) {
   const { token, user } = useAuth();
   const { currency: displayCurrency, tzsPerUnit, ratesStale } = useCurrency();
-  const { propertyId, propertySlug, propertyTitle } = route.params;
+  const { propertyId, propertySlug, propertyTitle, eventSlug } = route.params;
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -194,6 +200,14 @@ export function BookingReviewScreen({ navigation, route }: Props) {
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [runners, setRunners] = useState<Runner[]>([]);
+  /** Counted, so each try to go on shows what is missing again. */
+  const [runnersChecked, setRunnersChecked] = useState(false);
+  const page = useRef<ScrollView>(null);
+  const runnersAt = useRef(0);
+  /** A booking already made from exactly these answers: trying again finishes it instead of making another. */
+  const made = useRef<{ from: string; booking: CreateBookingResult } | null>(null);
 
   const onTransportChange = useCallback((sel: TransportSelection) => setTransport(sel), []);
 
@@ -277,7 +291,21 @@ export function BookingReviewScreen({ navigation, route }: Props) {
   const extraGuestSubtotal = occupancy.extraGuests * occupancy.grossExtraGuestFee * Math.max(1, nights);
   const subtotal = Math.round((baseStaySubtotal + extraGuestSubtotal) * 100) / 100;
   const transportFare = transport.include ? transport.fare : 0;
-  const total = subtotal + transportFare;
+  // Entries of a sponsored event this place hosts on these nights. The room named is the one the booking will name.
+  const event = useEventOffer(detail && checkIn && checkOut && nights > 0 && priceSelectionReady && currency.toUpperCase() === "TZS" ? { propertyId, checkIn, checkOut, rooms: units, guests: guestCount, room: selectedRoomCode } : null);
+  const offer = event.offer;
+  const running = offer && !offer.soldOut ? runners : [];
+  const forEvent = Boolean(offer && (running.length || offer.slug === eventSlug));
+  const bill = forEvent && offer ? eventBill(offer, subtotal, running.length) : null;
+  // Somebody who came from the event most likely runs, so one runner is ready to fill in.
+  const offered = Boolean(offer && !offer.soldOut && offer.slug === eventSlug);
+  useEffect(() => {
+    if (offered) setRunners((now) => (now.length ? now : [{ ...NOBODY, name: guestName, phone: guestPhone }]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offered]);
+  // The price of the event is not known yet, or could not be asked for by somebody who came for it.
+  const eventWaits = event.asking ? Boolean(offer || eventSlug) : event.failed && Boolean(eventSlug);
+  const total = (bill ? bill.stay + bill.entries : subtotal) + transportFare;
   const isTzsStay = currency.toUpperCase() === "TZS";
   const formatStayAmount = (amount: number): string => {
     if (!isTzsStay) return `${amount.toLocaleString()} ${currency}`;
@@ -340,7 +368,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
     requestedRooms: units
   });
   const soldOut = availability.status === "sold_out";
-  const showTotal = availability.showTotal && priceSelectionReady;
+  const showTotal = availability.showTotal && priceSelectionReady && !eventWaits;
   const selectedRoomLabel = selectedRoom ? labelize(selectedRoom.roomType) : `Selected ${roomWord}`;
   const availabilityMessage = (() => {
     switch (availability.status) {
@@ -377,6 +405,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
     guestName.trim().length >= 2 &&
     phoneValid &&
     transport.ready &&
+    !eventWaits &&
     !submitting;
 
   async function handleContinue() {
@@ -406,6 +435,14 @@ export function BookingReviewScreen({ navigation, route }: Props) {
     }
     const emailForApi = guestEmail.trim().replace(/\s+/g, "");
 
+    const unready = running.findIndex((runner) => missingFor(runner));
+    if (offer && (unready >= 0 || running.length > mostRunners(offer))) {
+      setRunnersChecked(true);
+      setError(unready >= 0 ? `Runner ${unready + 1} still needs ${missingFor(running[unready])?.words}.` : `Only ${entryWord(mostRunners(offer))} left. Take a runner off to go on.`);
+      page.current?.scrollTo({ y: Math.max(0, runnersAt.current - spacing[2]), animated: true });
+      return;
+    }
+
     if (!nationality.trim()) {
       setError("Please enter your nationality.");
       return;
@@ -422,7 +459,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
 
     setSubmitting(true);
     try {
-      const booking = await createBooking(token, {
+      const input: CreateBookingInput = {
         propertyId,
         checkIn: ymdToIso(checkIn),
         checkOut: ymdToIso(checkOut),
@@ -438,8 +475,13 @@ export function BookingReviewScreen({ navigation, route }: Props) {
         // Never the array index: it is a screen position, not an identity, and
         // the stored roomCode is read back by availability, payment, and NRMS.
         roomCode: selectedRoomCode,
-        ...(transport.include ? transport.fields : {})
-      });
+        ...(transport.include ? transport.fields : {}),
+        ...(await visitForBooking()),
+        ...(bill && offer ? { event: { programme: offer.key, runners: running.map(readyRunner) } } : {})
+      };
+      const from = JSON.stringify(input);
+      const booking = made.current?.from === from ? made.current.booking : await createBooking(token, input);
+      made.current = { from, booking };
 
       const invoice = await createInvoiceFromBooking(booking.bookingId, booking.bookingAccessToken);
 
@@ -450,6 +492,9 @@ export function BookingReviewScreen({ navigation, route }: Props) {
     } catch (err) {
       const api = err as ApiError;
       setError(api?.message || "Could not start your booking. Please try again.");
+      // Entries may have gone, or the booking kept here may be too old: both are asked for again.
+      if (api?.status && api.status >= 400 && api.status < 500) made.current = null;
+      if (api?.status === 409 && offer) event.again();
       setSubmitting(false);
     }
   }
@@ -463,10 +508,12 @@ export function BookingReviewScreen({ navigation, route }: Props) {
       setAvailabilityRetry((value) => value + 1);
       return;
     }
+    if (eventWaits && event.failed) return event.again();
     handleContinue();
   }
 
   const bottomActionTitle = (() => {
+    if (availability.canBook && eventWaits) return event.failed ? "Retry the event" : "Checking entries";
     switch (availability.status) {
       case "dates_required":
         return "Choose dates";
@@ -486,7 +533,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
   })();
 
   const bottomActionDisabled =
-    availability.status === "dates_required" || availability.status === "unknown" ? false : !canContinue;
+    availability.status === "dates_required" || availability.status === "unknown" || (availability.canBook && event.failed && Boolean(eventSlug)) ? false : !canContinue;
 
   if (loading) {
     return (
@@ -515,7 +562,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
 
   return (
     <View style={styles.flex}>
-      <SafeScreen contentStyle={styles.body}>
+      <SafeScreen contentStyle={styles.body} scrollRef={page}>
         <ScreenHeader title="Review booking" subtitle="Confirm the details, then pay to lock it in." onBack={() => navigation.goBack()} />
 
         {/* Property summary */}
@@ -556,9 +603,6 @@ export function BookingReviewScreen({ navigation, route }: Props) {
             </AppText>
             {checkIn && checkOut && nights > 0 ? (
               <Pressable accessibilityRole="button" onPress={() => setCalendarVisible(true)} style={styles.dateCard}>
-                <View style={styles.dateIcon}>
-                  <CalendarDays color={colors.primary} size={16} />
-                </View>
                 <View style={styles.dateCol}>
                   <AppText variant="caption" weight="semiBold" tone="muted">
                     CHECK IN
@@ -727,7 +771,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
                   Ages 13+
                 </AppText>
               </View>
-              <Stepper value={adults} onChange={setAdults} min={1} max={30} />
+              <Stepper value={adults} onChange={setAdults} min={Math.max(1, running.length - children)} max={30} />
             </View>
             <View style={styles.counterRow}>
               <View style={styles.flex}>
@@ -738,7 +782,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
                   Ages 0 to 12
                 </AppText>
               </View>
-              <Stepper value={children} onChange={setChildren} min={0} max={30} />
+              <Stepper value={children} onChange={setChildren} min={Math.max(0, running.length - adults)} max={30} />
             </View>
             <View style={styles.counterRow}>
               <View style={styles.flex}>
@@ -765,6 +809,21 @@ export function BookingReviewScreen({ navigation, route }: Props) {
             </AppText> : null}
           </AppStack>
         </AppCard>
+
+        {/* Entries of the event this place hosts */}
+        {offer ? (
+          <View onLayout={(e) => { runnersAt.current = e.nativeEvent.layout.y; }}>
+            <EventRunners offer={offer} runners={runners} first={{ name: guestName, phone: guestPhone }} checked={runnersChecked}
+              onChange={(next) => {
+                setError(null);
+                // Every runner sleeps here, so one more than the guests is one more guest.
+                if (next.length > guestCount) setAdults((n) => n + next.length - guestCount);
+                if (next.length !== runners.length) setRunnersChecked(false);
+                setRunners(next);
+              }} />
+          </View>
+        ) : event.failed && eventSlug ? <LoadProblem what="Entries" onRetry={event.again} slim />
+          : eventSlug && !event.asking && nights > 0 && priceSelectionReady ? <AppText variant="label" weight="semiBold" tone="warning">No entry can be added on these nights. You are booking the stay only.</AppText> : null}
 
         {/* Guest details */}
         <AppCard>
@@ -883,6 +942,14 @@ export function BookingReviewScreen({ navigation, route }: Props) {
                   </AppText>
                   <AppText variant="bodySmall" weight="semiBold">{formatStayAmount(extraGuestSubtotal)}</AppText>
                 </View> : null}
+                {bill && bill.saving > 0 ? <View style={styles.priceRow}>
+                  <AppText variant="bodySmall" weight="semiBold" tone="primary" style={styles.flex}>Event price</AppText>
+                  <AppText variant="bodySmall" weight="semiBold" tone="primary">less {formatStayAmount(bill.saving)}</AppText>
+                </View> : null}
+                {bill && offer && bill.entries > 0 ? <View style={styles.priceRow}>
+                  <AppText variant="bodySmall" tone="muted" style={styles.flex}>{entryWord(running.length)} for {offer.title}</AppText>
+                  <AppText variant="bodySmall" weight="semiBold">{formatStayAmount(bill.entries)}</AppText>
+                </View> : null}
                 {transportFare > 0 ? (
                   <AppStack gap={2}>
                     <View style={styles.priceRow}>
@@ -951,7 +1018,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
         <View style={styles.barRow}>
           <View style={styles.flex}>
             <AppText variant="caption" tone="soft">
-              {showTotal ? "Total" : "No confirmed total"}
+              {!showTotal ? "No confirmed total" : bill?.entries ? `Stay and ${entryWord(running.length)}` : "Total"}
             </AppText>
             {showTotal ? (
               <StayPrice
@@ -963,7 +1030,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
               />
             ) : (
               <AppText variant="titleSm" weight="extraBold" tone="muted">
-                —
+                Not ready
               </AppText>
             )}
           </View>
@@ -998,7 +1065,7 @@ export function BookingReviewScreen({ navigation, route }: Props) {
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: colors.surface },
+  flex: { flex: 1, minWidth: 0 },
   body: { gap: spacing[4], paddingBottom: spacing[6] },
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing[5] },
   propRow: { flexDirection: "row", gap: spacing[3], minWidth: 0 },

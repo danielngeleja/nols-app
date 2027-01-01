@@ -6,8 +6,9 @@ import { useReducedMotion } from "../lib/useReducedMotion";
 import { BEDS, bedList, bedWords, type BedName, planRows } from "../properties/sleeping";
 import { colors } from "../theme";
 import { AppText } from "./AppText";
+import { OWN } from "./FurnitureLine";
 
-type Bedroom = { name: string; bedsSummary: string; sleeps: number | null };
+type Bedroom = { name: string; bedsSummary: string; sleeps: number | null; /** The tenant brings the bed. */ ownBed?: boolean };
 
 const HEIGHT = 48;
 const GAP = 22;
@@ -24,10 +25,10 @@ export function BedroomPlan({ bedrooms }: { bedrooms: Bedroom[] }) {
             const place = rows.slice(0, r).reduce((sum, one) => sum + one.length, 0) + i;
             const named = !/^bedroom\s*\d*$/i.test(room.name);
             return (
-              <View key={place} accessible accessibilityLabel={`${room.name}. ${room.bedsSummary || "Beds not listed"}${room.sleeps ? `. Sleeps ${room.sleeps}` : ""}`} style={[styles.room, i > 0 && styles.beside]}>
-                <Settle place={place}><Beds summary={room.bedsSummary} /></Settle>
+              <View key={place} accessible accessibilityLabel={`${room.name}. ${room.bedsSummary || (room.ownBed ? "You bring the bed" : "Beds not listed")}${room.sleeps ? `. Sleeps ${room.sleeps}` : ""}`} style={[styles.room, i > 0 && styles.beside]}>
+                <Settle place={place}>{room.ownBed && !room.bedsSummary ? <OwnBed /> : <Beds summary={room.bedsSummary} />}</Settle>
                 {named ? <AppText variant="caption" tone="primary" numberOfLines={1} maxFontSizeMultiplier={1.15} style={styles.center}>{room.name}</AppText> : null}
-                <AppText variant="caption" weight="semiBold" tone={room.bedsSummary ? "default" : "soft"} maxFontSizeMultiplier={1.15} style={styles.center}>{bedWords(room.bedsSummary)}</AppText>
+                <AppText variant="caption" weight="semiBold" tone={room.bedsSummary ? "default" : "soft"} maxFontSizeMultiplier={1.15} style={[styles.center, room.ownBed && !room.bedsSummary && styles.own]}>{room.ownBed && !room.bedsSummary ? "Your bed" : bedWords(room.bedsSummary)}</AppText>
                 {room.sleeps ? <AppText variant="caption" tone="muted" maxFontSizeMultiplier={1.15} style={styles.center}>sleeps {room.sleeps}</AppText> : null}
               </View>
             );
@@ -35,6 +36,16 @@ export function BedroomPlan({ bedrooms }: { bedrooms: Bedroom[] }) {
         </View>
       ))}
     </View>
+  );
+}
+
+/** The place a tenant's own bed takes. */
+function OwnBed() {
+  const { wide, long } = BEDS.Queen;
+  return (
+    <Svg width="100%" height={HEIGHT} viewBox={`0 0 ${wide + 8} ${LONG + 8}`}>
+      <G x={4} y={4} fill="none" stroke={OWN} strokeWidth={6} strokeDasharray="16 13" strokeLinecap="round"><Rect width={wide} height={long} rx={14} /><Path d={`M4 70H${wide - 4}`} /></G>
+    </Svg>
   );
 }
 
@@ -104,6 +115,7 @@ const styles = StyleSheet.create({
   beside: { borderLeftWidth: 1.5, borderColor: colors.brand[200] },
   center: { textAlign: "center", marginTop: 3 },
   none: { height: HEIGHT },
+  own: { color: OWN },
   alone: { flexDirection: "row", alignItems: "center", gap: 14 },
   small: { width: 112, paddingVertical: 9, paddingHorizontal: 6 },
   size: { marginVertical: 2 },

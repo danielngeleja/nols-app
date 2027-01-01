@@ -1,6 +1,7 @@
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 
+import { clearSavedTickets } from "../events/savedTickets";
 import type { AuthUser } from "./types";
 
 const TOKEN_KEY = "nolsaf.mobile.authToken";
@@ -35,6 +36,8 @@ export async function storeToken(token: string) {
 }
 
 export async function clearStoredToken() {
+  // Event tickets kept for offline belong to the account that leaves.
+  void clearSavedTickets();
   const storage = getWebStorage();
   if (storage) {
     storage.removeItem(TOKEN_KEY);

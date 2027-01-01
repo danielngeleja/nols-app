@@ -1,25 +1,12 @@
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useFocusEffect } from "@react-navigation/native";
-import {
-  Award,
-  BedDouble,
-  CalendarHeart,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Coffee,
-  Gift,
-  MapPin,
-  Search,
-  SlidersHorizontal,
-  Star
-} from "lucide-react-native";
+import { Award, BedDouble, CalendarHeart, Check, CheckCircle2, ChevronDown, ChevronRight, Coffee, Gift, MapPin, Search, Ban, Cake, Citrus, CupSoda, Eye, EyeOff, GlassWater, type LucideIcon, Martini, ShieldAlert, Star } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from "react-native";
 
 import { useAuth } from "../auth";
 import { LoadProblem, PageLoading, AppButton, AppText, OptionPickerSheet, SafeScreen, ScreenHeader } from "../components";
+import { PreferenceStop } from "../components/PreferenceRail";
 import { StoryTop } from "../components/StoryTop";
 import {
   KARIBU_DIETARY,
@@ -35,7 +22,7 @@ import {
 } from "../karibu";
 import { getErrorMessage } from "../lib/apiClient";
 import { RootStackParamList } from "../navigation/types";
-import { colors, radius, shadows, spacing } from "../theme";
+import { colors, fonts, radius, shadows, spacing } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "KaribuStory">;
 
@@ -411,97 +398,67 @@ function PreferencesCard({ token, initial, onChange }: { token: string; initial:
     }
   }
 
+  const drinks = draft.drinkLikes.length > 0, diet = draft.dietaryTags.length > 0 || Boolean(draft.dietaryNote?.trim());
   return (
-    <View style={styles.card}>
-      <View style={[styles.cardHead, styles.cardHeadRow]}>
-        <View style={styles.darkTileSmall}><SlidersHorizontal color={colors.brand[200]} size={17} /></View>
-        <View style={styles.flex}>
-          <AppText variant="titleSm" weight="extraBold">Your preferences</AppText>
-          <AppText variant="caption" tone="soft">Optional. Tell us what you enjoy so a welcome suits you.</AppText>
-        </View>
+    <View style={styles.prefs}>
+      <View style={styles.prefTitle}>
+        <AppText accessibilityRole="header" variant="titleSm" weight="bold" style={styles.flex}>Your preferences</AppText>
+        <AppText variant="label" tone="muted">Optional</AppText>
       </View>
-
-      <PrefGroup title="Drinks I enjoy" hint="Pick any you like.">
-        <View style={styles.chipRow}>
-          {KARIBU_DRINKS.map(([key, label]) => (
-            <Chip key={key} on={draft.drinkLikes.includes(key)} label={label} onPress={() => set({ drinkLikes: toggle(draft.drinkLikes, key) })} />
-          ))}
-        </View>
-      </PrefGroup>
-
-      <PrefGroup title="Dietary needs or allergies" hint="We never choose a drink that clashes with these.">
-        <View style={styles.chipRow}>
-          {KARIBU_DIETARY.map(([key, label]) => (
-            <Chip key={key} on={draft.dietaryTags.includes(key)} label={label} onPress={() => set({ dietaryTags: toggle(draft.dietaryTags, key) })} />
-          ))}
-        </View>
-        <TextInput
-          value={draft.dietaryNote ?? ""}
-          onChangeText={(text) => set({ dietaryNote: text })}
-          maxLength={200}
-          placeholder="Anything else, for example no ice"
-          placeholderTextColor={colors.softText}
-          style={styles.textInput}
-        />
-      </PrefGroup>
-
-      <View style={[styles.prefGroup, styles.rowDivider]}>
-        <View style={styles.switchRow}>
-          <View style={styles.flex}>
-            <AppText variant="bodySmall" weight="extraBold">Celebrate special days</AppText>
-            <AppText variant="caption" tone="soft">If a stay falls on your birthday, we may mark it with you.</AppText>
+      <View style={styles.prefCard}>
+        <PreferenceStop Icon={Coffee} title="Drinks I enjoy" on={drinks}>
+          <View style={styles.chipRow}>
+            {KARIBU_DRINKS.map(([key, label]) => <Pick key={key} Icon={DRINK[key]} on={draft.drinkLikes.includes(key)} label={label} onPress={() => set({ drinkLikes: toggle(draft.drinkLikes, key) })} />)}
           </View>
-          <Switch value={draft.celebrateOptIn} onValueChange={(on) => set({ celebrateOptIn: on })} trackColor={{ true: colors.primary, false: colors.border }} />
-        </View>
-        {draft.celebrateOptIn ? (
-          <View style={styles.birthdayBox}>
-            <View style={styles.selectRow}>
-              <SelectField label={draft.birthday ? String(draft.birthday.day) : "Day"} placeholder={!draft.birthday} onPress={() => setPicker("day")} style={styles.dayField} />
-              <SelectField label={draft.birthday ? MONTHS[draft.birthday.month - 1] : "Month"} placeholder={!draft.birthday} onPress={() => setPicker("month")} style={styles.flex} />
-            </View>
-            <AppText variant="caption" tone="soft">Day and month only. We never ask for the year.</AppText>
-            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: birthdayIsMine }} onPress={() => { setBirthdayIsMine(!birthdayIsMine); setStatus(null); }} style={styles.checkRow} hitSlop={6}>
-              <View style={[styles.checkbox, birthdayIsMine && styles.checkboxOn]}>
-                {birthdayIsMine ? <Check color={colors.white} size={12} strokeWidth={3} /> : null}
+        </PreferenceStop>
+
+        <PreferenceStop Icon={ShieldAlert} title="Never serve me" text="Diet and allergies" on={diet}>
+          <View style={styles.chipRow}>
+            {KARIBU_DIETARY.map(([key, label]) => <Pick key={key} care on={draft.dietaryTags.includes(key)} label={CARE[key]} says={label} onPress={() => set({ dietaryTags: toggle(draft.dietaryTags, key) })} />)}
+          </View>
+          <TextInput value={draft.dietaryNote ?? ""} onChangeText={(text) => set({ dietaryNote: text })} maxLength={200} placeholder="Anything else, such as ice" accessibilityLabel="Anything else we should never serve" placeholderTextColor={colors.softText} style={styles.prefInput} />
+        </PreferenceStop>
+
+        <PreferenceStop Icon={Cake} title="Celebrate my birthday" text={draft.celebrateOptIn ? "Day and month only" : "If a stay falls on it"} on={draft.celebrateOptIn}
+          end={<Switch accessibilityLabel="Celebrate my birthday" value={draft.celebrateOptIn} onValueChange={(on) => set({ celebrateOptIn: on })} thumbColor={colors.white} trackColor={{ true: colors.primary, false: "#b6c5c0" }} />}>
+          {draft.celebrateOptIn ? (
+            <>
+              <View style={styles.dateBox}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Birthday day" onPress={() => setPicker("day")} style={[styles.datePart, styles.dateDay]}>
+                  <AppText variant="bodySmall" weight="bold" tone={draft.birthday ? "primary" : "soft"}>{draft.birthday ? draft.birthday.day : "Day"}</AppText><ChevronDown color={colors.primary} size={16} />
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel="Birthday month" onPress={() => setPicker("month")} style={[styles.datePart, styles.flex]}>
+                  <AppText variant="bodySmall" weight="bold" tone={draft.birthday ? "primary" : "soft"} numberOfLines={1} style={styles.flex}>{draft.birthday ? MONTHS[draft.birthday.month - 1] : "Month"}</AppText><ChevronDown color={colors.primary} size={16} />
+                </Pressable>
               </View>
-              <AppText variant="caption" weight="semiBold">This is my own birthday</AppText>
-            </Pressable>
-          </View>
+              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: birthdayIsMine }} onPress={() => { setBirthdayIsMine(!birthdayIsMine); setStatus(null); }} style={styles.checkRow}>
+                <View style={[styles.checkbox, birthdayIsMine && styles.checkboxOn]}>{birthdayIsMine ? <Check color={colors.white} size={14} strokeWidth={3} /> : null}</View>
+                <AppText variant="label" weight="semiBold">It is my own birthday</AppText>
+              </Pressable>
+            </>
+          ) : null}
+        </PreferenceStop>
+
+        <PreferenceStop last Icon={draft.shareWithProperty ? Eye : EyeOff} title="Share with the place" text={draft.shareWithProperty ? "Seen during your stay only" : "The place sees nothing"} on={draft.shareWithProperty}
+          end={<Switch accessibilityLabel="Share with the place" value={draft.shareWithProperty} onValueChange={(on) => set({ shareWithProperty: on })} thumbColor={colors.white} trackColor={{ true: colors.primary, false: "#b6c5c0" }} />} />
+
+        {status ? <AppText accessibilityLiveRegion="polite" variant="label" weight="bold" tone={status.ok ? "success" : "danger"}>{status.text}</AppText> : null}
+        {dirty ? (
+          <>
+            {birthdayIncomplete ? <AppText variant="label" weight="semiBold" tone="warning">Pick your birthday and say it is yours, or switch it off.</AppText> : null}
+            <AppButton title="Save changes" loading={saving === "save"} disabled={Boolean(saving) || birthdayIncomplete} onPress={save} />
+          </>
         ) : null}
       </View>
-
-      <View style={[styles.prefGroup, styles.rowDivider]}>
-        <View style={styles.switchRow}>
-          <View style={styles.flex}>
-            <AppText variant="bodySmall" weight="extraBold">Share with the property</AppText>
-            <AppText variant="caption" tone="soft">Staff see your drinks and dietary needs during your stay only.</AppText>
-          </View>
-          <Switch value={draft.shareWithProperty} onValueChange={(on) => set({ shareWithProperty: on })} trackColor={{ true: colors.primary, false: colors.border }} />
-        </View>
-      </View>
-
-      <View style={[styles.prefFooter, styles.rowDivider]}>
-        {status ? <AppText variant="caption" weight="bold" tone={status.ok ? "success" : "danger"}>{status.text}</AppText> : null}
-        <AppButton title="Save changes" loading={saving === "save"} disabled={!dirty || Boolean(saving) || birthdayIncomplete} onPress={save} icon={<Check color={colors.white} size={16} />} />
-        <AppText variant="caption" tone="soft" style={styles.centerText}>
-          Only you and NoLSAF see these{draft.shareWithProperty ? ", plus the property while you stay there" : ""}. Never used for marketing.
-        </AppText>
-        {confirmClear ? (
+      {hasAnything ? (
+        confirmClear ? (
           <View style={styles.clearConfirm}>
-            <AppText variant="caption" tone="muted">Clear everything?</AppText>
-            <Pressable accessibilityRole="button" onPress={clearAll} disabled={Boolean(saving)} hitSlop={6}>
-              <AppText variant="caption" weight="extraBold" tone="danger">{saving === "clear" ? "Clearing" : "Yes, clear"}</AppText>
-            </Pressable>
-            <Pressable accessibilityRole="button" onPress={() => setConfirmClear(false)} hitSlop={6}>
-              <AppText variant="caption" weight="extraBold" tone="soft">Keep</AppText>
-            </Pressable>
+            <AppText variant="label" weight="semiBold">Clear everything?</AppText>
+            <Pressable accessibilityRole="button" onPress={clearAll} disabled={Boolean(saving)} style={styles.clearLink}><AppText variant="label" weight="bold" tone="danger">{saving === "clear" ? "Clearing" : "Yes, clear"}</AppText></Pressable>
+            <Pressable accessibilityRole="button" onPress={() => setConfirmClear(false)} style={styles.clearLink}><AppText variant="label" weight="bold" tone="primary">Keep</AppText></Pressable>
           </View>
-        ) : hasAnything ? (
-          <Pressable accessibilityRole="button" onPress={() => setConfirmClear(true)} style={styles.clearLink} hitSlop={6}>
-            <AppText variant="caption" weight="extraBold" tone="soft">Clear my preferences</AppText>
-          </Pressable>
-        ) : null}
-      </View>
+        ) : <Pressable accessibilityRole="button" onPress={() => setConfirmClear(true)} style={styles.clearLink}><AppText variant="label" weight="bold" tone="muted">Clear my preferences</AppText></Pressable>
+      ) : null}
 
       <OptionPickerSheet
         visible={picker === "day"}
@@ -527,13 +484,18 @@ function PreferencesCard({ token, initial, onChange }: { token: string; initial:
   );
 }
 
-function PrefGroup({ title, hint, children }: { title: string; hint: string; children: React.ReactNode }) {
+const DRINK: Record<(typeof KARIBU_DRINKS)[number][0], LucideIcon> = { TEA_COFFEE: Coffee, FRESH_JUICE: Citrus, SOFT_DRINK: CupSoda, WATER: GlassWater, MOCKTAIL: Martini };
+/** Under "Never serve me" each diet is named by what stays away. */
+const CARE: Record<(typeof KARIBU_DIETARY)[number][0], string> = { NO_SUGAR: "Sugar", LACTOSE_FREE: "Milk", NUT_ALLERGY: "Nuts", VEGETARIAN: "Meat" };
+
+/** Green is what they enjoy, amber is what must stay away. */
+function Pick({ on, label, says, care, Icon, onPress }: { on: boolean; label: string; says?: string; care?: boolean; Icon?: LucideIcon; onPress: () => void }) {
+  const Mark = Icon ?? Ban, tint = on ? (care ? colors.warningText : colors.white) : colors.mutedText;
   return (
-    <View style={[styles.prefGroup, styles.rowDivider]}>
-      <AppText variant="bodySmall" weight="extraBold">{title}</AppText>
-      <AppText variant="caption" tone="soft">{hint}</AppText>
-      <View style={styles.prefBody}>{children}</View>
-    </View>
+    <Pressable accessibilityRole="checkbox" accessibilityLabel={says ?? label} accessibilityState={{ checked: on }} onPress={onPress} style={[styles.pick, on && (care ? styles.pickCare : styles.pickOn)]}>
+      <Mark color={tint} size={16} />
+      <AppText variant="label" weight={on ? "bold" : "semiBold"} tone={on && !care ? "inverse" : "default"} style={on && care && styles.careText}>{label}</AppText>
+    </Pressable>
   );
 }
 
@@ -542,15 +504,6 @@ function Chip({ on, label, onPress }: { on: boolean; label: string; onPress: () 
     <Pressable accessibilityRole="button" accessibilityState={{ selected: on }} onPress={onPress} style={[styles.chip, on && styles.chipOn]}>
       {on ? <Check color={colors.primary} size={13} strokeWidth={3} /> : null}
       <AppText variant="caption" weight={on ? "extraBold" : "semiBold"} tone={on ? "primary" : "default"}>{label}</AppText>
-    </Pressable>
-  );
-}
-
-function SelectField({ label, placeholder, onPress, style }: { label: string; placeholder: boolean; onPress: () => void; style?: object }) {
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={[styles.select, style]}>
-      <AppText variant="bodySmall" weight="semiBold" tone={placeholder ? "soft" : "default"} numberOfLines={1} style={styles.flex}>{label}</AppText>
-      <ChevronDown color={colors.softText} size={16} />
     </Pressable>
   );
 }
@@ -569,7 +522,6 @@ const styles = StyleSheet.create({
   nextStay: { flexDirection: "row", alignItems: "center", gap: spacing[3], padding: spacing[4] },
   iconTile: { width: 40, height: 40, borderRadius: radius.md, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50] },
   darkTile: { width: 46, height: 46, borderRadius: radius.lg, alignItems: "center", justifyContent: "center", backgroundColor: colors.primaryDeep },
-  darkTileSmall: { width: 38, height: 38, borderRadius: radius.md, alignItems: "center", justifyContent: "center", backgroundColor: colors.primaryDeep },
   rowDivider: { borderTopWidth: 1, borderTopColor: colors.border },
   rowPressed: { backgroundColor: colors.surface },
   momentRow: { gap: spacing[2], padding: spacing[4] },
@@ -586,22 +538,25 @@ const styles = StyleSheet.create({
   emptyStory: { alignItems: "center", gap: spacing[2], borderTopWidth: 1, borderTopColor: colors.border, padding: spacing[6] },
   milestoneRow: { flexDirection: "row", alignItems: "center", gap: spacing[3], borderTopWidth: 1, borderTopColor: colors.border, padding: spacing[4] },
   milestoneIcon: { width: 40, height: 40, borderRadius: radius.full, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand[50], borderWidth: 2, borderColor: colors.brand[100] },
-  prefGroup: { gap: 2, padding: spacing[4] },
-  prefBody: { gap: spacing[3], marginTop: spacing[3] },
+  prefs: { gap: spacing[3] },
+  prefTitle: { flexDirection: "row", alignItems: "baseline", paddingHorizontal: 2 },
+  prefCard: { gap: 0, borderRadius: radius.md, borderWidth: 1, borderColor: "#c6ddd5", backgroundColor: colors.white, padding: spacing[4] },
+  pick: { minHeight: 38, flexDirection: "row", alignItems: "center", gap: 7, borderRadius: radius.sm, borderWidth: 1, borderColor: "#a9cfc3", paddingHorizontal: 11 },
+  pickOn: { borderColor: colors.primary, backgroundColor: colors.primary },
+  pickCare: { borderColor: "#dba96a", backgroundColor: "#fff6e9" },
+  careText: { color: colors.warningText },
+  prefInput: { minHeight: 44, borderRadius: radius.sm, borderWidth: 1, borderColor: "#c6ddd5", paddingHorizontal: spacing[3], paddingVertical: spacing[2], color: colors.ink, fontFamily: fonts.regular, fontSize: 15 },
+  dateBox: { flexDirection: "row", borderRadius: radius.sm, borderWidth: 1, borderColor: "#a9cfc3" },
+  datePart: { minHeight: 46, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, paddingHorizontal: spacing[3] },
+  dateDay: { width: 76, borderRightWidth: 1, borderColor: "#a9cfc3" },
   chipRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing[2] },
   chip: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 36, borderRadius: radius.full, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, paddingHorizontal: spacing[3] },
   chipOn: { borderColor: colors.primary, backgroundColor: colors.brand[50] },
   textInput: { minHeight: 44, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, paddingHorizontal: spacing[3], paddingVertical: spacing[2], color: colors.ink, fontSize: 14 },
   textArea: { minHeight: 80, textAlignVertical: "top" },
-  switchRow: { flexDirection: "row", alignItems: "center", gap: spacing[3] },
-  birthdayBox: { gap: spacing[2], marginTop: spacing[3] },
-  selectRow: { flexDirection: "row", gap: spacing[2] },
-  dayField: { width: 96 },
-  select: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: spacing[2], borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.white, paddingHorizontal: spacing[3] },
-  checkRow: { flexDirection: "row", alignItems: "center", gap: spacing[2], alignSelf: "flex-start" },
-  checkbox: { width: 18, height: 18, borderRadius: 4, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center", backgroundColor: colors.white },
+  checkRow: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 40, alignSelf: "flex-start" },
+  checkbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: "#9ab7ac", alignItems: "center", justifyContent: "center", backgroundColor: colors.white },
   checkboxOn: { borderColor: colors.primary, backgroundColor: colors.primary },
-  prefFooter: { gap: spacing[3], padding: spacing[4], backgroundColor: colors.surface },
   clearConfirm: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing[4] },
-  clearLink: { alignSelf: "center" }
+  clearLink: { alignSelf: "center", minHeight: 40, justifyContent: "center", paddingHorizontal: spacing[2] }
 });
