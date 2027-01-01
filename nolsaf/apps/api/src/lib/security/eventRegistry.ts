@@ -131,6 +131,7 @@ export const SECURITY_EVENTS: Record<string, SecurityEventDef> = {
   NRMS_DISPUTE_EXPORT: ev("DATA_ACCESS", "info"),
   AUDIT_LOG_ACCESSED: ev("DATA_ACCESS", "info", "admin"),
   AUDIT_LOG_EXPORTED: ev("DATA_ACCESS", "notice", "admin"),
+  NEWSLETTER_EXPORTED: ev("DATA_ACCESS", "notice", "admin"),
   COMPANY_PACK_PRINTED: ev("DATA_ACCESS", "info", "admin"),
   DOCUMENT_VIEWED: ev("DATA_ACCESS", "info", "admin"),
   LONG_STAY_TENANT_ID_VIEW: ev("DATA_ACCESS", "info", "admin"),
