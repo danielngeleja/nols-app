@@ -1,5 +1,3 @@
-"use client";
-
 import { TermsSection } from "./Terms";
 
 export const VERIFICATION_LAST_UPDATED = "1 January 2026";

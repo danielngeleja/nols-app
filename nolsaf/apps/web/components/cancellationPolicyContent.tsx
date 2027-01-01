@@ -1,9 +1,7 @@
-"use client";
-
 import Link from "@/components/PolicyLink";
 import { TermsSection } from "./Terms";
 
-export const CANCELLATION_POLICY_LAST_UPDATED = "12 July 2026";
+export const CANCELLATION_POLICY_LAST_UPDATED = "1 January 2027";
 
 export const CANCELLATION_POLICY_SECTIONS: TermsSection[] = [
   {
@@ -41,6 +39,10 @@ export const CANCELLATION_POLICY_SECTIONS: TermsSection[] = [
         <p>
           <strong>2.4 Cancellation Process</strong><br />
           Cancellations must be initiated through the NoLSAF platform using the &quot;Cancel Booking&quot; feature in the User&apos;s account dashboard, or via email to <a href="mailto:info@nolsaf.com" className="text-blue-600 hover:text-blue-800 underline">info@nolsaf.com</a> (using the address provided in the booking confirmation). Users will receive an email confirmation of their cancellation request, which will include details regarding any applicable refunds, cancellation fees, and the timeline for processing refunds.
+        </p>
+        <p>
+          <strong>2.5 Late Cancellations</strong><br />
+          Cancellations made less than 4 days (96 hours) before the scheduled check-in time are not eligible for a refund, unless the free cancellation period in section 2.1 still applies. If a genuine emergency prevents the User from travelling, the User may write to <a href="mailto:cancellation@nolsaf.com" className="text-blue-600 hover:text-blue-800 underline">cancellation@nolsaf.com</a> with supporting evidence, and NoLSAF will review the request. This section does not apply where the property owner or NoLSAF cancels the booking, which is covered by section 9. This section applies to bookings made on or after 1 February 2027.
         </p>
       </div>
     ),

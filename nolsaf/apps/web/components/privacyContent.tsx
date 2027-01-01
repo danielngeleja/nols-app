@@ -1,8 +1,6 @@
-"use client";
-
 import { TermsSection } from "./Terms";
 
-export const PRIVACY_LAST_UPDATED = "24 December 2026";
+export const PRIVACY_LAST_UPDATED = "1 January 2027";
 
 export const PRIVACY_SECTIONS: TermsSection[] = [
   {
@@ -267,7 +265,7 @@ export const PRIVACY_SECTIONS: TermsSection[] = [
           e. Prevent fraud and unauthorized transactions<br />
           f. Comply with financial regulations<br />
           g. Record transaction references, checkout session IDs, payer phone numbers, bank codes, card checkout URLs, webhook payloads, and payment status updates needed for reconciliation and support<br />
-          <em>Example: When you pay for a booking, we securely transmit your payment details to our payment processor (like AzamPay or Stripe) to complete the transaction. We don't store your full credit card number.</em>
+          <em>Example: When you pay for a booking, we securely transmit your payment details to our payment processor (like AzamPay) to complete the transaction. We don't store your full credit card number.</em>
         </p>
 
         <p>
@@ -316,7 +314,7 @@ export const PRIVACY_SECTIONS: TermsSection[] = [
         <p>
           <strong>4.1 Service Providers</strong><br />
           We share information with trusted third-party service providers who assist us in operating our platform, including;<br />
-          a. Payment processors (Stripe, AzamPay, M-Pesa, Mixx by Yas, Airtel Money, HaloPesa) - to process payments<br />
+          a. Payment processors (AzamPay, M-Pesa, Mixx by Yas, Airtel Money, HaloPesa, banks and card processors) - to process payments<br />
           b. Cloud hosting providers - to store and manage data<br />
           c. Email service providers - to send communications<br />
           d. SMS service providers - to send text messages and OTP codes<br />

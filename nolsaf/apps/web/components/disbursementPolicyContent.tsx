@@ -1,9 +1,7 @@
-"use client";
-
 import Link from "@/components/PolicyLink";
 import { TermsSection } from "./Terms";
 
-export const DISBURSEMENT_POLICY_LAST_UPDATED = "30 December 2026";
+export const DISBURSEMENT_POLICY_LAST_UPDATED = "1 January 2027";
 
 export const DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
   {
@@ -132,9 +130,6 @@ export const DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
         </p>
         <p>
           <strong>4.2.2 Bank Transfers:</strong> Direct bank transfers to verified bank accounts. Property Owners and Drivers must provide accurate bank account details including account number, bank name, branch, and account holder name matching their registered identity.
-        </p>
-        <p>
-          <strong>4.2.3 Payment Platform Accounts:</strong> PayPal, Stripe, or other supported payment platform accounts, where applicable and supported by NoLSAF.
         </p>
         <p>
           <strong>4.3 Payment Method Selection</strong><br />
@@ -294,37 +289,11 @@ export const DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
           <strong>5.6.2 Bank Transfers:</strong> Typically 1-5 business days after payout initiation, depending on the bank and country.
         </p>
         <p>
-          <strong>5.6.3 Payment Platforms:</strong> Processing times vary by platform and may take 1-7 business days.
-        </p>
-        <p>
-          <strong>5.2 Minimum Payout Threshold</strong><br />
-          NoLSAF may establish minimum payout thresholds to ensure efficient processing and reduce transaction costs. Earnings below the minimum threshold will accumulate in the Property Owner&apos;s or Driver&apos;s account until the threshold is reached.
-        </p>
-        <p>
-          <strong>5.2.1 Threshold Amounts:</strong> Minimum payout thresholds may vary by payment method and will be clearly communicated to Property Owners and Drivers through their dashboard. Thresholds may be adjusted with advance notice as outlined in section 12 (Amendments to Disbursement Policy).
-        </p>
-        <p>
-          <strong>5.2.2 Accumulation Period:</strong> Earnings below the minimum threshold will remain in the Property Owner&apos;s or Driver&apos;s account and will be disbursed once the threshold is reached or upon account closure, whichever comes first.
-        </p>
-        <p>
-          <strong>5.3 Payout Processing Time</strong><br />
-          Once a payout is initiated, the time for funds to appear in the Property Owner&apos;s or Driver&apos;s account depends on the payment method selected. Processing times may vary:
-        </p>
-        <p>
-          <strong>5.3.1 Mobile Money:</strong> Typically 1-3 business days after payout initiation.
-        </p>
-        <p>
-          <strong>5.3.2 Bank Transfers:</strong> Typically 3-5 business days after payout initiation, depending on the bank and country.
-        </p>
-        <p>
-          <strong>5.3.3 Payment Platforms:</strong> Processing times vary by platform and may take 3-7 business days.
-        </p>
-        <p>
-          <strong>5.4 Delayed Payouts</strong><br />
+          <strong>5.7 Delayed Payouts</strong><br />
           Payouts may be delayed due to various reasons, including but not limited to: pending disputes, account verification issues, incomplete documentation, platform maintenance, or payment provider delays. Property Owners and Drivers will be notified of any significant delays through their dashboard or via email.
         </p>
         <p>
-          <strong>5.5 Expedited Payouts</strong><br />
+          <strong>5.8 Expedited Payouts</strong><br />
           NoLSAF may offer expedited payout options for Property Owners and Drivers, subject to availability and applicable fees. Expedited payout terms and fees will be clearly communicated when available.
         </p>
       </div>
