@@ -14,6 +14,7 @@ import { REGIONS as TZ_REGIONS } from '@/lib/tzRegions';
 import { groupStayReturn, keepEventTrip } from '@/lib/eventTrip';
 import { keepGroupList, takeGroupList } from '@/lib/groupStayList';
 import { eventReturn, goBackFromProperty } from '@/lib/propertyNavigation';
+import { startRouteProgress } from '@/components/RouteProgress';
 import { eventDays } from '@/lib/eventStays';
 import { groupEventOptions, nightsFit, optionOfHref, type GroupEventOption } from '@/lib/groupEvents';
 import { regionOfTown } from '@/lib/groupStayLink';
@@ -817,6 +818,7 @@ export default function GroupStaysCard({ onCloseAction }: { onCloseAction?: () =
   const goBack = () => {
     // The last change may be younger than the autosave.
     if (fromEvent) keepEventTrip(fromEvent, { people: calculatedHeadcount, ...(useDates && checkInIso && checkOutIso ? { checkIn: checkInIso, checkOut: checkOutIso } : {}) });
+    startRouteProgress();
     goBackFromProperty((href) => router.replace(href));
   };
 

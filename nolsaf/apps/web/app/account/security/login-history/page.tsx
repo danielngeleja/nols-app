@@ -4,5 +4,5 @@ import SecurityLoginHistory from "@/components/account-security/SecurityLoginHis
 import { CUSTOMER_SECURITY } from "@/components/account-security/securityData"
 
 export default function AccountLoginHistoryPage() {
-  return <SecurityLoginHistory scope={CUSTOMER_SECURITY} />
+  return <SecurityLoginHistory scope={CUSTOMER_SECURITY} bare />
 }

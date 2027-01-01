@@ -7,7 +7,7 @@ import type { CollectionSettings } from "./DistributionSettings";
 import type { DistributionProperty } from "./DistributionProperties";
 import StepFlow, { type Step, type StepState } from "./StepFlow";
 
-type Result = { slug: string; title: string; type: string | null; rentalMode?: "NIGHTLY" | "LONG_STAY"; place: string | null; photo: string | null };
+type Result = { slug: string; title: string; type: string | null; rentalMode?: "NIGHTLY" | "LONG_STAY"; monthly?: boolean; place: string | null; photo: string | null };
 const money = (value: number) => `TSh ${Math.round(value).toLocaleString("en-US")}`;
 
 /**
@@ -139,7 +139,7 @@ export default function DistributionPicks({ settings, picks, days, onChanged }: 
           {row.photo ? <img src={row.photo} alt="" className="h-10 w-14 shrink-0 rounded object-cover" /> : <span className="h-10 w-14 shrink-0 rounded bg-slate-100" />}
           <div className="min-w-0 flex-1">
             <p className="m-0 truncate text-sm font-semibold text-slate-950">{row.title}</p>
-            <p className="m-0 truncate text-[11px] text-slate-500">{[row.rentalMode === "LONG_STAY" ? "Monthly rental" : row.type, row.place].filter(Boolean).join(" · ") || "Tanzania"}</p>
+            <p className="m-0 truncate text-[11px] text-slate-500">{[row.rentalMode === "LONG_STAY" ? "Monthly rental" : row.monthly ? `${row.type || "Stay"}, also monthly` : row.type, row.place].filter(Boolean).join(" · ") || "Tanzania"}</p>
           </div>
           <button type="button" disabled={full || !!busy} onClick={() => void add(row.slug)} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-solid border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40">
             {busy === row.slug ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}Add

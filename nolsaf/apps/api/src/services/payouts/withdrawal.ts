@@ -30,6 +30,8 @@ import {
   payoutReleaseEnabled,
   verifiedPayoutAccounts,
 } from "./release.js";
+import { agreedAccount, payoutTargets, propertiesOf } from "./route.js";
+import type { PayAccount } from "./routeAccounts.js";
 import { loadPayoutSafeguards } from "./riskScoring.js";
 import { decideOwnerPayoutLane, loadAutoLaneSettings, startAutoPayout, type PayoutLane } from "./autoLane.js";
 import { ensureRecoveryDeduction, openRecoveryTotal } from "./recovery.js";
@@ -664,7 +666,8 @@ async function notifyWithdrawalReview(releaseId: number, ownerId: number, invoic
     // Prefer a duplicate alert to a withdrawal silently awaiting review.
   }
   if (alreadySent) return;
-  await notifyAdmins(kind, { releaseId, ownerId, invoiceId, reason });
+  const owner = await prisma.user.findUnique({ where: { id: ownerId }, select: { fullName: true, name: true } }).catch(() => null);
+  await notifyAdmins(kind, { releaseId, ownerId, ownerName: owner?.fullName || owner?.name || null, invoiceId, reason });
   await notifyOwner(ownerId, "owner_payout_withdrawal_review", { releaseId }).catch(() => {});
 }
 
@@ -719,7 +722,7 @@ export async function processWithdrawalJobs(now = new Date(), limit = 20): Promi
         continue;
       }
       if (release.status !== "WITHDRAWING") throw new WithdrawalReviewRequired(`Withdrawal release is ${release.status}`);
-      const account = (await verifiedPayoutAccounts(job.ownerId)).find((a) => a.id === job.payoutAccountId);
+      const account = (await verifiedPayoutAccounts(job.ownerId)).find((a) => a.id === job.payoutAccountId) ?? (await agreedAccount(job.ownerId, job.payoutAccountId));
       if (!account || withdrawalAccountFingerprint(account) !== job.accountFingerprint) {
         throw new WithdrawalReviewRequired("The confirmed payout account changed or is no longer verified");
       }
@@ -800,6 +803,11 @@ export async function resolveWithdrawalHandoff(input: {
     const job = await tx.payoutWithdrawalJob.findFirst({
       where: { releaseId: input.releaseId }, orderBy: { id: "desc" },
     });
+    // Claimed on the state that was reviewed, so two admins deciding at once cannot both win.
+    const takeReviewedJob = async (jobId: number, data: Prisma.PayoutWithdrawalJobUpdateManyMutationInput) => {
+      const taken = await tx.payoutWithdrawalJob.updateMany({ where: { id: jobId, status: "REVIEW_REQUIRED" }, data });
+      if (taken.count !== 1) throw new WithdrawalError("CHANGED", "Another admin already dealt with this withdrawal.", 409);
+    };
     if (!release || release.status !== "WITHDRAWING" ||
       (job && (job.status !== "REVIEW_REQUIRED" || job.ownerId !== release.ownerId || job.invoiceId !== release.sourceId))) {
       throw new WithdrawalError("CHANGED", "This withdrawal is no longer awaiting finance review.", 409);
@@ -821,11 +829,11 @@ export async function resolveWithdrawalHandoff(input: {
         data: { status: "AVAILABLE", ...(job?.challengeId === null ? { availableAt: now } : {}) },
       });
       if (returned.count !== 1) throw new WithdrawalError("CHANGED", "The withdrawal changed during review.", 409);
-      if (job) await tx.payoutWithdrawalJob.update({ where: { id: job.id }, data: { status: "CANCELLED", leaseUntil: null, lastError: input.note } });
+      if (job) await takeReviewedJob(job.id, { status: "CANCELLED", leaseUntil: null, lastError: input.note });
     } else {
-      await tx.payoutWithdrawalJob.update({ where: { id: job!.id }, data: {
+      await takeReviewedJob(job!.id, {
         status: "PENDING", attempts: 0, nextAttemptAt: now, leaseUntil: null, lastError: null,
-      } });
+      });
     }
     await tx.auditLog.create({ data: {
       actorId: input.adminId, actorRole: "ADMIN", action: `OWNER_WITHDRAWAL_HANDOFF_${input.action}`,
@@ -901,7 +909,7 @@ export async function remindUnclaimed(now = new Date(), limit = 50): Promise<num
   const dueBy = new Date(now.getTime() - settings.unclaimedAutoDays * 24 * HOUR_MS + UNCLAIMED_REMINDER_LEAD_MS);
   const due = await prisma.payoutRelease.findMany({
     where: { status: "AVAILABLE", availableAt: { lte: dueBy } },
-    select: { id: true, ownerId: true, sourceId: true, availableAt: true },
+    select: { id: true, ownerId: true, sourceId: true, bookingId: true, availableAt: true },
     take: 500,
   });
   const already = await remindedReleaseIds(due.map((r) => r.id));
@@ -918,8 +926,10 @@ export async function remindUnclaimed(now = new Date(), limit = 50): Promise<num
   let reminded = 0;
   const held = await heldOwnerIds([...byOwner.keys()]);
   for (const [ownerId, releases] of [...byOwner].filter(([ownerId]) => !held.has(ownerId)).slice(0, limit)) {
-    const account = (await verifiedPayoutAccounts(ownerId))[0];
-    if (!account) continue; // without a usable account nothing can be sent anyway
+    const targets = await payoutTargets(ownerId, (await verifiedPayoutAccounts(ownerId))[0], now);
+    const placeOf = await propertiesOf(releases.map((r) => r.bookingId), targets);
+    const accounts = [...new Map<number, PayAccount>(releases.flatMap((r) => { const to = targets.of(placeOf.get(r.bookingId)); return to ? [[to.id, to] as const] : []; })).values()];
+    if (!accounts.length) continue; // without a usable account nothing can be sent anyway
     const claims = await prisma.invoice.findMany({
       where: { id: { in: releases.map((r) => r.sourceId) }, ownerId },
       select: { netPayable: true },
@@ -929,7 +939,7 @@ export async function remindUnclaimed(now = new Date(), limit = 50): Promise<num
       ...releases.map((r) => (r.availableAt?.getTime() ?? now.getTime()) + settings.unclaimedAutoDays! * 24 * HOUR_MS)
     );
     const sendOn = new Date(Math.max(latestDeadline, now.getTime() + UNCLAIMED_REMINDER_LEAD_MS));
-    const destination = maskDestination(account.provider, account.accountNumber);
+    const destination = accounts.map((a) => maskDestination(a.provider, a.accountNumber)).join(" and ");
 
     const owner = await loadOwnerContact(ownerId);
     await notifyOwner(ownerId, "owner_payout_unclaimed_reminder", {
@@ -983,8 +993,9 @@ export async function withdrawUnclaimed(now = new Date(), limit = 50): Promise<n
     // Nothing leaves for an owner an admin has paused.
     if ((await loadOwnerPayoutControl(ownerId)).hold) continue;
     const ready = await withdrawableReleases(ownerId, now);
-    const account = (await verifiedPayoutAccounts(ownerId))[0];
-    if (!account || ready.length === 0) continue;
+    if (ready.length === 0) continue;
+    const targets = await payoutTargets(ownerId, (await verifiedPayoutAccounts(ownerId))[0], now);
+    const placeOf = await propertiesOf(ready.map((r) => r.bookingId), targets);
     const staleRows = await prisma.payoutRelease.findMany({
       where: { ownerId, status: "AVAILABLE", availableAt: { lte: cutoff } },
       select: { id: true },
@@ -998,6 +1009,8 @@ export async function withdrawUnclaimed(now = new Date(), limit = 50): Promise<n
     if (staleIds.size === 0) continue;
     let debtRemaining = await openRecoveryTotal(ownerId);
     for (const release of ready.filter((r) => staleIds.has(r.id))) {
+      const account = targets.of(placeOf.get(release.bookingId));
+      if (!account) continue;
       const plannedDeduction = Math.round(Math.min(debtRemaining, release.amount) * 100) / 100;
       const claimed = await prisma.$transaction(async (tx) => {
         await lockOwnerWithdrawalDay(tx, ownerId);

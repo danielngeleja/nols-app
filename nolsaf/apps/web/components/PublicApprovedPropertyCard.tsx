@@ -10,10 +10,14 @@ import { getPropertyCommission, calculatePriceWithCommission } from "../lib/pric
 import { PriceDisplay } from "./PriceDisplay";
 import { formatMoney } from "../lib/money";
 import { sizeText } from "../lib/homeSizes";
+import { stayArea, type AddressParts } from "../lib/stayAddress";
 import { propertyDetailHref } from "../lib/propertyNavigation";
 import { eventVenueDetailHref } from "../lib/publicEventVenue";
+import { furnishingKind, type FurnishingCard } from "../lib/furnishingView";
+import FurnitureLine from "./longStay/FurnitureLine";
+import furnishingCss from "./longStay/furnishing.module.css";
 
-export type PublicApprovedPropertyCardData = {
+export type PublicApprovedPropertyCardData = AddressParts & {
   id?: number;
   slug: string;
   title: string;
@@ -21,10 +25,10 @@ export type PublicApprovedPropertyCardData = {
   primaryImage: string | null;
   basePrice: number | null;
   currency: string | null;
-  monthly?: { monthlyRent: number; currency: string; inspected: boolean };
+  monthly?: { monthlyRent: number; currency: string; inspected: boolean; furnishing?: FurnishingCard | null };
   stayView?: "night" | "month";
   rentalMode?: "NIGHTLY" | "LONG_STAY";
-  longStay?: { monthlyRent: number; currency: string; inspected: boolean } | null;
+  longStay?: { monthlyRent: number; currency: string; inspected: boolean; furnishing?: FurnishingCard | null } | null;
   services?: any;
   type?: string;
   /** Bedrooms in each kind of unit let here; 0 is a private room. */
@@ -71,11 +75,14 @@ export default function PublicApprovedPropertyCard({
   priorityImage = false,
   resultsHref,
   eventVenue,
+  byTheMonth = false,
 }: {
   p: PublicApprovedPropertyCardData;
   systemCommission?: number;
   priorityImage?: boolean;
   resultsHref?: string;
+  /** In a list of long stays every card has room for its furniture. */
+  byTheMonth?: boolean;
   eventVenue?: {
     fromPrice: number | null;
     space: string | undefined;
@@ -90,6 +97,8 @@ export default function PublicApprovedPropertyCard({
     : monthlyView ? detail + (detail.includes("?") ? "&" : "?") + "rental=long-stay" : detail;
   const rating = p.rating && p.rating.count > 0 && p.rating.average > 0 ? p.rating : null;
   const isLongStay = monthlyView || p.rentalMode === "LONG_STAY";
+
+  const furnishing = !eventVenue && isLongStay ? rent?.furnishing : null, kind = furnishingKind(furnishing?.kind);
 
   const size = eventVenue ? "" : sizeText(p.type, p.bedroomSizes, p.matchedBedrooms);
 
@@ -154,20 +163,22 @@ export default function PublicApprovedPropertyCard({
               </span>
             ) : null}
             {!isLongStay || rent?.inspected ? <VerifiedIcon /> : null}
+            {kind ? <span className={furnishingCss.tag} data-kind={kind.key}>{kind.name}</span> : null}
           </div>
         </div>
 
         {/* Location, price and action button */}
         <div className="px-3 pb-3 sm:px-4 sm:pb-4 mt-2 sm:mt-3">
           {/* Location with the price, then bedrooms and rating with "per night", so every card is the same height. */}
-          <div className="flex items-center justify-between gap-2 sm:gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 text-xs text-slate-600">
-                <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
-                <span className="truncate">{p.location || "Tanzania"}</span>
+          {/* The price stands right of the place, which may take two lines. A phone's half-width card has no room for both, so the price drops below, still on the right. */}
+          <div className="flex flex-col gap-0.5 sm:min-h-[30px] sm:flex-row sm:justify-between sm:gap-2">
+            <div className="min-w-0 sm:flex-1">
+              <div className="flex items-start gap-1 text-[11px] leading-[15px] text-slate-600">
+                <MapPin className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />
+                <span className="line-clamp-1 min-w-0 sm:line-clamp-2" title={stayArea(p)}>{stayArea(p)}</span>
               </div>
             </div>
-            <div className="flex-shrink-0 text-right">
+            <div className="flex-shrink-0 text-right leading-4">
               {eventVenue ? (
                 <span className="text-sm font-bold text-slate-900">
                   {eventVenue.fromPrice === null ? "On request" : formatMoney(eventVenue.fromPrice, "TZS")}
@@ -206,6 +217,9 @@ export default function PublicApprovedPropertyCard({
             </div>
             {(!eventVenue || eventVenue.fromPrice !== null) && <div className={`flex-shrink-0 text-right text-[11px] ${isLongStay ? "text-[#49746b]" : "text-slate-500"}`}>{eventVenue ? "starting price" : isLongStay ? "per month" : size && p.matchedBedrooms == null && (p.bedroomSizes?.length ?? 0) > 1 ? <>lowest<span className="hidden sm:inline"> per night</span></> : "per night"}</div>}
           </div>
+
+          {/* The floor is kept when nothing is known, so the row of cards stays level. */}
+          {byTheMonth && isLongStay ? <div className="min-h-[29px] sm:min-h-[34px]">{furnishing ? <FurnitureLine items={furnishing.items} className={furnishingCss.onCard} /> : null}</div> : null}
 
           <div className="mt-3">
             <span className="inline-flex items-center justify-center w-full rounded-xl bg-[#02665e] text-white py-2 sm:py-2.5 text-xs sm:text-sm font-semibold transition-colors group-hover:bg-[#014e47]">

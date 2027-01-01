@@ -14,10 +14,11 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { LONG_STAY_TERM_MONTHS, isLongStayPropertyType, longStayOpen } from "./fees.js";
-import { currentLongStayRates, landlordGate, landlordGateRefusal, parseLongStayTerms, publicLongStayPrice, rentForTerm,publicLongStayView, rowToTerms, termsToRow, todayInEat, wholeHomeRefusal, LongStayListingError } from "./listing.js";
+import { currentLongStayRates, depositForRent, furnishingInventoryRefusal, landlordGate, landlordGateRefusal, parseLongStayTerms, publicLongStayPrice, rentForTerm,publicLongStayView, rowToTerms, termsToRow, todayInEat, wholeHomeRefusal, LongStayListingError } from "./listing.js";
 import { Prisma } from "@prisma/client";
 import { addDays, addonLines, addonRoomLabel, clampTurnover, leaseStartsByTerm, MAX_TURNOVER_DAYS, optionCapacity, syncLeaseBlock, termsForLine, type AddonLine } from "./leaseBlock.js";
 import { publicInspectionReport, monthlyChecks, coversMonthlyChecks, inspectionCurrent } from "./inspection.js";
+import { monthlyPhotosInputRefusal, monthlyPhotosRefusal } from "./monthlyPhotos.js";
 import { MAX_DAYS_TO_MOVE_IN } from "./offerService.js";
 import { moveTenancy } from "./tenancyService.js";
 import { TENANCY_DATE_HOLD_STATUSES } from "./tenancyState.js";
@@ -52,12 +53,15 @@ export const addonSettingsSchema = z.object({
 
 export const addonNoteSchema = z.object({ note: z.string().trim().min(5).max(300) }).strict();
 
-type PropertyRow = { id: number; ownerId: number; type: string; status: string; rentalMode: string | null; roomsSpec: unknown; title?: string | null };
+type PropertyRow = { id: number; ownerId: number; type: string; status: string; rentalMode: string | null; roomsSpec: unknown; title?: string | null; photos?: unknown; photoAreas?: unknown };
 
 /** The fields that need admin review again when they change. */
+/** The database may hand JSON keys back in another order; that is not a change. */
+const sorted = (_key: string, value: any) => (value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value);
+
 function reviewFingerprint(row: any): string {
   const terms = rowToTerms(row);
-  return createHash("sha256").update(JSON.stringify({ terms, rooms: addonLines(row) })).digest("hex");
+  return createHash("sha256").update(JSON.stringify({ terms, rooms: addonLines(row) }, sorted)).digest("hex");
 }
 
 /** The unit types a save asks for, or null for the whole place. */
@@ -159,7 +163,24 @@ export function addonInventoryRefusal(addon: any, previous: unknown, next: unkno
       return "Turn off monthly renting before renaming or reducing the rooms offered by the month.";
     }
   }
-  return null;
+  // Only a change that breaks the promise is stopped, so an older listing can still be edited.
+  const broken = savedFurnishingRefusal(next, addon);
+  return broken && !savedFurnishingRefusal(previous, addon) ? "Monthly tenants are promised this. " + broken : null;
+}
+
+/** Nightly guests sleep in these rooms, so they are never let empty. */
+const NEVER_UNFURNISHED = "Nightly guests stay here too, so this home cannot be unfurnished. Choose furnished or semi-furnished.";
+
+/** Each home let by the month, with the name the owner knows it by. */
+function monthlyHomes(roomsSpec: unknown, row: any) {
+  return addonLines(row)?.map(line => ({ code: line.roomCode as string | null, label: addonRoomLabel(roomsSpec, line.roomCode) })) ?? [{ code: null, label: "the whole place" }];
+}
+
+/** The saved add-on's furnishing label against the rooms it lets, or null when they agree. */
+function savedFurnishingRefusal(roomsSpec: unknown, row: any): string | null {
+  if (!row?.furnished) return null;
+  if (row.furnished === "UNFURNISHED") return NEVER_UNFURNISHED;
+  return furnishingInventoryRefusal(roomsSpec, row.furnished, addonLines(row)?.map(line => line.roomCode), row.residencyRules?.monthlyAmenities);
 }
 
 async function heldLeases(db: any, propertyId: number) {
@@ -192,10 +213,20 @@ export async function saveAddon(db: any, property: PropertyRow, ownerId: number,
   const roomRefusal = addonLinesRefusal(property.roomsSpec, lines);
   if (roomRefusal) throw new LongStayListingError(roomRefusal);
   const terms = parseLongStayTerms(input.terms);
+  if (terms.residencyRules?.useBedroomCapacity !== undefined) {
+    throw new LongStayListingError("Set the occupancy limit directly for a monthly add-on.");
+  }
+  if (terms.furnished === "UNFURNISHED") throw new LongStayListingError(NEVER_UNFURNISHED);
+  const furnishingRefusal = furnishingInventoryRefusal(property.roomsSpec, terms.furnished, lines?.map(line => line.roomCode), terms.residencyRules?.monthlyAmenities);
+  // A draft can be saved unfinished: sending it to NoLSAF asks again. One already approved cannot.
+  const saved = furnishingRefusal ? await db.longStayListing.findUnique({ where: { propertyId: property.id }, select: { kind: true, addonStatus: true } }) : null;
+  if (furnishingRefusal && saved?.kind === "ADDON" && ["APPROVED", "PAUSED"].includes(saved.addonStatus)) throw new LongStayListingError(furnishingRefusal);
   const targets = new Set<string | null>(lines ? lines.map(line => line.roomCode) : [null]);
   for (const group of terms.residencyRules?.monthlyAmenities ?? []) {
     if (!targets.delete(group.roomCode)) throw new LongStayListingError("Choose amenities only once per monthly unit type.");
   }
+  const photosInput = monthlyPhotosInputRefusal(property, lines ? lines.map(line => line.roomCode) : [null], terms.residencyRules?.monthlyPhotos);
+  if (photosInput) throw new LongStayListingError(photosInput);
   // A type's own rent follows the same rules as the add-on's rent.
   for (const line of lines ?? []) {
     if (line.monthlyRent != null) parseLongStayTerms({ ...(input.terms as object), monthlyRent: line.monthlyRent });
@@ -222,7 +253,7 @@ export async function saveAddon(db: any, property: PropertyRow, ownerId: number,
   if (existing && ["APPROVED", "PAUSED"].includes(existing.addonStatus) && reviewFingerprint(existing) !== reviewFingerprint(data)) {
     // New money terms or a different room: NoLSAF reviews again before new reservations.
     addonStatus = "PENDING";
-    const rulesRefusal = addonLivingRulesRefusal(data.residencyRules);
+    const rulesRefusal = addonLivingRulesRefusal(data.residencyRules) ?? monthlyPhotosRefusal(monthlyHomes(property.roomsSpec, data), terms.residencyRules?.monthlyPhotos);
     if (rulesRefusal) throw new LongStayListingError(rulesRefusal);
   }
   if (addonStatus === "REJECTED") addonStatus = "DRAFT";
@@ -284,7 +315,9 @@ export async function submitAddon(db: any, property: PropertyRow, ownerId: numbe
   if (!["DRAFT", "REJECTED"].includes(row.addonStatus)) throw new LongStayListingError("This is already with NoLSAF or on sale.", 409);
   const roomRefusal = addonLinesRefusal(property.roomsSpec, addonLines(row));
   if (roomRefusal) throw new LongStayListingError(roomRefusal);
-  const rulesRefusal = addonLivingRulesRefusal(row.residencyRules);
+  const furnishingRefusal = savedFurnishingRefusal(property.roomsSpec, row);
+  if (furnishingRefusal) throw new LongStayListingError(furnishingRefusal);
+  const rulesRefusal = addonLivingRulesRefusal(row.residencyRules) ?? monthlyPhotosRefusal(monthlyHomes(property.roomsSpec, row), row.residencyRules?.monthlyPhotos);
   if (rulesRefusal) throw new LongStayListingError(rulesRefusal);
   const done = await db.longStayListing.updateMany({ where: { propertyId: property.id, addonStatus: row.addonStatus }, data: { addonStatus: "PENDING", addonNote: null } });
   if (done.count !== 1) throw new LongStayListingError("This changed a moment ago. Refresh and try again.", 409);
@@ -333,7 +366,7 @@ export async function publicAddonOffer(db: any, propertyId: number, row: any, ro
   // One offer per unit type let by the month (or one for the whole place), each on its own share of the calendar.
   const offer = async (line: AddonLine | null) => {
     const lineView = termsForLine(view, line);
-    if (line?.monthlyRent) lineView.depositAmount = lineView.securityDepositMonths ? rentForTerm(lineView, lineView.minTermMonths) * lineView.securityDepositMonths : 0;
+    if (line?.monthlyRent) lineView.depositAmount = depositForRent(lineView, rentForTerm(lineView, lineView.minTermMonths));
     const startsByTerm = await leaseStartsByTerm(db, {
       propertyId, roomCode: line?.roomCode ?? null, maxLeases: line?.maxLeases ?? 1,
     }, roomsSpec, from, addDays(today, MAX_DAYS_TO_MOVE_IN), terms, row.turnoverDays ?? 0);
@@ -393,6 +426,11 @@ export async function reviewAddon(db: any, propertyId: number, action: "APPROVE"
     }
     const roomRefusal = addonLinesRefusal(property.roomsSpec, addonLines(row));
     if (roomRefusal) throw new LongStayListingError(roomRefusal, 409);
+    const furnishingRefusal = savedFurnishingRefusal(property.roomsSpec, row);
+    if (furnishingRefusal) throw new LongStayListingError(furnishingRefusal, 409);
+    // One that was on sale before photos were asked for can still resume.
+    const photosRefusal = action === "APPROVE" ? monthlyPhotosRefusal(monthlyHomes(property.roomsSpec, row), row.residencyRules?.monthlyPhotos) : null;
+    if (photosRefusal) throw new LongStayListingError(`Send it back to the owner. ${photosRefusal}`, 409);
   }
   const done = await db.longStayListing.updateMany({
     where: { propertyId, addonStatus: row.addonStatus, updatedAt: row.updatedAt },

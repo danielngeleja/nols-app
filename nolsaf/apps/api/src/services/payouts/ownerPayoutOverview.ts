@@ -11,6 +11,7 @@ import { destinationChangeAnchor, loadPayoutSafeguards } from "./riskScoring.js"
 import { decideOwnerPayoutLane, walletNameMatchesOwner } from "./autoLane.js";
 import { openRecoveryTotal } from "./recovery.js";
 import { readyBalances } from "./partialWithdrawal.js";
+import { accountWaitsUntil, payoutTargets, readyByAccount } from "./route.js";
 import { loadOwnerPayoutControl } from "./ownerPayoutControl.js";
 import { payoutAccountEnding } from "../../lib/ownerAccountActivity.js";
 
@@ -50,7 +51,7 @@ export async function buildOwnerPayoutOverview(id: number, now = new Date()) {
     }),
   ]);
 
-  const ready = (await readyBalances(id, now)).reduce((sum, row) => sum + row.remaining, 0);
+  const balances = await readyBalances(id, now), ready = balances.reduce((sum, row) => sum + row.remaining, 0);
   const hours = safeguards.recentChangeHours * 3_600_000;
   const anchor = account ? await destinationChangeAnchor(account) : null;
   const walletWaitUntil = anchor && anchor.getTime() + hours > now.getTime() ? new Date(anchor.getTime() + hours) : null;
@@ -58,14 +59,26 @@ export async function buildOwnerPayoutOverview(id: number, now = new Date()) {
   const contactWaitUntil = wait?.why === "CONTACT" ? wait.until : null;
   const signInResetWaitUntil = wait?.why === "SIGN_IN_RESET" ? wait.until : null;
 
+  // Accounts agreed for a sponsored event, each with what is ready for it.
+  const targets = await payoutTargets(id, account, now), readyAt = await readyByAccount(balances, targets);
+  const amountAt = (accountId: number) => Math.round((readyAt.get(accountId) ?? []).reduce((sum, row) => sum + row.remaining, 0) * 100) / 100;
+  const titles = targets.routes.size ? await prisma.property.findMany({ where: { id: { in: [...targets.routes.keys()] } }, select: { id: true, title: true } }) : [];
+  const eventAccounts = await Promise.all([...targets.routes.values()].map(async (route) => ({
+    provider: route.account.provider, ending: payoutAccountEnding(route.account.accountNumber), holderName: route.account.accountName,
+    property: titles.find((p) => p.id === route.propertyId)?.title ?? null, event: route.event, sponsor: route.sponsor, until: route.until,
+    ready: amountAt(route.account.id), resting: route.fallback, waitUntil: await accountWaitsUntil(route.account, now),
+  })));
+
   // The route a withdrawal of today's ready balance would take, with the same
   // rules the real handoff uses (including an open refund recovery).
   let nextRoute: { lane: "AUTO" | "MANUAL"; reason: string | null; amount: number } | null = null;
-  if (account && ready > 0) {
-    const decision = await decideOwnerPayoutLane({ ownerId: id, invoiceId: 0, amount: ready, account, now });
+  const next = account && (!targets.routes.size || readyAt.has(account.id)) ? account : [...targets.routes.values()].find((r) => readyAt.has(r.account.id))?.account ?? account;
+  if (next && ready > 0) {
+    const amount = targets.routes.size ? amountAt(next.id) : ready;
+    const decision = await decideOwnerPayoutLane({ ownerId: id, invoiceId: 0, amount, account: next, now });
     nextRoute = decision.lane === "AUTO" && recoveryDue > 0
-      ? { lane: "MANUAL", reason: "A recovery from an earlier refund is still open", amount: ready }
-      : { ...decision, amount: ready };
+      ? { lane: "MANUAL", reason: "A recovery from an earlier refund is still open", amount }
+      : { ...decision, amount };
   }
   const count = (status: string) => releases.find((r) => r.status === status)?._count._all ?? 0;
 
@@ -87,6 +100,7 @@ export async function buildOwnerPayoutOverview(id: number, now = new Date()) {
       recoveryDue,
     },
     nextRoute,
+    eventAccounts,
     safety: {
       wallet: account ? {
         provider: account.provider,

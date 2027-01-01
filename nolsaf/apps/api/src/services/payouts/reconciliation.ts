@@ -13,7 +13,7 @@ import { prisma } from "@nolsaf/prisma";
 import type { Disbursement } from "@prisma/client";
 import { azamPayTransactionStatus } from "../azampay/disbursement/client.js";
 import { normalizeAzamPayFinalStatus } from "../azampay/disbursement/contract.js";
-import { applyProviderEvent, recordAmountMismatch } from "./ledger.js";
+import { applyProviderEvent, PayoutStateError, recordAmountMismatch, recordUnknownOutcome } from "./ledger.js";
 
 /** AzamPay reported a figure that does not match what this payout is for. Never applied automatically, either way. */
 export class AmountMismatchError extends Error {
@@ -79,7 +79,9 @@ export async function checkDisbursementStatus(disbursementId: number): Promise<D
   });
   if (!disbursement) throw new Error(`Disbursement ${disbursementId} not found`);
   if (!disbursement.pgReferenceId) {
-    throw new Error(`Disbursement ${disbursementId} has no pgReferenceId yet (not submitted to AzamPay)`);
+    throw new PayoutStateError(
+      `Payout ${disbursementId} has no AzamPay reference, so AzamPay cannot be asked about it. Look for it on the AzamPay statement before doing anything else.`
+    );
   }
 
   const status = await azamPayTransactionStatus({
@@ -161,6 +163,20 @@ export async function reconcileStalePayouts(
       }
       result.errors += 1;
       console.error(`[payout-reconciliation] failed to check disbursement ${disbursement.id}:`, err);
+    }
+  }
+
+  // Sent, but no reference ever came back: a crash or a lost reply. Reported once.
+  const unanswered = await prisma.disbursement.findMany({
+    where: { status: "SUBMITTED", pgReferenceId: null, submittedAt: { lt: cutoff }, securityReviewReason: null },
+    select: { id: true },
+  });
+  for (const { id } of unanswered) {
+    try {
+      await recordUnknownOutcome(id, "no reply was recorded");
+    } catch (err) {
+      result.errors += 1;
+      console.error(`[payout-reconciliation] could not report unanswered disbursement ${id}:`, err);
     }
   }
 

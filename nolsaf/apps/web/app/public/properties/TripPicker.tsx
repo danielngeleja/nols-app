@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * When and Who, as parts of the one search bar. "When" opens a strip of the
- * coming days joined to the bar: one band stretches from the day of arrival to
+ * When and Who, as boxes on the line of the search. "When" opens a strip of the
+ * coming days under it: one band stretches from the day of arrival to
  * the day of leaving. It floats, so the list below stays where it is. People are
  * counted in place, and the list follows once the counting stops.
  */
@@ -12,12 +12,11 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { CalendarDays, ChevronLeft, ChevronRight, Minus, Plus, Users, X } from "lucide-react";
 import DatePicker from "@/components/ui/DatePicker";
 import { comingDays, dayAfter, MAX_TRIP_GUESTS, todayInTanzania, tripDates, tripNights, weekendFrom, type StayTrip } from "@/lib/stayTrip";
+import css from "./stay-finder.module.css";
 
 const DAY = 48, DAYS = 120;
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#02665e]";
-const STEP = `flex h-8 w-8 lg:h-7 lg:w-7 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-[#eaf3f1] p-0 text-[#02665e] [font-family:inherit] transition-colors hover:bg-[#d6e8e4] ${FOCUS} disabled:cursor-default disabled:bg-slate-50 disabled:text-slate-300`;
 const SMALL = `flex h-8 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-[#eaf3f1] text-[13px] font-semibold text-[#02665e] [font-family:inherit] transition-colors hover:bg-[#d6e8e4] ${FOCUS}`;
-const LABEL = "hidden text-[12px] font-bold leading-4 text-[#02665e] lg:block";
 const say = (day: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...options }).format(new Date(`${day}T00:00:00Z`));
 
 export default function TripPicker({ trip, showDates, onChange }: {
@@ -78,49 +77,28 @@ export default function TripPicker({ trip, showDates, onChange }: {
 
   return (
     <>
-      <div ref={root} className="order-3 flex h-11 basis-full items-stretch border-0 border-t border-solid border-slate-200/80 [&_*]:box-border lg:h-[50px] lg:basis-auto lg:border-l lg:border-t-0">
+      <div ref={root} className={css.trip}>
         {showDates ? (
-          <div className={`relative flex min-w-0 flex-1 items-center transition-colors lg:w-[230px] lg:flex-none ${open ? "bg-[#eaf3f1]" : "hover:bg-slate-50"}`}>
-            <button
-              ref={opener}
-              type="button"
-              aria-expanded={open}
-              aria-label={nights ? `Dates: ${when}, ${nightText}. Change` : "Choose dates"}
-              onClick={() => setOpen((now) => !now)}
-              className={`flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent pl-4 pr-2 text-left [font-family:inherit] ${FOCUS}`}
-            >
-              <CalendarDays className={`h-[18px] w-[18px] flex-none transition-colors ${nights || open ? "text-[#02665e]" : "text-slate-400"}`} aria-hidden />
-              <span className="min-w-0 overflow-hidden">
-                <span className={LABEL}>When</span>
-                <motion.span key={when} {...swap} className={`block truncate text-[14px] leading-5 ${nights ? "font-semibold text-slate-900" : "text-slate-500"}`}>
-                  {when}
-                  {nights ? <span className="hidden font-medium text-slate-500 sm:inline">{`, ${nightText}`}</span> : null}
-                </motion.span>
+          <div className={`${css.box} ${css.when}`} data-on={nights ? "" : undefined} data-open={open ? "" : undefined}>
+            <button ref={opener} type="button" aria-expanded={open} aria-label={nights ? `Dates: ${when}, ${nightText}. Change` : "Choose dates"} onClick={() => setOpen((now) => !now)}>
+              <i className={css.mark} aria-hidden><CalendarDays /></i>
+              <span className={css.q}>
+                <small>{nights ? nightText : "When"}</small>
+                <motion.span key={when} {...swap} className={css.value}>{when}</motion.span>
               </span>
             </button>
-            {nights ? (
-              <button type="button" aria-label="Clear dates" onClick={() => setDates("", "")} className={`mr-1.5 flex h-8 w-8 flex-none cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-700 ${FOCUS}`}>
-                <X className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            ) : null}
+            {nights ? <button type="button" aria-label="Clear dates" onClick={() => setDates("", "")} className={css.clear}><X aria-hidden /></button> : null}
           </div>
         ) : null}
 
-        <div role="group" aria-label="Guests" className={`flex items-center gap-3 pl-3.5 pr-2 lg:gap-5 lg:pl-4 lg:pr-3 ${showDates ? "flex-none border-0 border-l border-solid border-slate-200/80" : "flex-1 justify-between"}`}>
-          <span className="flex items-center gap-2.5">
-            <Users className={`h-[18px] w-[18px] flex-none transition-colors ${guests ? "text-[#02665e]" : "text-slate-400"}`} aria-hidden />
-            <span className={showDates ? "hidden lg:block" : "block"}>
-              <span className={LABEL}>Who</span>
-              <span className={`block text-[14px] leading-5 lg:w-[68px] ${guests ? "font-semibold text-slate-900" : "text-slate-500"}`}>{guests ? `${guests} ${guests === 1 ? "guest" : "guests"}` : "Guests"}</span>
-            </span>
+        <div role="group" aria-label="Guests" className={`${css.box} ${css.who}`} data-on={guests ? "" : undefined}>
+          <i className={css.mark} aria-hidden><Users /></i>
+          <span className={css.q} aria-live="polite">
+            <small>Who</small>
+            <motion.span key={guests} {...swap} className={css.value}>{guests ? <>{guests}<i>{guests === 1 ? " guest" : " guests"}</i></> : <>Any<i> guests</i></>}</motion.span>
           </span>
-          <span className="flex items-center gap-1">
-            <button type="button" aria-label="Fewer guests" disabled={!guests} onClick={() => count(guests - 1)} className={STEP}><Minus className="h-3.5 w-3.5" aria-hidden /></button>
-            <span aria-live="polite" className={`w-8 overflow-hidden text-center text-[14px] font-semibold tabular-nums text-slate-900 lg:hidden ${showDates ? "" : "hidden"}`}>
-              <motion.span key={guests} {...swap} className={`block ${guests ? "" : "font-normal text-slate-500"}`}>{guests || "Any"}</motion.span>
-            </span>
-            <button type="button" aria-label="More guests" disabled={guests >= MAX_TRIP_GUESTS} onClick={() => count(guests + 1)} className={STEP}><Plus className="h-3.5 w-3.5" aria-hidden /></button>
-          </span>
+          <button type="button" aria-label="Fewer guests" disabled={!guests} onClick={() => count(guests - 1)} className={css.step}><Minus aria-hidden /></button>
+          <button type="button" aria-label="More guests" disabled={guests >= MAX_TRIP_GUESTS} onClick={() => count(guests + 1)} className={css.step}><Plus aria-hidden /></button>
         </div>
       </div>
 
@@ -129,14 +107,13 @@ export default function TripPicker({ trip, showDates, onChange }: {
           <motion.div
             ref={panel}
             key="days"
-            data-days=""
             role="group"
             aria-label="Choose dates"
             initial={still ? false : { opacity: 0, clipPath: "inset(0 0 100% 0)" }}
             animate={{ opacity: 1, clipPath: "inset(0 -40px -60px -40px)" }}
             exit={still ? { opacity: 0 } : { opacity: 0, clipPath: "inset(0 0 100% 0)" }}
             transition={{ duration: still ? 0 : 0.28, ease: [0.22, 0.8, 0.24, 1] }}
-            className="absolute inset-x-0 top-full z-30 rounded-b-lg border-0 border-t border-solid border-slate-200/80 bg-white shadow-[0_28px_40px_-18px_rgba(1,30,27,0.55)] [&_*]:box-border"
+            className={css.days}
           >
             <DayStrip trip={trip} still={!!still} onChoose={choose} onCalendar={() => setCalendar(true)} />
           </motion.div>
@@ -175,7 +152,7 @@ function DayStrip({ trip, still, onChoose, onCalendar }: {
   const show = (index: number, smooth: boolean) => strip.current?.scrollTo({ left: Math.max(0, index * DAY - DAY), behavior: smooth && !still ? "smooth" : "auto" });
   // Once, when the strip opens: start at the days already chosen.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => show(at, false), []);
+  useEffect(() => { show(at, false); }, []);
 
   const pick = (day: string) => {
     if (!start || day < start) { setStart(day); setOver(""); return; }
@@ -229,7 +206,7 @@ function DayStrip({ trip, still, onChoose, onCalendar }: {
             const weekend = [0, 6].includes(new Date(`${day}T00:00:00Z`).getUTCDay());
             return (
               <div key={day} className="relative flex-none" style={{ width: DAY }}>
-                {!index || day.endsWith("-01") ? <span className="absolute -top-6 left-1.5 whitespace-nowrap text-[13px] font-bold text-[#02665e]">{say(day, { month: "long", ...(day.slice(0, 4) === days[0].slice(0, 4) ? {} : { year: "numeric" }) })}</span> : null}
+                {(!index && !days.slice(1, 3).some((next) => next.endsWith("-01"))) || day.endsWith("-01") ? <span className="absolute -top-6 left-1.5 whitespace-nowrap text-[13px] font-bold text-[#02665e]">{say(day, { month: "long", ...(day.slice(0, 4) === days[0].slice(0, 4) ? {} : { year: "numeric" }) })}</span> : null}
                 <button
                   type="button"
                   data-day={day}

@@ -3,6 +3,7 @@ import "@/styles/globals.css";
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
+import AccountNav from "@/components/account/AccountNav";
 import PublicHeader from "@/components/PublicHeader";
 import PublicFooter from "@/components/PublicFooter";
 import LayoutFrame from "@/components/LayoutFrame";
@@ -79,7 +80,7 @@ export default function CustomerAccountLayout({ children }: { children: ReactNod
 
           {/* Main content */}
           <div className="pt-6 pb-6">
-            <main className="w-full max-w-full overflow-x-hidden">{children}</main>
+            <main className="w-full max-w-full overflow-x-hidden"><AccountNav />{children}</main>
           </div>
         </div>
       </div>

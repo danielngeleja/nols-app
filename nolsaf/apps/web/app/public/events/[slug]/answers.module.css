@@ -1,6 +1,18 @@
-.box { margin-top: 28px; } .box h2 { margin: 0; font-size: 19px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; color: #10221f; }
-.box > div { margin-top: 10px; overflow: hidden; border: 1px solid #d3e4de; border-radius: 8px; background: #fff; } .box details + details { border-top: 1px solid #e3ece9; }
-.box summary { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 16px; font-size: 14.5px; font-weight: 600; line-height: 1.4; color: #10221f; list-style: none; cursor: pointer; transition: background .2s; } .box summary::-webkit-details-marker { display: none; } .box summary:hover { background: #f3faf7; } .box summary:focus-visible { outline: 2px solid #02665e; outline-offset: -3px; }
-.box svg { flex: none; width: 17px; height: 17px; color: #2b8f7d; transition: transform .25s; } .box details[open] svg { transform: rotate(180deg); } .box details[open] summary { color: #02665e; }
-.box p { margin: 0; max-width: 70ch; padding: 0 16px 15px; font-size: 14.5px; line-height: 1.55; color: #334944; animation: open .25s ease-out; } @keyframes open { from { opacity: 0; transform: translateY(-4px); } }
-@media (prefers-reduced-motion: reduce) { .box p, .box svg { animation: none; transition: none; } }
+.box { margin-top: 28px; container-type: inline-size; } .box h2 { margin: 0; font-size: 19px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; color: #10221f; }
+.box ol { margin: 10px 0 0; padding: 6px 0; border: 1px solid #d3e4de; border-radius: 10px; background: #fff; list-style: none; }
+.box li { position: relative; } .box li button { position: relative; display: grid; grid-template-columns: 34px minmax(0, 1fr) 17px; align-items: center; gap: 12px; box-sizing: border-box; width: 100%; min-height: 54px; padding: 8px 16px; border: 0; background: none; color: #10221f; font: inherit; font-size: 15px; font-weight: 600; line-height: 1.35; text-align: left; cursor: pointer; }
+.box i { position: relative; z-index: 1; display: grid; place-items: center; box-sizing: border-box; width: 34px; height: 34px; border: 2px solid #b9ddd1; border-radius: 50%; background: #fff; color: #02665e; transition: background .2s, border-color .2s, color .2s; } .box i svg { width: 16px; height: 16px; } .box button > svg { width: 17px; height: 17px; color: #2b8f7d; transition: transform .2s; }
+/* One line joins the questions. */
+.box li:not(:last-child)::before { position: absolute; top: 27px; bottom: -27px; left: 32px; width: 2px; background: #dfebe7; content: ""; }
+.box button:hover { color: #02665e; } .box button:hover i { border-color: #02665e; } .box button:focus-visible { outline: 2px solid #02665e; outline-offset: -3px; }
+.box [data-on] button { color: #02665e; font-weight: 700; } .box [data-on] i { border-color: #02665e; background: #02665e; color: #fff; } .box [data-on] button > svg { transform: rotate(180deg); }
+.box li > div { display: none; padding: 0 16px 12px 62px; } .box [data-on] > div { display: block; animation: open .25s ease-out; } .box li > div b { display: none; } .box p { margin: 0; color: #334944; font-size: 15px; line-height: 1.6; text-wrap: pretty; }
+@keyframes open { from { opacity: 0; transform: translateY(-4px); } }
+@container (min-width: 760px) {
+  .box ol { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); padding: 0; overflow: hidden; } .box li { display: contents; } .box li button { grid-column: 1; min-height: 58px; padding: 8px 18px; }
+  .box li:not(:last-child)::before { display: none; } .box li:not(:last-child) button::before { position: absolute; top: 50%; bottom: -50%; left: 34px; width: 2px; background: #dfebe7; content: ""; }
+  .box button > svg { transform: rotate(-90deg); } .box [data-on] button > svg { transform: rotate(-90deg); } .box [data-on] button { background: #eef8f5; }
+  .box [data-on] > div { display: grid; grid-column: 2; align-content: center; padding: 26px 44px; border-left: 1px solid #dfebe7; background: #eef8f5; animation-name: beside; } .box li > div b { display: block; margin-bottom: 6px; color: #063f3a; font-size: 21px; line-height: 1.3; font-weight: 700; letter-spacing: -.01em; } .box p { max-width: 62ch; font-size: 16.5px; }
+}
+@keyframes beside { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .box * { animation: none !important; transition: none !important; } }

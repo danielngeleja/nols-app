@@ -1,0 +1,51 @@
+.page { min-height: 70vh; padding-bottom: 40px; background: #fff; color: #063f3a; }
+.page *, .page *::before, .page *::after { box-sizing: border-box; }
+.page p, .page h1, .page h2, .page ul, .page ol { margin: 0; padding: 0; list-style: none; }
+.sheet { margin-top: 14px; container-type: inline-size; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 6px 0 16px; }
+.head h1 { font-size: 24px; font-weight: 750; line-height: 1.2; } .head p { margin-top: 3px; font-size: 14px; line-height: 1.45; color: #566b65; }
+.head button, .acts button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 0 13px; border: 1px solid #a9cfc3; border-radius: 8px; background: #fff; color: #02665e; font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; }
+.head button svg, .acts svg { width: 16px; height: 16px; }
+.tickets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); align-items: start; justify-items: center; gap: 20px; }
+.ticket { position: relative; container-type: inline-size; width: 100%; max-width: 420px; overflow: hidden; border: 1px solid #c6ddd5; border-radius: 12px; background: #fff; break-inside: avoid; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+/* The road from the bed to the start. The names under it stand on the same ground. */
+.scene { position: relative; background: #eef8f5; }
+.scene > svg { display: block; width: 100%; height: auto; }
+.top { position: absolute; inset: 16px 16px auto; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; color: #fff; }
+.top > div:first-child { min-width: 0; } .top b { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 18px; font-weight: 750; line-height: 1.25; } .top span { font-size: 14px; font-weight: 600; line-height: 1.5; }
+.top .dates { display: none; }
+.top > div + div { flex: none; margin: 0; padding: 4px 6px; border: 0; border-radius: 6px; background: #fff; } .top > div + div small { display: none; } .top > div + div b { font-size: 12.5px; color: #063f3a; }
+.scene ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding-bottom: 14px !important; }
+.scene li { display: grid; justify-items: center; padding: 0 4px; text-align: center; }
+.scene li > b { font-size: 13px; font-weight: 700; line-height: 1.4; } .scene li > span { font-size: 12.5px; line-height: 1.35; color: #566b65; }
+.scene i { position: absolute; display: grid; place-items: center; width: 34px; height: 34px; border: 1.5px solid #02665e; border-radius: 50%; background: #fff; color: #02665e; transform: translate(-50%, -50%); } .scene i svg { width: 17px; height: 17px; }
+/* The drawing is 360 by 206; its height follows the card's width. */
+.scene li:nth-child(1) i { left: 16.667%; top: calc(100cqi * .511); } .scene li:nth-child(2) i { left: 50%; top: calc(100cqi * .489); } .scene li:nth-child(3) i { left: 83.333%; top: calc(100cqi * .4556); }
+.scene [data-state="on"] i { background: #02665e; color: #fff; } .scene [data-state="done"] i { border-color: #4fa392; background: #4fa392; color: #fff; } .scene [data-state="off"] i { border-color: #b9c6c1; background: #e3e8e6; color: #7b8d87; }
+.makers { background: #eef8f5; }
+/* Torn along the dots: below is what the race desk reads. */
+.who { min-width: 0; padding: 15px 18px 18px; border-top: 2px dashed #a9cfc3; }
+.who h2 { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 22px; font-weight: 750; line-height: 1.25; overflow-wrap: anywhere; } .who h2 span { display: inline-flex; flex: none; align-items: center; gap: 6px; color: #02665e; } .who h2 svg { width: 20px; height: 20px; }
+.who > p { margin-top: 4px; font-size: 13.5px; line-height: 1.5; color: #40564f; }
+.code { display: grid; justify-items: center; padding-top: 12px; text-align: center; } .code img { display: block; width: 60%; max-width: 210px; height: auto; } .code b { margin-top: 8px; font-size: 20px; font-weight: 750; letter-spacing: .06em; font-variant-numeric: tabular-nums; } .code small { font-size: 13px; color: #566b65; }
+.ticket[data-state="OWED"] .who > p b { color: #8a4526; } .ticket[data-state="REFUNDED"] .who > p b { color: #02665e; }
+.ticket:not([data-state="VALID"]) h2 { color: #7b8d87; text-decoration: line-through; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; } .acts button { flex: 1 1 0; white-space: nowrap; }
+.acts [data-main] { border-color: #02665e; background: #02665e; color: #fff; } .acts [data-care] { border-color: #a03a26; color: #a03a26; } .acts button:disabled { opacity: .6; }
+.form { display: grid; gap: 9px; margin-top: 12px; }
+.form input { width: 100%; height: 44px; padding: 0 12px; border: 1px solid #a9cfc3; border-radius: 8px; background: #fff; color: #063f3a; font: inherit; font-size: 16px; outline: 0; } .form input:focus { border-color: #02665e; box-shadow: 0 0 0 3px #dff2ec; }
+.form p { font-size: 13px; line-height: 1.5; color: #40564f; } .form .wrong { font-weight: 650; color: #a03a26; } .form .acts { margin-top: 0; }
+.sizes { display: flex; gap: 6px; } .sizes button { flex: 1 1 0; min-width: 0; height: 40px; padding: 0; border: 1px solid #cfe3dc; border-radius: 8px; background: #fff; color: #40564f; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; } .sizes [aria-pressed="true"] { border-color: #02665e; background: #02665e; color: #fff; }
+.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 20px; margin-top: 18px; padding-top: 12px; border-top: 1px solid #dfebe7; font-size: 13px; line-height: 1.5; color: #566b65; }
+.foot nav { display: flex; gap: 18px; } .foot a { display: inline-flex; align-items: center; min-height: 32px; font-weight: 650; color: #02665e; text-decoration: none; }
+.wait { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 20px; padding-top: 20px; } .wait i { height: 420px; border-radius: 12px; background: #eef8f5; animation: breathe 1.4s ease-in-out infinite alternate; }
+@keyframes breathe { to { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .wait i { animation: none; } }
+/* On paper: only tickets that work, badge size, with the dates in place of a count that would soon be wrong, and where to punch it. */
+@media print {
+  .head, .acts, .foot, .form { display: none; }
+  .page { min-height: 0; margin: 0; padding: 0; } .sheet { margin: 0; } .tickets { grid-template-columns: repeat(2, 86mm); gap: 8mm; } .ticket { width: 86mm; border-radius: 4mm; } .ticket:not([data-state="VALID"]) { display: none; }
+  .top .now { display: none; } .top .dates { display: inline; } .top { top: 22px; }
+  .scene [data-state="on"] i, .scene [data-state="done"] i { border-color: #02665e; background: #fff; color: #02665e; }
+  .scene::after { content: ""; position: absolute; top: 7px; left: 50%; width: 13mm; height: 3mm; border-radius: 2mm; background: #fff; transform: translateX(-50%); }
+}

@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { CalendarSearch, ChevronLeft, ChevronRight, Flag, Goal, Music, Presentation, Search, type LucideIcon } from "lucide-react";
 import { EVENT_TYPES, LINE_FROM, SEARCH_FROM, findEvents, findingHref, monthCounts, typesIn, yearsIn, type EventType, type Finding } from "@/lib/eventFinder";
 import EventRoad, { type RoadEvent } from "./EventRoad";
+import ProgrammeCard from "./ProgrammeCard";
 import css from "./finder.module.css";
 
 const ICONS: Record<EventType, LucideIcon> = { runs: Flag, sport: Goal, festivals: Music, fairs: Presentation };
@@ -22,6 +23,8 @@ export default function EventFinder({ events: all, today, asked }: { events: Roa
   const [year, setYear] = useState(() => { const wanted = Number(finding.when?.slice(0, 4)); return years.includes(wanted) ? wanted : years[0] ?? Number(today.slice(0, 4)); });
   const [pages, setPages] = useState(1);
   const found = useMemo(() => findEvents(all, finding), [all, finding]);
+  // A programme is its own kind of event, so the two never stand on one road.
+  const programmes = found.filter((e) => e.programme), others = found.filter((e) => !e.programme);
   const counts = useMemo(() => monthCounts(all, year, finding), [all, year, finding]);
 
   const choose = (change: Partial<Finding>) => {
@@ -71,8 +74,15 @@ export default function EventFinder({ events: all, today, asked }: { events: Roa
           <p className={css.sum}><span aria-live="polite">{events(found.length)}{chosen}</span>{found.length && (finding.q || finding.type || finding.when) ? showAll : null}</p>
         </section>
       ) : null}
-      {found.length ? <EventRoad key={`${finding.type}${finding.when}`} events={found.slice(0, pages * PAGE)} today={today} /> : <div className={css.none}><i><CalendarSearch aria-hidden /></i><b>Nothing here yet</b><span>Try another month or word</span>{showAll}</div>}
-      {found.length > pages * PAGE ? <button type="button" className={css.more} onClick={() => setPages(pages + 1)}>Show more events</button> : null}
+      {programmes.length ? (
+        <section className={css.part} aria-labelledby="programmes">
+          <header><h2 id="programmes">Stay and entry together</h2><p>Your bed and your entry in one payment</p></header>
+          {programmes.map((event) => <ProgrammeCard key={event.slug} event={event} today={today} />)}
+        </section>
+      ) : null}
+      {programmes.length && others.length ? <header className={css.other}><h2 id="others">Other events</h2><p>Stays near the venue. Entry is with the organiser</p></header> : null}
+      {others.length ? <EventRoad key={`${finding.type}${finding.when}`} label={programmes.length ? "others" : undefined} events={others.slice(0, pages * PAGE)} today={today} /> : programmes.length ? null : <div className={css.none}><i><CalendarSearch aria-hidden /></i><b>Nothing here yet</b><span>Try another month or word</span>{showAll}</div>}
+      {others.length > pages * PAGE ? <button type="button" className={css.more} onClick={() => setPages(pages + 1)}>Show more events</button> : null}
     </>
   );
 }

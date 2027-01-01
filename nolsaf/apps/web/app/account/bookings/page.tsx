@@ -1,35 +1,31 @@
 "use client";
-import { useEffect, useState } from "react";
+/* eslint-disable @next/next/no-img-element -- photos already come sized from the image host */
+import { useEffect, useState, type ReactNode } from "react";
 import apiClient from "@/lib/apiClient";
 import {
-  Calendar, Download, CheckCircle, XCircle, Eye,
-  ArrowRight, BookOpen, MapPin, Clock, CreditCard,
-  Hash, BedDouble, DoorOpen, ChevronLeft, ChevronRight, ChevronDown,
-  Search, SlidersHorizontal, X, ArrowUpDown, Star,
+  ArrowRight, BedDouble, Calendar, CalendarCheck, ChevronDown, CircleCheck, Clock, CreditCard, FileText, Home,
+  KeyRound, MapPin, RotateCcw, Search, SlidersHorizontal, Star, X, XCircle, type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import DatePicker from "@/components/ui/DatePicker";
 import DateTimeField from "@/components/ui/DateTimeField";
 import BookingTypeNav from "@/components/longStay/BookingTypeNav";
+import AccountCard, { CardLead, Go } from "@/components/account/AccountCard";
+import { ago, leftOf } from "@/components/account/travel";
+import MoneyLine, { type Stop } from "@/components/owner-payouts/MoneyLine";
+import pay from "@/components/owner-payouts/owner-payouts.module.css";
+import PageProblem from "@/components/ui/PageProblem";
+import shared from "@/components/account/account.module.css";
+import css from "./bookings.module.css";
 
 const api = apiClient;
 const PAGE_SIZE = 10;
 
-/**
- * Tabs in the order a booking lives: unpaid, then paid and ahead, then stayed.
- * "Completed" (paid, checked out) and "Expired" (never paid, window closed)
- * used to share one "Past" tab; they mean different things, so they are apart.
- */
-type BookingTab = "all" | "draft" | "active" | "completed" | "expired";
-const BOOKING_TABS: Array<{ key: BookingTab; label: string; meaning: string; empty: string }> = [
-  { key: "all", label: "All", meaning: "Every booking on your account.", empty: "When you book a stay, it will appear here." },
-  { key: "draft", label: "Awaiting payment", meaning: "Reserved but not paid yet. Pay before the timer runs out to keep the room.", empty: "Nothing is waiting for payment." },
-  { key: "active", label: "Upcoming", meaning: "Paid stays that have not ended yet, including one you are staying at now.", empty: "You have no upcoming stays right now." },
-  { key: "completed", label: "Completed", meaning: "Paid stays whose check-out date has passed.", empty: "Stays move here after check-out." },
-  { key: "expired", label: "Expired", meaning: "Payment windows that have closed. If you paid, report it from the booking card.", empty: "No expired bookings." },
-];
+/** Where a booking stands: unpaid, ahead, now, stayed, and the ones whose time to pay ran out. */
+type Tab = "draft" | "active" | "now" | "completed" | "expired";
 
 const BOOKING_SORTS = [
+  { key: "smart", label: "What needs you first" },
   { key: "checkin-late", label: "Check-in, latest" },
   { key: "checkin-soon", label: "Check-in, soonest" },
   { key: "booked-new", label: "Newest booking" },
@@ -79,6 +75,7 @@ type Booking = {
     district?: string;
     city?: string;
     slug?: string;
+    photo?: string | null;
   };
   checkIn: string;
   checkOut: string;
@@ -95,6 +92,11 @@ type Booking = {
   paymentNeedsReview?: boolean;
   paymentOutcome?: "PROCESSING" | "SLOW" | "FAILED" | "NO_RESULT" | null;
   bookingCode: string | null;
+  movedFrom?: { title: string; at: string | null } | null;
+  /** NoLSAF is moving this stay: there may be a place to choose. */
+  moving?: boolean;
+  /** Booked for a sponsored event. `tickets` is set once entries are paid. */
+  event?: { title: string; entries: number; amount: number; tickets: string | null } | null;
   paymentCase?: { reference?: string; status: string; resolution?: string | null; createdAt: string; updatedAt: string } | null;
   paymentReportEligibility?: { state: "CODE_AVAILABLE" | "READY" | "WAITING" | "UNVERIFIED"; availableAt: string | null };
   codeStatus: string | null;
@@ -168,7 +170,7 @@ function PaymentCasePanel({ booking, nowTick, onCreated }: { booking: Booking; n
     ? "We have your payment details. Our team will check them with the provider before confirming the booking."
     : "Our team is checking the payment with the provider. Please do not pay again while this is open.";
   return (
-    <div className="mt-3 rounded-xl border border-solid border-teal-200 bg-teal-50/70 p-3 text-[12.5px] text-slate-700">
+    <div className={open || paymentCase || waiting ? css.case : css.ask}>
       {paymentCase ? (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <strong className="text-teal-900">Payment help request</strong>
@@ -178,8 +180,8 @@ function PaymentCasePanel({ booking, nowTick, onCreated }: { booking: Booking; n
         <div className="flex items-start gap-2"><Clock className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" aria-hidden /><div><strong className="block text-teal-900">Payment is processing</strong><span>The provider may still confirm it automatically. If you have paid and no code arrives, you can report it in about {waitMinutes} {waitMinutes === 1 ? "minute" : "minutes"}.</span></div></div>
       ) : (
         <>
-          <button type="button" onClick={() => setOpen((value) => !value)} className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-teal-800 underline underline-offset-2">
-            Paid but did not get a check-in code?
+          <button type="button" onClick={() => setOpen((value) => !value)} className={shared.link}>
+            Paid but got no code?
           </button>
           {open ? (
             <form noValidate className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={async (event) => {
@@ -248,13 +250,26 @@ function canRequestCancellation(b: Booking): boolean {
   return now < checkIn;
 }
 
+const ORDER: Tab[] = ["draft", "now", "active", "completed", "expired"];
+const TITLES: Record<Tab, string> = { draft: "Waiting for your payment", active: "Coming up", now: "Staying now", completed: "Finished stays", expired: "Never paid" };
+const EAT = "Africa/Dar_es_Salaam";
+/** Whole days since 1970 for the Tanzania date of a moment. */
+const dayOf = (at: string | number) => Math.round(Date.parse(new Intl.DateTimeFormat("en-CA", { timeZone: EAT }).format(new Date(at))) / 86_400_000);
+const said = (iso: string, how: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleDateString("en-GB", { timeZone: EAT, ...how });
+/** "2 to 6 Jan 2027", or with both months when they differ. */
+const span = (from: string, to: string) => `${said(from, { day: "numeric", ...(said(from, { month: "short", year: "numeric" }) === said(to, { month: "short", year: "numeric" }) ? {} : { month: "short" }) })} to ${said(to, { day: "numeric", month: "short", year: "numeric" })}`;
+const many = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+
 export default function MyBookingsPage() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<BookingTab>("all");
+  /** The stop open on the line. Until one is touched, the first where something stands. */
+  const [picked, setPicked] = useState<Tab | null | undefined>(undefined);
+  const [showLost, setShowLost] = useState<boolean | undefined>(undefined);
+  const [failed, setFailed] = useState<unknown>(null);
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState("");
-  const [sortBy, setSortBy] = useState<BookingSort>("checkin-late");
+  const [sortBy, setSortBy] = useState<BookingSort>("smart");
   const [showFilters, setShowFilters] = useState(false);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [checkInFrom, setCheckInFrom] = useState("");
@@ -262,17 +277,10 @@ export default function MyBookingsPage() {
   const [region, setRegion] = useState("");
   const [propertyType, setPropertyType] = useState("");
   const [nightsFilter, setNightsFilter] = useState<NightsKey>("any");
-  const [entered, setEntered] = useState(false);
   const [nowTick, setNowTick] = useState(Date.now());
 
   useEffect(() => {
     loadBookings();
-  }, []);
-
-  // Gentle mount animation (clean + modern)
-  useEffect(() => {
-    const t = window.requestAnimationFrame(() => setEntered(true));
-    return () => window.cancelAnimationFrame(t);
   }, []);
 
   useEffect(() => {
@@ -283,6 +291,7 @@ export default function MyBookingsPage() {
   const loadBookings = async () => {
     try {
       setLoading(true);
+      setFailed(null);
       // The API already returns exactly what belongs here: unpaid drafts (NEW with an
       // unpaid invoice) + confirmed stays (CONFIRMED/CHECKED_IN/CHECKED_OUT with a code).
       // Keep them all so the count matches the dashboard, and so expired (checked-out)
@@ -299,15 +308,7 @@ export default function MyBookingsPage() {
       const visible = items.filter((b) => isDraftBooking(b) || Boolean(b?.isPaid) || Boolean(b?.bookingCode));
       setBookings(visible);
     } catch (err: any) {
-      // Keep UI clean: show a small toast instead of a big banner.
-      const msg = err?.response?.data?.error || "Failed to load bookings";
-      try {
-        window.dispatchEvent(
-          new CustomEvent("nols:toast", {
-            detail: { type: "error", title: "Bookings", message: msg, duration: 4500 },
-          })
-        );
-      } catch {}
+      setFailed(err);
     } finally {
       setLoading(false);
     }
@@ -315,29 +316,18 @@ export default function MyBookingsPage() {
 
   // Expired means: checkout date has passed (after a completed stay).
   const isExpired = (b: Booking) => {
-    try {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const co = new Date(b.checkOut);
-      co.setHours(0, 0, 0, 0);
-      return co.getTime() < today.getTime();
-    } catch {
-      return false;
-    }
+    return b.status === "CHECKED_OUT" || dayOf(b.checkOut) < dayOf(nowTick);
   };
-  const isActive = (b: Booking) => !isExpired(b);
 
   // Confirmed paid stays (for the "next stay" line in the header)
   const paidStays = bookings.filter((b) => !isDraftBooking(b));
 
-  // One home per booking, so the tab counts always add up to All
-  const tabOf = (b: Booking): Exclude<BookingTab, "all"> => {
+  // One home per booking.
+  const tabOf = (b: Booking): Tab => {
     if (isExpiredDraftBooking(b)) return "expired";
     if (isDraftBooking(b)) return "draft";
-    return isExpired(b) ? "completed" : "active";
+    return isExpired(b) ? "completed" : b.status === "CHECKED_IN" ? "now" : "active";
   };
-  const filteredBookings = filter === "all" ? bookings : bookings.filter((b) => tabOf(b) === filter);
-
   // Choices come from the customer's own bookings, so every option returns something
   const regionOptions = Array.from(new Set(bookings.map((b) => tidy(b.property.regionName)).filter(Boolean))).sort();
   const typeOptions = Array.from(new Set(bookings.map((b) => tidy(b.property.type)).filter(Boolean))).sort();
@@ -356,7 +346,11 @@ export default function MyBookingsPage() {
   const toMs = checkInTo ? new Date(`${checkInTo}T23:59:59`).getTime() : null;
   const nightsRange = NIGHT_OPTIONS.find((o) => o.key === nightsFilter) || NIGHT_OPTIONS[0];
   const timeOf = (v?: string | null) => (v ? new Date(v).getTime() || 0 : 0);
-  const shownBookings = filteredBookings
+  const at = (tab: Tab) => bookings.filter((b) => tabOf(b) === tab);
+  const counts = Object.fromEntries(ORDER.map((tab) => [tab, at(tab).length])) as Record<Tab, number>;
+  // Looking for something goes through every booking, wherever it stands.
+  const finding = Boolean(query.trim()) || filterCount > 0;
+  const sorted = bookings
     .filter((b) => {
       if (queryWords.length) {
         const bag = [b.property.title, b.property.type, b.property.regionName, b.property.district, b.property.city, b.bookingCode, b.bookingReference, b.roomType]
@@ -377,6 +371,11 @@ export default function MyBookingsPage() {
       return true;
     })
     .sort((a, b) => {
+      if (sortBy === "smart") {
+        const byGroup = ORDER.indexOf(tabOf(a)) - ORDER.indexOf(tabOf(b));
+        // What is ahead starts with the nearest one. Everything behind starts with the latest.
+        return byGroup || (tabOf(a) === "active" ? timeOf(a.checkIn) - timeOf(b.checkIn) : timeOf(b.checkIn) - timeOf(a.checkIn));
+      }
       if (sortBy === "checkin-soon") return timeOf(a.checkIn) - timeOf(b.checkIn);
       if (sortBy === "booked-new") return timeOf(b.createdAt) - timeOf(a.createdAt);
       if (sortBy === "amount-high") return Number(b.totalAmount || 0) - Number(a.totalAmount || 0);
@@ -384,735 +383,316 @@ export default function MyBookingsPage() {
       return timeOf(b.checkIn) - timeOf(a.checkIn);
     });
 
-  // Page the list on screen; a new tab or filter starts on page 1
-  const pageCount = Math.max(1, Math.ceil(shownBookings.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount);
-  const pagedBookings = shownBookings.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
-  const goToPage = (next: number) => {
-    setPage(Math.min(pageCount, Math.max(1, next)));
-    window.requestAnimationFrame(() => document.getElementById("bookings-list")?.scrollIntoView({ behavior: "smooth", block: "start" }));
-  };
-
-  const tabCounts = bookings.reduce<Record<BookingTab, number>>(
-    (acc, b) => {
-      acc[tabOf(b)] += 1;
-      acc.all += 1;
-      return acc;
-    },
-    { all: 0, draft: 0, active: 0, completed: 0, expired: 0 },
-  );
-  const currentTab = BOOKING_TABS.find((t) => t.key === filter) || BOOKING_TABS[0];
+  const open = picked === undefined ? ORDER.find((tab) => tab !== "expired" && counts[tab]) ?? null : picked;
+  const rows = finding ? sorted : sorted.filter((b) => tabOf(b) === open);
+  const lost = sorted.filter((b) => tabOf(b) === "expired");
+  // Somebody may have just paid for one of these, so it opens by itself while that is still fresh.
+  const lostOpen = showLost ?? lost.some((b) => (b.paymentCase && b.paymentCase.status !== "RESOLVED") || nowTick - timeOf(b.draftExpiresAt) < 2 * 86_400_000);
 
   // Time-left helper for draft payment windows.
   const draftTimeLeft = (b: Booking): string | null => {
     if (!b.draftExpiresAt) return null;
-    const ms = new Date(b.draftExpiresAt).getTime() - nowTick;
-    if (ms <= 0) return null;
-    const hours = Math.floor(ms / 3600000);
-    const minutes = Math.floor((ms % 3600000) / 60000);
-    if (hours > 0) return `${hours}h ${minutes}m`;
-    if (minutes <= 0) return "<1m";
-    return `${minutes}m`;
+    const until = new Date(b.draftExpiresAt).getTime();
+    return until > nowTick ? leftOf(until, nowTick) : null;
   };
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString("en-US", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-    });
+  const today = dayOf(nowTick);
+  /** Where a paid stay is, in two or three words. */
+  const whenOf = (b: Booking) => {
+    const away = dayOf(b.checkIn) - today;
+    return b.status === "CHECKED_IN" ? "Staying now" : isExpired(b) ? ago(b.checkOut) : away > 1 ? `In ${away} days` : away === 1 ? "Tomorrow" : away === 0 ? "Today" : "Not checked in yet";
   };
+  const nextStay = paidStays.filter((b) => !isExpired(b)).sort((a, b) => Number(Boolean(b.moving)) - Number(Boolean(a.moving)) || timeOf(a.checkIn) - timeOf(b.checkIn))[0];
+  const toPay = bookings.find((b) => tabOf(b) === "draft" && b.invoiceId && b.invoiceAccessToken && draftTimeLeft(b));
+  const lastStay = at("completed").sort((a, b) => timeOf(b.checkOut) - timeOf(a.checkOut))[0], unrated = at("completed").find((b) => b.reviewState === "CAN_REVIEW");
+  const openHref = (b: Booking) => `/account/bookings/${encodeURIComponent(b.bookingReference)}`;
+  const addCase = (reference: string, paymentCase: NonNullable<Booking["paymentCase"]>) => setBookings((items) => items.map((item) => (item.bookingReference === reference ? { ...item, paymentCase } : item)));
 
-  const formatAmount = (amount: number) => {
-    return Number(amount).toLocaleString("en-US");
+  if (loading) return <div className={css.wait} role="status" aria-label="Loading your stays"><i /><i /><i /><i /></div>;
+
+  const stop = (key: Tab, label: string, Icon: LucideIcon, more: Partial<Stop<Tab>> = {}): Stop<Tab> => ({ key, label, Icon, amount: counts[key], count: counts[key], ...more });
+  const row = (b: Booking) => {
+    const tab = tabOf(b);
+    return tab === "expired" ? <Lost key={b.bookingReference} b={b} now={nowTick} onCase={addCase} /> : tab === "draft" ? <Unpaid key={b.bookingReference} b={b} now={nowTick} left={draftTimeLeft(b)} onCase={addCase} /> : <Stay key={b.bookingReference} b={b} when={whenOf(b)} over={tab === "completed"} href={openHref(b)} now={nowTick} onCase={addCase} />;
   };
-
-  const nights = (checkIn: string, checkOut: string) => {
-    const diff = new Date(checkOut).getTime() - new Date(checkIn).getTime();
-    return Math.round(diff / 86400000);
-  };
-
-  const daysUntil = (dateString: string) => {
-    const d = new Date(dateString);
-    d.setHours(0, 0, 0, 0);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return Math.round((d.getTime() - today.getTime()) / 86400000);
-  };
-
-  // The soonest upcoming paid stay, for the header
-  const nextStay = paidStays
-    .filter((b) => daysUntil(b.checkOut) >= 0)
-    .sort((a, b) => new Date(a.checkIn).getTime() - new Date(b.checkIn).getTime())[0];
-  const nextStayLabel = (() => {
-    if (!nextStay) return null;
-    const d = daysUntil(nextStay.checkIn);
-    if (d <= 0) return `${nextStay.property.title} · staying now`;
-    if (d === 1) return `${nextStay.property.title} · tomorrow`;
-    return `${nextStay.property.title} · in ${d} days`;
-  })();
-
-  const tabs = BOOKING_TABS.map((t) => ({ ...t, count: tabCounts[t.key] }));
-
-  const CalendarTile = ({ date, muted }: { date: string; muted?: boolean }) => {
-    const d = new Date(date);
-    return (
-      <div
-        className={[
-          "flex h-16 w-14 flex-shrink-0 flex-col items-center justify-center overflow-hidden rounded-xl border border-solid text-center",
-          muted ? "border-slate-200 bg-slate-50" : "border-[#02665e]/25 bg-white",
-        ].join(" ")}
-      >
-        <span className={["w-full py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-white", muted ? "bg-slate-400" : "bg-[#02665e]"].join(" ")}>
-          {d.toLocaleDateString("en-US", { month: "short" })}
-        </span>
-        <span className={["flex-1 pt-1 text-[22px] font-extrabold leading-none tabular-nums", muted ? "text-slate-500" : "text-slate-900"].join(" ")}>
-          {d.getDate()}
-        </span>
-      </div>
-    );
-  };
-
-  if (loading) {
-    return (
-      <div className="w-full space-y-4" aria-busy="true">
-        <BookingTypeNav current="nightly" />
-        <span role="status" className="sr-only">Loading bookings</span>
-        <div className="rounded-2xl bg-[#0a1110] px-5 py-5 sm:px-6">
-          <div className="h-3 w-24 rounded bg-white/10" />
-          <div className="mt-3 h-7 w-48 rounded-lg bg-white/15" />
-          <div className="mt-2 h-3 w-64 rounded bg-white/10" />
-          <div className="mt-5 flex gap-2">
-            {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-9 w-24 rounded-lg bg-white/10" />
-            ))}
-          </div>
-        </div>
-        {[1, 2, 3].map((i) => (
-          <div key={i} className="flex items-center gap-4 rounded-2xl border border-solid border-slate-200 bg-white p-4">
-            <div className="h-16 w-14 rounded-xl bg-slate-100" />
-            <div className="flex-1 space-y-2">
-              <div className="h-4 w-52 rounded bg-slate-100" />
-              <div className="h-3 w-40 rounded bg-slate-100" />
-              <div className="h-3 w-64 rounded bg-slate-100" />
-            </div>
-            <div className="hidden w-40 space-y-2 sm:block">
-              <div className="ml-auto h-5 w-28 rounded bg-slate-100" />
-              <div className="ml-auto h-9 w-32 rounded-lg bg-slate-100" />
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }
+  const cancellations = <Link href="/account/cancellations">Cancellations</Link>;
+  const lead = failed ? null : toPay ? (
+    <CardLead label="Left to pay" big={draftTimeLeft(toPay)!} says={[{ text: `${toPay.property.title}, ${span(toPay.checkIn, toPay.checkOut)}. The room is released if it is not paid.`, warm: true }]}><Go href={payHrefOf(toPay)} main><CreditCard aria-hidden />Pay now</Go></CardLead>
+  ) : nextStay ? (
+    <CardLead label={nextStay.moving ? "Your stay is being moved" : nextStay.status === "CHECKED_IN" ? "You are staying at" : "Your next stay"} big={nextStay.moving || nextStay.status === "CHECKED_IN" ? nextStay.property.title : whenOf(nextStay)} says={[{ text: nextStay.moving ? "Same dates, and nothing more to pay." : nextStay.status === "CHECKED_IN" ? `Until ${said(nextStay.checkOut, { day: "numeric", month: "long" })}.` : `${nextStay.property.title}, ${span(nextStay.checkIn, nextStay.checkOut)}.`, warm: nextStay.moving }]}><Go href={`${openHref(nextStay)}${nextStay.moving ? "#move" : ""}`} main>{nextStay.moving ? "See options" : "Open my pass"}</Go></CardLead>
+  ) : lastStay ? (
+    <CardLead label="Your last stay" big={ago(lastStay.checkOut)} says={[{ text: `${lastStay.property.title}, ${span(lastStay.checkIn, lastStay.checkOut)}.` }, ...(unrated ? [{ text: `${unrated.bookingReference === lastStay.bookingReference ? "It" : unrated.property.title} waits for your rating.`, warm: true }] : [])]}>{unrated ? <Go href={`${openHref(unrated)}#rate`}><Star aria-hidden />Rate it</Go> : null}<Go href="/public/properties" main><Search aria-hidden />Find a stay</Go></CardLead>
+  ) : (
+    <CardLead label="Your next stay" big="Where to next?" says={[{ text: "Your pass and check-in code show here once you book." }]}><Go href="/account/cancellations">Cancellations</Go><Go href="/public/properties" main><Search aria-hidden />Find a stay</Go></CardLead>
+  );
 
   return (
-    <div className={["w-full space-y-4 transition-all duration-300 ease-out", entered ? "opacity-100 translate-y-0" : "opacity-0 translate-y-1"].join(" ")}>
-      <BookingTypeNav current="nightly" />
-      {/* ── Header band ── */}
-      <div className="relative overflow-hidden rounded-2xl bg-[#0a1110] text-white shadow-[0_18px_40px_-26px_rgba(0,0,0,0.8)]" style={{ isolation: "isolate" }}>
-        <div aria-hidden className="pointer-events-none absolute -right-20 -top-28 -z-10 h-72 w-72 rounded-full" style={{ background: "radial-gradient(closest-side, rgba(2,102,94,0.6), rgba(2,102,94,0))" }} />
-        <div className="px-5 pb-4 pt-5 sm:px-6">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0">
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-[#5ec8bb]">
-                <BookOpen className="h-3.5 w-3.5" aria-hidden />
-                Your stays
+    <div className={shared.page}>
+      <AccountCard title="My stays" says={<p>From paying for a room to rating it.</p>} side={<BookingTypeNav current="nightly" />}>
+        {failed ? <PageProblem what="page" title="Your stays did not open" cause={failed} onRetry={loadBookings} compact /> : lead}
+        {!failed && bookings.length ? (
+          <>
+            <MoneyLine label="Your stays, step by step" open={finding ? null : open} onOpen={(key) => { clearFinders(); setPicked(key); }}
+              stops={[stop("draft", "To pay", CreditCard, { held: true }), stop("active", "Coming up", CalendarCheck, { strong: true }), stop("now", "Staying now", BedDouble, { strong: true }), stop("completed", "Finished", CircleCheck)]} />
+
+            <section className={pay.part} aria-label="Stays">
+              <div className={css.top}>
+                <h2>{finding ? `${rows.length} found` : open ? TITLES[open] : "Touch a stop to see its stays"}</h2>
+                {cancellations}
+                <div className={css.find}>
+                  <label><Search aria-hidden /><input type="search" data-field-focus aria-label="Search your stays" placeholder="Place or booking code" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} /></label>
+                  <button type="button" aria-expanded={showFilters} aria-controls="booking-filters" aria-label="Filters" title="Filters" data-on={showFilters || filterCount > 0 || undefined} onClick={() => setShowFilters((shown) => !shown)}><SlidersHorizontal aria-hidden />{filterCount || null}</button>
+                </div>
               </div>
-              <h1 className="m-0 mt-1.5 text-[26px] font-bold leading-tight text-white">
-                My bookings
-                {bookings.length > 0 ? <span className="ml-2 align-middle text-[14px] font-semibold text-white/50">{bookings.length}</span> : null}
-              </h1>
-              <p className="m-0 mt-1 text-[13.5px] text-white/60">
-                {nextStayLabel ? (
-                  <>
-                    Next stay: <span className="font-semibold text-white">{nextStayLabel}</span>
-                  </>
-                ) : (
-                  "Every stay you have booked, paid or awaiting payment."
-                )}
-              </p>
-            </div>
-            <div className="flex flex-shrink-0 items-center gap-2">
-              <Link
-                href="/account/cancellations"
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-solid border-white/20 bg-white/5 px-3.5 text-[13px] font-semibold text-white no-underline transition-colors hover:bg-white/10"
-              >
-                <XCircle className="h-4 w-4" aria-hidden />
-                Manage cancellations
-              </Link>
-              <Link
-                href="/public/properties"
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#02665e] px-3.5 text-[13px] font-semibold text-white no-underline transition-colors hover:bg-[#03786f]"
-              >
-                Browse stays
-                <ArrowRight className="h-4 w-4" aria-hidden />
-              </Link>
-            </div>
-          </div>
-
-          {/* Filters as a segmented control */}
-          <div role="tablist" aria-label="Filter bookings" className="mt-5 flex w-full gap-1 overflow-x-auto rounded-xl border border-solid border-white/10 bg-white/[0.04] p-1 [scrollbar-width:none] sm:w-fit sm:max-w-full">
-            {tabs.map((t) => {
-              const on = filter === t.key;
-              return (
-                <button
-                  key={t.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={on}
-                  onClick={() => {
-                    setFilter(t.key);
-                    setPage(1);
-                  }}
-                  style={{ fontFamily: "inherit" }}
-                  className={[
-                    "inline-flex flex-shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border-0 px-3.5 py-2 text-[13.5px] font-semibold transition-colors",
-                    on ? "bg-white text-slate-900" : "bg-transparent text-white/70 hover:bg-white/[0.06] hover:text-white",
-                  ].join(" ")}
-                >
-                  {t.label}
-                  <span className={["inline-flex min-w-[22px] items-center justify-center rounded-full px-1.5 py-px text-[11.5px] font-bold tabular-nums", on ? "bg-[#02665e] text-white" : "bg-white/10 text-white/80"].join(" ")}>
-                    {t.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          <p className="m-0 mt-2.5 text-[12.5px] text-white/55">{currentTab.meaning}</p>
-        </div>
-      </div>
-
-      {/* ── Find: search, filters and sort ── */}
-      {bookings.length > 0 ? (
-        <section aria-label="Find a booking" className="rounded-2xl border border-solid border-slate-200 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:p-4">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full border border-solid border-slate-300 bg-white px-4 text-slate-400 transition-[border-color,box-shadow] hover:border-slate-400 focus-within:border-[#02665e] focus-within:text-[#02665e] focus-within:shadow-[0_0_0_3px_rgba(2,102,94,0.14)]">
-              <Search className="h-4 w-4 flex-shrink-0" aria-hidden />
-              <span className="sr-only">Search bookings</span>
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="Search property, place or booking code"
-                className="h-full w-full min-w-0 border-0 bg-transparent p-0 text-[13.5px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-0"
-              />
-            </label>
-            <div className="flex items-center gap-2">
-              <span className="relative block min-w-0 flex-1 sm:w-52 sm:flex-none">
-                <span className="sr-only">Sort bookings</span>
-                <ArrowUpDown className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-                <select
-                  aria-label="Sort bookings"
-                  value={sortBy}
-                  onChange={(e) => {
-                    setSortBy(e.target.value as BookingSort);
-                    setPage(1);
-                  }}
-                  className="h-10 w-full cursor-pointer appearance-none bg-none rounded-full border border-solid border-slate-300 bg-white pl-9 pr-9 text-[13px] font-semibold text-slate-800 transition-colors hover:border-slate-400 focus:border-[#02665e] focus:outline-none"
-                >
-                  {BOOKING_SORTS.map((o) => (
-                    <option key={o.key} value={o.key}>{o.label}</option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-              </span>
+              {showFilters ? (
+          <div id="booking-filters" className="mx-[14px] mt-1 grid gap-x-4 gap-y-3 rounded-lg border border-solid border-[#dfebe7] bg-[#f7fbf9] p-3 sm:mx-5 sm:grid-cols-2 sm:p-4 lg:grid-cols-5">
+            {/* Every filter: a label on one line, then one 40px control */}
+            <div className="relative min-w-0">
+              <div className="text-[11.5px] font-bold text-slate-600">Check-in dates</div>
               <button
                 type="button"
-                aria-expanded={showFilters}
-                aria-controls="booking-filters"
-                onClick={() => setShowFilters((v) => !v)}
-                className={`inline-flex h-10 flex-shrink-0 cursor-pointer items-center gap-2 rounded-full border border-solid px-3.5 text-[13px] font-semibold transition-colors sm:px-4 ${
-                  showFilters || filterCount > 0
-                    ? "border-[#02665e] bg-[#02665e]/[0.06] text-[#02665e]"
-                    : "border-slate-300 bg-white text-slate-700 hover:border-slate-400"
+                aria-haspopup="dialog"
+                aria-expanded={datePickerOpen}
+                onClick={() => setDatePickerOpen((v) => !v)}
+                className={`mt-1.5 flex h-10 w-full cursor-pointer items-center gap-2 rounded-md border border-solid bg-white px-3 text-left text-[13px] font-semibold transition-colors ${
+                  checkInFrom || datePickerOpen ? "border-[#02665e] text-slate-900" : "border-[#a9cfc3] text-slate-500 hover:border-slate-400"
                 }`}
               >
-                <SlidersHorizontal className="h-4 w-4" aria-hidden />
-                <span className="hidden sm:inline">Filters</span>
-                {filterCount > 0 ? (
-                  <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#02665e] px-1.5 text-[11px] font-bold text-white">{filterCount}</span>
-                ) : null}
-              </button>
-            </div>
-          </div>
-
-          {showFilters ? (
-            <div id="booking-filters" className="mt-3 grid gap-x-4 gap-y-3 rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200 sm:grid-cols-2 sm:p-4 lg:grid-cols-4">
-              {/* Every filter: a label on one line, then one 40px control */}
-              <div className="relative min-w-0">
-                <div className="text-[11.5px] font-bold text-slate-600">Check-in dates</div>
-                <button
-                  type="button"
-                  aria-haspopup="dialog"
-                  aria-expanded={datePickerOpen}
-                  onClick={() => setDatePickerOpen((v) => !v)}
-                  className={`mt-1.5 flex h-10 w-full cursor-pointer items-center gap-2 rounded-xl border border-solid bg-white px-3 text-left text-[13px] font-semibold transition-colors ${
-                    checkInFrom || datePickerOpen ? "border-[#02665e] text-slate-900" : "border-slate-300 text-slate-500 hover:border-slate-400"
-                  }`}
-                >
-                  <Calendar className={`h-4 w-4 flex-shrink-0 ${checkInFrom ? "text-[#02665e]" : "text-slate-400"}`} aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">
-                    {checkInFrom ? `${shortDay(checkInFrom)} to ${checkInTo ? shortDay(checkInTo) : "any"}` : "Any dates"}
-                  </span>
-                  {checkInFrom ? (
-                    <span
-                      role="button"
-                      tabIndex={0}
-                      aria-label="Clear dates"
-                      onClick={(e) => {
+                <Calendar className={`h-4 w-4 flex-shrink-0 ${checkInFrom ? "text-[#02665e]" : "text-slate-400"}`} aria-hidden />
+                <span className="min-w-0 flex-1 truncate">
+                  {checkInFrom ? `${shortDay(checkInFrom)} to ${checkInTo ? shortDay(checkInTo) : "any"}` : "Any dates"}
+                </span>
+                {checkInFrom ? (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Clear dates"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCheckInFrom("");
+                      setCheckInTo("");
+                      setPage(1);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
                         e.stopPropagation();
                         setCheckInFrom("");
                         setCheckInTo("");
                         setPage(1);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setCheckInFrom("");
-                          setCheckInTo("");
-                          setPage(1);
-                        }
-                      }}
-                      className="inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </span>
-                  ) : null}
-                </button>
-                {datePickerOpen ? (
-                  <div className="absolute left-0 top-full z-50 mt-2 max-w-[calc(100vw-2rem)]">
-                    <DatePicker
-                      selected={checkInFrom ? (checkInTo ? [checkInFrom, checkInTo] : checkInFrom) : undefined}
-                      allowRange
-                      allowPast
-                      resetRangeAnchor
-                      onSelectAction={(value) => {
-                        if (Array.isArray(value)) {
-                          setCheckInFrom(value[0] || "");
-                          setCheckInTo(value[value.length - 1] || "");
-                          setDatePickerOpen(false);
-                        } else {
-                          setCheckInFrom(value);
-                          setCheckInTo("");
-                        }
-                        setPage(1);
-                      }}
-                      onCloseAction={() => setDatePickerOpen(false)}
-                    />
-                  </div>
+                      }
+                    }}
+                    className="inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </span>
                 ) : null}
-              </div>
-
-              <label className="block min-w-0">
-                <span className="block text-[11.5px] font-bold text-slate-600">Region</span>
-                <span className="relative mt-1.5 block">
-                  <select
-                    value={region}
-                    onChange={(e) => {
-                      setRegion(e.target.value);
+              </button>
+              {datePickerOpen ? (
+                <div className="absolute left-0 top-full z-50 mt-2 max-w-[calc(100vw-2rem)]">
+                  <DatePicker
+                    selected={checkInFrom ? (checkInTo ? [checkInFrom, checkInTo] : checkInFrom) : undefined}
+                    allowRange
+                    allowPast
+                    resetRangeAnchor
+                    onSelectAction={(value) => {
+                      if (Array.isArray(value)) {
+                        setCheckInFrom(value[0] || "");
+                        setCheckInTo(value[value.length - 1] || "");
+                        setDatePickerOpen(false);
+                      } else {
+                        setCheckInFrom(value);
+                        setCheckInTo("");
+                      }
                       setPage(1);
                     }}
-                    className="h-10 w-full cursor-pointer appearance-none bg-none rounded-xl border border-solid border-slate-300 bg-white pl-3 pr-9 text-[13px] font-semibold text-slate-800 transition-colors hover:border-slate-400 focus:border-[#02665e] focus:outline-none"
-                  >
-                    <option value="">All regions</option>
-                    {regionOptions.map((r) => (
-                      <option key={r} value={r}>{r}</option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-                </span>
-              </label>
-
-              <label className="block min-w-0">
-                <span className="block text-[11.5px] font-bold text-slate-600">Property type</span>
-                <span className="relative mt-1.5 block">
-                  <select
-                    value={propertyType}
-                    onChange={(e) => {
-                      setPropertyType(e.target.value);
-                      setPage(1);
-                    }}
-                    className="h-10 w-full cursor-pointer appearance-none bg-none rounded-xl border border-solid border-slate-300 bg-white pl-3 pr-9 text-[13px] font-semibold text-slate-800 transition-colors hover:border-slate-400 focus:border-[#02665e] focus:outline-none"
-                  >
-                    <option value="">All types</option>
-                    {typeOptions.map((t) => (
-                      <option key={t} value={t}>{t}</option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
-                </span>
-              </label>
-
-              <div className="min-w-0">
-                <div className="text-[11.5px] font-bold text-slate-600">Nights</div>
-                <div role="radiogroup" aria-label="Nights" className="mt-1.5 flex h-10 rounded-xl bg-white p-1 ring-1 ring-slate-300">
-                  {NIGHT_OPTIONS.map((o) => (
-                    <button
-                      key={o.key}
-                      type="button"
-                      role="radio"
-                      aria-checked={nightsFilter === o.key}
-                      onClick={() => {
-                        setNightsFilter(o.key);
-                        setPage(1);
-                      }}
-                      className={`h-full min-w-0 flex-1 cursor-pointer whitespace-nowrap rounded-lg border-0 px-1 text-[12.5px] font-semibold transition-colors ${
-                        nightsFilter === o.key ? "bg-[#02665e] text-white shadow-sm" : "bg-transparent text-slate-600 hover:bg-slate-100"
-                      }`}
-                    >
-                      {o.label}
-                    </button>
-                  ))}
+                    onCloseAction={() => setDatePickerOpen(false)}
+                  />
                 </div>
-              </div>
+              ) : null}
             </div>
-          ) : null}
 
-          {query || filterCount > 0 ? (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-slate-100 pt-3">
-              <span className="text-[12.5px] text-slate-500">
-                <strong className="font-bold tabular-nums text-slate-900">{shownBookings.length}</strong> of {filteredBookings.length} match
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {checkInFrom ? (
-                  <FilterChip label={`${shortDay(checkInFrom)} to ${checkInTo ? shortDay(checkInTo) : "any"}`} onClear={() => { setCheckInFrom(""); setCheckInTo(""); setPage(1); }} />
-                ) : null}
-                {region ? <FilterChip label={region} onClear={() => { setRegion(""); setPage(1); }} /> : null}
-                {propertyType ? <FilterChip label={propertyType} onClear={() => { setPropertyType(""); setPage(1); }} /> : null}
-                {nightsFilter !== "any" ? (
-                  <FilterChip label={NIGHT_OPTIONS.find((o) => o.key === nightsFilter)?.label + " nights"} onClear={() => { setNightsFilter("any"); setPage(1); }} />
-                ) : null}
-                <button type="button" onClick={clearFinders} className="cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-semibold text-[#02665e] hover:underline">
-                  Clear all
-                </button>
-              </div>
-            </div>
-          ) : null}
-        </section>
-      ) : null}
-
-      {/* ── Nothing matches the search or filters ── */}
-      {filteredBookings.length > 0 && shownBookings.length === 0 ? (
-        <div className="flex flex-col items-center rounded-2xl border border-solid border-slate-200 bg-white px-6 py-10 text-center">
-          <Search className="h-6 w-6 text-slate-300" aria-hidden />
-          <div className="mt-3 text-[15px] font-bold text-slate-900">
-            {query.trim() ? <>Nothing matches &ldquo;{query.trim()}&rdquo;</> : "No bookings match these filters"}
-          </div>
-          <div className="mt-1 text-[13px] text-slate-500">Try another word, widen the dates or clear the filters.</div>
-          <button type="button" onClick={clearFinders} className="mt-4 inline-flex h-9 cursor-pointer items-center rounded-full border border-solid border-slate-300 bg-white px-4 text-[13px] font-semibold text-slate-800 hover:border-[#02665e] hover:text-[#02665e]">
-            Clear all
-          </button>
-        </div>
-      ) : null}
-
-      {/* ── Empty state ── */}
-      {filteredBookings.length === 0 ? (
-        <div className="flex flex-col items-center rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
-          <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-[#02665e]/10 text-[#02665e]">
-            <BookOpen className="h-6 w-6" aria-hidden />
-          </span>
-          <div className="mt-3 text-[16px] font-bold text-slate-900">No bookings here yet</div>
-          <div className="mt-1 max-w-xs text-sm text-slate-500">
-            {currentTab.empty}
-          </div>
-          {filter === "all" ? (
-            <Link
-              href="/public/properties"
-              className="mt-5 inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#02665e] px-4 text-sm font-semibold text-white no-underline transition-colors hover:bg-[#014e47]"
-            >
-              Browse stays
-              <ArrowRight className="h-4 w-4" aria-hidden />
-            </Link>
-          ) : null}
-        </div>
-      ) : (
-        <div id="bookings-list" className={`scroll-mt-24 space-y-3 ${shownBookings.length === 0 ? "hidden" : ""}`}>
-          {pagedBookings.map((booking) => {
-            const nightCount = nights(booking.checkIn, booking.checkOut);
-            const location = [booking.property.district, booking.property.city, booking.property.regionName].filter(Boolean).join(", ");
-            const facts = [
-              `${formatDate(booking.checkIn)} to ${formatDate(booking.checkOut)}`,
-              nightCount > 0 ? `${nightCount} ${nightCount === 1 ? "night" : "nights"}` : "",
-              booking.roomType || "",
-              booking.bookingStyle === "ENTIRE"
-                ? "Entire place"
-                : booking.rooms
-                  ? booking.bookingStyle === "UNITS"
-                    ? `${booking.rooms} ${booking.rooms === 1 ? "whole unit" : "whole units"}`
-                    : `${booking.rooms} ${booking.rooms === 1 ? "room" : "rooms"}`
-                  : "",
-            ].filter(Boolean);
-
-            // ── Awaiting payment ──
-            if (isDraftBooking(booking)) {
-              const expired = String(booking.draftExpiryStatus || "").toUpperCase() === "EXPIRED";
-              const paymentPending = Boolean(booking.paymentProcessing || booking.paymentNeedsReview);
-              const timeLeft = draftTimeLeft(booking);
-              const unavailable = booking.draftAvailability && !booking.draftAvailability.available;
-              // A case NoLSAF closed as "not paid" no longer blocks paying again.
-              const caseClosedNotPaid = booking.paymentCase?.status === "RESOLVED" && booking.paymentCase.resolution === "NOT_PAID";
-              const caseOpen = Boolean(booking.paymentCase) && !caseClosedNotPaid;
-              const canPay = !caseOpen && !expired && !unavailable && !paymentPending && Boolean(booking.invoiceId && booking.invoiceAccessToken);
-              const payHref = canPay
-                ? `/public/booking/payment?invoiceId=${encodeURIComponent(String(booking.invoiceId))}&accessToken=${encodeURIComponent(String(booking.invoiceAccessToken))}`
-                : null;
-              const reselectHref = booking.property.slug ? `/public/properties/${encodeURIComponent(booking.property.slug)}` : "/public/properties";
-              const blocked = expired || unavailable;
-              return (
-                <div
-                  key={booking.id}
-                  className={[
-                    "rounded-2xl border border-solid bg-white p-4 shadow-sm transition-shadow hover:shadow-md sm:p-5",
-                    blocked ? "border-rose-200" : "border-amber-300",
-                  ].join(" ")}
+            <label className="block min-w-0">
+              <span className="block text-[11.5px] font-bold text-slate-600">Region</span>
+              <span className="relative mt-1.5 block">
+                <select
+                  value={region}
+                  onChange={(e) => {
+                    setRegion(e.target.value);
+                    setPage(1);
+                  }}
+                  className="h-10 w-full cursor-pointer appearance-none bg-none rounded-md border border-solid border-[#a9cfc3] bg-white pl-3 pr-9 text-[13px] font-semibold text-slate-800 transition-colors hover:border-slate-400 focus:border-[#02665e] focus:outline-none"
                 >
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                    <div className="flex min-w-0 flex-1 items-start gap-4">
-                      <CalendarTile date={booking.checkIn} muted={blocked || undefined} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex min-w-0 flex-wrap items-center gap-2">
-                          <h3 className="m-0 truncate text-[16px] font-bold text-slate-900">{booking.property.title}</h3>
-                          <span
-                            className={[
-                              "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-bold",
-                              blocked ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-800",
-                            ].join(" ")}
-                          >
-                            {blocked ? <XCircle className="h-3.5 w-3.5" aria-hidden /> : <Clock className="h-3.5 w-3.5" aria-hidden />}
-                            {caseOpen ? "Payment help open" : caseClosedNotPaid && !expired ? "No payment received" : booking.paymentNeedsReview ? "Payment under review" : booking.paymentOutcome === "SLOW" ? "Waiting for your network" : booking.paymentProcessing ? "Payment processing" : expired ? "Payment window closed" : unavailable ? "Room no longer available" : booking.paymentOutcome === "FAILED" ? "Payment failed" : booking.paymentOutcome === "NO_RESULT" ? "Payment not completed" : "Awaiting payment"}
-                          </span>
-                        </div>
-                        {location ? (
-                          <div className="mt-0.5 flex items-center gap-1 text-[12.5px] text-slate-500">
-                            <MapPin className="h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" aria-hidden />
-                            <span className="truncate">{location}</span>
-                          </div>
-                        ) : null}
-                        <div className="mt-1.5 text-[13px] text-slate-700">{facts.join(" · ")}</div>
-                        {booking.invoice?.invoiceNumber ? (
-                          <div className="mt-1 font-mono text-[11.5px] text-slate-400">Invoice {booking.invoice.invoiceNumber}</div>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="flex flex-shrink-0 items-center justify-between gap-3 border-0 border-t border-solid border-slate-100 pt-3 sm:w-52 sm:flex-col sm:items-end sm:border-t-0 sm:pt-0">
-                      <div className="text-right">
-                        <div className="text-[18px] font-extrabold tabular-nums text-slate-900">
-                          {formatAmount(booking.totalAmount)} <span className="text-[12px] font-semibold text-slate-500">TZS</span>
-                        </div>
-                        {!paymentPending && !expired && timeLeft ? (
-                          <div className="text-[12px] font-semibold text-amber-700">Pay within {timeLeft}</div>
-                        ) : null}
-                      </div>
-                      {payHref ? (
-                        <Link
-                          href={payHref}
-                          className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#02665e] px-4 text-[13px] font-semibold text-white no-underline transition-colors hover:bg-[#014e47]"
-                        >
-                          <CreditCard className="h-4 w-4" aria-hidden />
-                          Complete payment
-                        </Link>
-                      ) : caseOpen ? (
-                        <span className="inline-flex h-10 items-center rounded-lg bg-teal-50 px-4 text-[13px] font-semibold text-teal-800">We are checking</span>
-                      ) : paymentPending ? (
-                        <span className="inline-flex h-10 items-center rounded-lg bg-sky-50 px-4 text-[13px] font-semibold text-sky-800">Awaiting payment result</span>
-                      ) : (
-                        <Link
-                          href={reselectHref}
-                          className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-solid border-slate-200 bg-white px-4 text-[13px] font-semibold text-slate-800 no-underline transition-colors hover:border-[#02665e]/40 hover:text-[#02665e]"
-                        >
-                          {unavailable ? "Select another room" : "Book again"}
-                          <ArrowRight className="h-4 w-4" aria-hidden />
-                        </Link>
-                      )}
-                    </div>
-                  </div>
-                  <p className="m-0 mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[12.5px] text-slate-600">
-                    {caseOpen
-                      ? "Your payment report is being reviewed. Do not pay again while it is open."
-                      : caseClosedNotPaid
-                      ? expired
-                        ? "We checked with the payment provider: no payment reached NoLSAF for this booking. This payment window has closed, so please make a new booking."
-                        : "We checked with the payment provider: no payment reached NoLSAF for this booking. You can pay again."
-                      : booking.paymentNeedsReview
-                      ? "Your payment needs verification. We will update this booking after confirming the provider result; do not pay again."
-                      : booking.paymentOutcome === "SLOW"
-                      ? "We have not heard back from your bank or mobile network yet. Do not pay again; this updates within a few minutes."
-                      : booking.paymentProcessing
-                      ? "Your payment is processing. Please wait a moment; do not pay again."
-                      : expired
-                      ? `${booking.paymentOutcome === "FAILED" || booking.paymentOutcome === "NO_RESULT" ? "Your last payment attempt did not go through. " : ""}This payment window has closed. Please make a new booking.`
-                      : !unavailable && booking.paymentOutcome === "FAILED"
-                      ? "Your last payment attempt did not go through. You can try again."
-                      : !unavailable && booking.paymentOutcome === "NO_RESULT"
-                      ? "Your last payment attempt was not completed. If money left your account, tell us below. Otherwise you can pay again."
-                      : unavailable
-                        ? booking.draftAvailability?.message || "Payment is disabled because live availability changed after this draft was created."
-                        : "Complete payment to confirm this booking and receive your check-in code."}
-                  </p>
-                  <PaymentCasePanel booking={booking} nowTick={nowTick} onCreated={(reference, paymentCase) => setBookings((items) => items.map((item) => item.bookingReference === reference ? { ...item, paymentCase } : item))} />
-                </div>
-              );
-            }
+                  <option value="">All regions</option>
+                  {regionOptions.map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
+              </span>
+            </label>
 
-            // ── Paid stay ──
-            const active = isActive(booking);
-            const inDays = daysUntil(booking.checkIn);
-            const staying = active && inDays <= 0;
-            const statusLabel = !active ? "Past stay" : staying ? "Staying now" : inDays === 1 ? "Tomorrow" : `In ${inDays} days`;
-            return (
-              <div
-                key={booking.id}
-                className="rounded-2xl border border-solid border-slate-200 bg-white p-4 shadow-sm transition-all hover:border-[#02665e]/30 hover:shadow-md sm:p-5"
-              >
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                  <div className="flex min-w-0 flex-1 items-start gap-4">
-                    <CalendarTile date={booking.checkIn} muted={!active || undefined} />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <h3 className="m-0 truncate text-[16px] font-bold text-slate-900">{booking.property.title}</h3>
-                        <span
-                          className={[
-                            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-bold",
-                            !active ? "bg-slate-100 text-slate-600" : staying ? "bg-[#02665e] text-white" : "bg-[#02665e]/10 text-[#02665e]",
-                          ].join(" ")}
-                        >
-                          {active ? <CheckCircle className="h-3.5 w-3.5" aria-hidden /> : <Clock className="h-3.5 w-3.5" aria-hidden />}
-                          {statusLabel}
-                        </span>
-                      </div>
-                      {location ? (
-                        <div className="mt-0.5 flex items-center gap-1 text-[12.5px] text-slate-500">
-                          <MapPin className="h-3.5 w-3.5 flex-shrink-0 text-[#02665e]" aria-hidden />
-                          <span className="truncate">{location}</span>
-                        </div>
-                      ) : null}
-                      <div className="mt-1.5 text-[13px] text-slate-700">{facts.join(" · ")}</div>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11.5px] text-slate-400">
-                        {booking.bookingCode ? <span>Code {booking.bookingCode}</span> : null}
-                        {booking.invoice?.receiptNumber ? <span>Receipt {booking.invoice.receiptNumber}</span> : null}
-                      </div>
-                    </div>
-                  </div>
+            <label className="block min-w-0">
+              <span className="block text-[11.5px] font-bold text-slate-600">Property type</span>
+              <span className="relative mt-1.5 block">
+                <select
+                  value={propertyType}
+                  onChange={(e) => {
+                    setPropertyType(e.target.value);
+                    setPage(1);
+                  }}
+                  className="h-10 w-full cursor-pointer appearance-none bg-none rounded-md border border-solid border-[#a9cfc3] bg-white pl-3 pr-9 text-[13px] font-semibold text-slate-800 transition-colors hover:border-slate-400 focus:border-[#02665e] focus:outline-none"
+                >
+                  <option value="">All types</option>
+                  {typeOptions.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
+              </span>
+            </label>
 
-                  <div className="flex flex-shrink-0 items-center justify-between gap-3 border-0 border-t border-solid border-slate-100 pt-3 sm:w-56 sm:flex-col sm:items-end sm:border-t-0 sm:pt-0">
-                    <div className="text-right">
-                      <div className="text-[18px] font-extrabold tabular-nums text-slate-900">
-                        {formatAmount(booking.totalAmount)} <span className="text-[12px] font-semibold text-slate-500">TZS</span>
-                      </div>
-                      <div className="text-[11.5px] text-slate-500">Paid</div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {booking.reviewState === "CAN_REVIEW" ? (
-                        <Link
-                          href={`/account/bookings/${encodeURIComponent(booking.bookingReference)}#rate`}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-solid border-amber-200 bg-amber-50 px-3 text-[13px] font-semibold text-amber-800 no-underline transition-colors hover:border-amber-300 hover:bg-amber-100"
-                        >
-                          <Star className="h-4 w-4 fill-amber-400 text-amber-400" aria-hidden />
-                          Rate your stay
-                        </Link>
-                      ) : booking.reviewState === "REVIEWED" ? (
-                        <span title="You reviewed this property" className="inline-flex h-9 items-center gap-1 px-1.5 text-[12px] font-semibold text-slate-500">
-                          <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-hidden /> Reviewed
-                        </span>
-                      ) : null}
-                      {canRequestCancellation(booking) ? (
-                        <Link
-                          href={`/account/cancellations?code=${encodeURIComponent(booking.bookingCode!)}`}
-                          title="Request cancellation"
-                          aria-label="Request cancellation"
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-solid border-slate-200 bg-white text-slate-500 no-underline transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                        >
-                          <XCircle className="h-4 w-4" aria-hidden />
-                        </Link>
-                      ) : null}
-                      {booking.bookingCode ? (
-                        <Link
-                          href={`/account/bookings/${encodeURIComponent(booking.bookingReference)}/receipt`}
-                          title="Receipt"
-                          aria-label="Open receipt"
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-solid border-slate-200 bg-white text-slate-600 no-underline transition-colors hover:border-[#02665e]/40 hover:text-[#02665e]"
-                        >
-                          <Download className="h-4 w-4" aria-hidden />
-                        </Link>
-                      ) : null}
-                      <Link
-                        href={`/account/bookings/${encodeURIComponent(booking.bookingReference)}`}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#02665e] px-3.5 text-[13px] font-semibold text-white no-underline transition-colors hover:bg-[#014e47]"
-                      >
-                        <Eye className="h-4 w-4" aria-hidden />
-                        View details
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-                {!booking.bookingCode || booking.paymentCase ? (
-                  <PaymentCasePanel booking={booking} nowTick={nowTick} onCreated={(reference, paymentCase) => setBookings((items) => items.map((item) => item.bookingReference === reference ? { ...item, paymentCase } : item))} />
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* ── Pagination ── */}
-      {shownBookings.length > PAGE_SIZE ? (
-        <nav aria-label="Bookings pages" className="flex flex-col items-center justify-between gap-3 rounded-2xl border border-solid border-slate-200 bg-white px-4 py-3 sm:flex-row">
-          <span className="text-[12.5px] text-slate-500">
-            Showing{" "}
-            <strong className="font-bold tabular-nums text-slate-900">
-              {(currentPage - 1) * PAGE_SIZE + 1}-{Math.min(currentPage * PAGE_SIZE, shownBookings.length)}
-            </strong>{" "}
-            of <span className="tabular-nums">{shownBookings.length}</span> bookings
-          </span>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => goToPage(currentPage - 1)}
-              disabled={currentPage === 1}
-              aria-label="Previous page"
-              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-solid border-slate-200 bg-white text-slate-700 transition-colors hover:border-[#02665e]/40 hover:text-[#02665e] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <ChevronLeft className="h-4 w-4" aria-hidden />
-            </button>
-            {Array.from({ length: pageCount }, (_, i) => i + 1)
-              // First, last, and the pages around the current one; gaps become "..."
-              .filter((n) => n === 1 || n === pageCount || Math.abs(n - currentPage) <= 1)
-              .map((n, i, list) => (
-                <span key={n} className="flex items-center gap-1">
-                  {i > 0 && n - list[i - 1] > 1 ? <span className="px-1 text-[13px] text-slate-400">...</span> : null}
+            <div className="min-w-0">
+              <div className="text-[11.5px] font-bold text-slate-600">Nights</div>
+              <div role="radiogroup" aria-label="Nights" className="mt-1.5 flex h-10 rounded-md bg-white p-1 ring-1 ring-[#a9cfc3]">
+                {NIGHT_OPTIONS.map((o) => (
                   <button
+                    key={o.key}
                     type="button"
-                    onClick={() => goToPage(n)}
-                    aria-current={n === currentPage ? "page" : undefined}
-                    className={[
-                      "inline-flex h-9 min-w-[36px] cursor-pointer items-center justify-center rounded-lg px-2 text-[13px] font-semibold tabular-nums transition-colors",
-                      n === currentPage
-                        ? "border-0 bg-[#02665e] text-white"
-                        : "border border-solid border-slate-200 bg-white text-slate-700 hover:border-[#02665e]/40 hover:text-[#02665e]",
-                    ].join(" ")}
+                    role="radio"
+                    aria-checked={nightsFilter === o.key}
+                    onClick={() => {
+                      setNightsFilter(o.key);
+                      setPage(1);
+                    }}
+                    className={`h-full min-w-0 flex-1 cursor-pointer whitespace-nowrap rounded-lg border-0 px-1 text-[12.5px] font-semibold transition-colors ${
+                      nightsFilter === o.key ? "bg-[#02665e] text-white shadow-sm" : "bg-transparent text-slate-600 hover:bg-slate-100"
+                    }`}
                   >
-                    {n}
+                    {o.label}
                   </button>
-                </span>
-              ))}
-            <button
-              type="button"
-              onClick={() => goToPage(currentPage + 1)}
-              disabled={currentPage === pageCount}
-              aria-label="Next page"
-              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-solid border-slate-200 bg-white text-slate-700 transition-colors hover:border-[#02665e]/40 hover:text-[#02665e] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <ChevronRight className="h-4 w-4" aria-hidden />
-            </button>
-          </div>
-        </nav>
-      ) : null}
+                ))}
+              </div>
+            </div>
 
+            <label className="block min-w-0">
+              <span className="block text-[11.5px] font-bold text-slate-600">Order</span>
+              <span className="relative mt-1.5 block">
+                <select value={sortBy} onChange={(e) => { setSortBy(e.target.value as BookingSort); setPage(1); }} className="h-10 w-full cursor-pointer appearance-none bg-none rounded-md border border-solid border-[#a9cfc3] bg-white pl-3 pr-9 text-[13px] font-semibold text-slate-800 focus:border-[#02665e] focus:outline-none">
+                  {BOOKING_SORTS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
+              </span>
+            </label>
+          </div>
+              ) : null}
+              {finding ? (
+                <div className={css.chips}>
+                  {checkInFrom ? <FilterChip label={`${shortDay(checkInFrom)} to ${checkInTo ? shortDay(checkInTo) : "any"}`} onClear={() => { setCheckInFrom(""); setCheckInTo(""); setPage(1); }} /> : null}
+                  {region ? <FilterChip label={region} onClear={() => { setRegion(""); setPage(1); }} /> : null}
+                  {propertyType ? <FilterChip label={propertyType} onClear={() => { setPropertyType(""); setPage(1); }} /> : null}
+                  {nightsFilter !== "any" ? <FilterChip label={`${NIGHT_OPTIONS.find((o) => o.key === nightsFilter)?.label} nights`} onClear={() => { setNightsFilter("any"); setPage(1); }} /> : null}
+                  <button type="button" className={shared.link} onClick={clearFinders}>Clear all</button>
+                </div>
+              ) : null}
+              {rows.length ? <div className={css.list}>{rows.slice(0, page * PAGE_SIZE).map(row)}</div> : finding ? <p className={pay.none}>Nothing matches. Try another word, or clear all.</p> : null}
+              {rows.length > page * PAGE_SIZE ? <button type="button" className={pay.more} onClick={() => setPage(page + 1)}>Show {Math.min(PAGE_SIZE, rows.length - page * PAGE_SIZE)} more</button> : null}
+            </section>
+
+            {!finding && lost.length ? (
+              <section className={pay.part}>
+                <button type="button" className={css.fold} aria-expanded={lostOpen} onClick={() => setShowLost(!lostOpen)}><XCircle aria-hidden /><b>{many(lost.length, "booking")} never paid</b><span>Paid for one but got no code? Tell us here.</span><ChevronDown aria-hidden /></button>
+                {lostOpen ? <div className={css.lostList}>{lost.map(row)}</div> : null}
+              </section>
+            ) : null}
+          </>
+        ) : null}
+      </AccountCard>
     </div>
+  );
+}
+
+type RowProps = { b: Booking; now: number; onCase: (reference: string, paymentCase: NonNullable<Booking["paymentCase"]>) => void };
+const payHrefOf = (b: Booking) => `/public/booking/payment?invoiceId=${encodeURIComponent(String(b.invoiceId))}&accessToken=${encodeURIComponent(String(b.invoiceAccessToken))}`;
+const againHref = (b: Booking) => (b.property.slug ? `/public/properties/${encodeURIComponent(b.property.slug)}` : "/public/properties");
+const money = (n: number) => `TZS ${Number(n || 0).toLocaleString("en-US")}`;
+const Photo = ({ src }: { src: string }) => <img src={src} alt="" loading="lazy" />;
+const placeOf = (b: Booking) => [b.property.district, b.property.city, b.property.regionName].map(tidy).filter(Boolean).filter((p, i, all) => all.indexOf(p) === i).join(", ");
+const roomOf = (b: Booking) => [tidy(b.roomType), b.bookingStyle === "ENTIRE" ? "Entire place" : b.rooms ? many(b.rooms, b.bookingStyle === "UNITS" ? "whole unit" : "room") : ""].filter(Boolean).join(", ");
+
+function About({ b, href, chip }: { b: Booking; href: string | null; chip: ReactNode }) {
+  const nights = Math.max(1, dayOf(b.checkOut) - dayOf(b.checkIn)), where = placeOf(b), room = roomOf(b);
+  return (
+    <>
+      <div className={css.photo}>{b.property.photo ? <Photo src={b.property.photo} /> : <Home aria-hidden />}</div>
+      <div className={css.about}>
+        <div className={css.name}><h3>{href ? <Link href={href}>{b.property.title}</Link> : b.property.title}</h3>{chip}</div>
+        <p className={css.dates}>{span(b.checkIn, b.checkOut)}<span>{many(nights, "night")}</span></p>
+        {where || room ? <p>{where ? <span><MapPin aria-hidden />{where}</span> : null}{room ? <span><BedDouble aria-hidden />{room}</span> : null}</p> : null}
+      </div>
+    </>
+  );
+}
+
+function Stay({ b, when, over, href, now, onCase }: RowProps & { when: string; over: boolean; href: string }) {
+  return (
+    <article className={css.card} data-over={over || undefined}>
+      <About b={b} href={href} chip={<span className={css.chip} data-tone={b.moving ? "care" : over ? "past" : "good"}>{b.moving ? "Being moved" : when}</span>} />
+      <div className={css.side}>
+        <b>{money(b.totalAmount)}</b>
+        {!over && b.bookingCode && b.codeStatus === "ACTIVE" ? <span className={css.code}><KeyRound aria-hidden />{b.bookingCode}</span> : null}
+        <div className={css.acts}>
+          {b.bookingCode ? <Link className={shared.quiet} href={`${href}/receipt`} title="Receipt" aria-label="Receipt"><FileText aria-hidden /></Link> : null}
+          {canRequestCancellation(b) ? <Link className={shared.quiet} href={`/account/cancellations?stay=${encodeURIComponent(b.bookingReference)}`}>Cancel</Link> : null}
+          {b.moving ? <Link className={shared.go} href={`${href}#move`}>See options</Link>
+            : b.reviewState === "CAN_REVIEW" ? <Link className={css.rate} href={`${href}#rate`}><Star aria-hidden />Rate it</Link>
+            : over ? <Link className={shared.quiet} href={againHref(b)}><RotateCcw aria-hidden />Book again</Link> : null}
+          {b.moving ? null : <Link className={over ? shared.quiet : shared.go} href={href}>Open</Link>}
+        </div>
+      </div>
+      {b.event?.tickets ? <p className={css.more}>{b.event.entries} {b.event.entries === 1 ? "entry" : "entries"} for {b.event.title}. <Link href={b.event.tickets}>Open the tickets</Link></p> : null}
+      {b.movedFrom ? <p className={css.more}>Moved here from {b.movedFrom.title}{b.codeStatus === "ACTIVE" ? ". Use the new code" : ""}</p> : null}
+      {!b.bookingCode || b.paymentCase ? <PaymentCasePanel booking={b} nowTick={now} onCreated={onCase} /> : null}
+    </article>
+  );
+}
+
+function Unpaid({ b, now, left, onCase }: RowProps & { left: string | null }) {
+  const waiting = Boolean(b.paymentProcessing || b.paymentNeedsReview), taken = Boolean(b.draftAvailability && !b.draftAvailability.available);
+  // A case NoLSAF closed as "not paid" no longer blocks paying again.
+  const notPaid = b.paymentCase?.status === "RESOLVED" && b.paymentCase.resolution === "NOT_PAID", asked = Boolean(b.paymentCase) && !notPaid;
+  const canPay = !asked && !taken && !waiting && Boolean(b.invoiceId && b.invoiceAccessToken);
+  const [chip, note] = asked ? ["We are checking", "Your payment report is being checked. Do not pay again."]
+    : b.paymentNeedsReview ? ["Payment being checked", "We are checking your payment. Do not pay again."]
+    : b.paymentOutcome === "SLOW" ? ["Waiting for your network", "Your bank or mobile network has not answered yet. Do not pay again."]
+    : b.paymentProcessing ? ["Payment on its way", "Please wait a moment. Do not pay again."]
+    : taken ? ["Room taken", b.draftAvailability?.message || "Somebody else booked this room."]
+    : notPaid ? ["No payment received", "No payment reached NoLSAF for this booking. You can pay again."]
+    : b.paymentOutcome === "FAILED" ? ["Payment failed", "Your last payment did not go through. You can try again."]
+    : b.paymentOutcome === "NO_RESULT" ? ["Payment not finished", "If money left your account, tell us below. If not, you can pay again."]
+    : ["Not paid yet", "Pay to confirm the stay and get your check-in code."];
+  return (
+    <article className={css.card} data-care>
+      <About b={b} href={null} chip={<span className={css.chip} data-tone="care">{waiting ? <Clock aria-hidden /> : null}{chip}</span>} />
+      <div className={css.side}>
+        <b>{money(b.totalAmount)}</b>
+        {!waiting && !asked && left ? <span className={shared.care}><Clock aria-hidden />{left} left to pay</span> : null}
+        <div className={css.acts}>{canPay ? <Link className={shared.go} href={payHrefOf(b)}><CreditCard aria-hidden />Pay now</Link> : asked || waiting ? null : <Link className={shared.quiet} href={againHref(b)}>{taken ? "Choose another room" : "Book again"}<ArrowRight aria-hidden /></Link>}</div>
+      </div>
+      <p className={css.more}>{note}</p>
+      <PaymentCasePanel booking={b} nowTick={now} onCreated={onCase} />
+    </article>
+  );
+}
+
+/** Never paid, and the time to pay is over. One quiet line; touch it to book again or report a payment. */
+function Lost({ b, now, onCase }: RowProps) {
+  const closed = b.paymentCase?.status === "RESOLVED" && b.paymentCase.resolution === "NOT_PAID", asked = Boolean(b.paymentCase) && !closed;
+  const [open, setOpen] = useState(asked);
+  return (
+    <article className={css.lost}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}><b>{b.property.title}</b><span>{span(b.checkIn, b.checkOut)}</span>{asked ? <em>We are checking</em> : null}<strong>{money(b.totalAmount)}</strong><ChevronDown aria-hidden /></button>
+      {open ? <div>{asked ? null : <Link className={shared.quiet} href={againHref(b)}><RotateCcw aria-hidden />Book again</Link>}<PaymentCasePanel booking={b} nowTick={now} onCreated={onCase} /></div> : null}
+    </article>
   );
 }

@@ -6,7 +6,7 @@ export type Land = "MOUNTAIN" | "WATER" | "HILLS";
 const KINDS: [EventKind, RegExp][] = [
   ["MOTOR", /\b(grand prix|formula (one|1)|f1|gp|rally|motor ?sports?|motocross|motorbikes?|magari)\b/i],
   ["SAIL", /\b(dhows?|sailing|regatta|boat race|ngalawa|yachts?)\b/i],
-  ["ROAD", /\b(marathons?|runs?|runners?|running|races?|mbio|triathlon|cycling|bike|walkathon|trail|10k|21k|42k)\b/i],
+  ["ROAD", /\b(marathons?|runs?|runners?|running|races?|mbio|kimbia|triathlon|cycling|bike|walkathon|trail|10k|21k|42k)\b/i],
   ["STADIUM", /\b(afcon|chan|cup|kombe|football|soccer|mpira|league|ligi|derby|rugby|cricket|netball|basketball|athletics|olympics?|championships?|tournament|match(es)?|boxing|games)\b/i],
   ["STAGE", /\b(festival|tamasha|concerts?|music|muziki|jazz|sauti|carnival|fashion|film|theatre|comedy|awards|dance|dj)\b/i],
   ["HALL", /\b(conference|summit|expo|exhibition|maonesho|sabasaba|nane ?nane|trade fair|forum|congress|convention|mkutano|symposium|workshop|seminar|graduation|mahafali)\b/i],

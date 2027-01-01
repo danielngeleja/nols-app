@@ -56,7 +56,7 @@ const BOOKING_STEPS = [
     step: "04",
     icon: Banknote,
     title: "Pay & confirm",
-    detail: "Complete payment through one of NoLSAF's certified payment partners (M-Pesa, Airtel, Mixx by Yas, HaloPesa, Visa, Mastercard, PayPal, Stripe). Your booking is confirmed instantly once payment is authorised.",
+    detail: "Complete payment through one of NoLSAF's certified payment partners (M-Pesa, Airtel, Mixx by Yas, HaloPesa, AzamPesa, CRDB Bank, NMB Bank, Visa, Mastercard). Your booking is confirmed instantly once payment is authorised.",
     cta: { label: "Payment methods", href: "/help/payments" },
     color: "#f59e0b",
   },

@@ -1,0 +1,16 @@
+/* Green is in the home, dashed blue is what the tenant brings. */
+.lead, .lead * { box-sizing: border-box; }
+.lead { display: grid; grid-template-columns: 52px minmax(0, 1fr) minmax(250px, 38%); align-items: center; gap: 14px; padding: 16px 18px; }
+.mark { display: block; width: 52px; height: 52px; fill: none; stroke: #02665e; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.house { fill: #eef8f5; stroke-width: 2.400; }
+.mark g { fill: #a4d7d0; }
+.mark g[data-own] { fill: none; stroke: #2b7389; stroke-width: 1.700; stroke-dasharray: 2.600 2.600; }
+.words { min-width: 0; }
+.words h2 { margin: 0; color: #063f3a; font-size: 21px; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; }
+.words p { margin: 3px 0 0; color: #40564f; font-size: 14.500px; line-height: 1.4; text-wrap: balance; }
+.split { display: flex; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.split li { display: flex; min-width: max-content; flex-basis: 0; align-items: baseline; gap: 6px; padding-bottom: 6px; border-bottom: 5px solid #02665e; color: #02665e; font-size: 13.500px; font-weight: 600; line-height: 1.3; white-space: nowrap; }
+.split li b { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+.split li[data-at="PART"] { border-color: #76c2b7; }
+.split li[data-at="BRING"] { border-bottom: 5px dashed #2b7389; color: #2b7389; }
+@media (max-width: 700px) { .lead { grid-template-columns: 46px minmax(0, 1fr); gap: 12px; padding: 16px 16px 14px; } .mark { width: 46px; height: 46px; } .words h2 { font-size: 20px; } .words p { font-size: 14px; } .split { grid-column: 1 / -1; } }

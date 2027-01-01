@@ -4,6 +4,37 @@ import { customerBookingReference } from "./customerBookingReference.js";
 import { adminKindOf } from "./adminNotificationKinds.js";
 import { longStayAdminNotificationHref } from "./longStay/adminNotificationHref.js";
 
+/** What a guest reads when their cancellation moves: words, never our own status names. */
+function cancellationWords(status: unknown, note: unknown): string {
+  const words: Record<string, string> = {
+    REVIEWING: "NoLSAF is looking at your request to cancel.", NEED_INFO: "NoLSAF needs an answer from you before deciding on your cancellation.",
+    APPROVED: "Your cancellation is approved. The booking is closed and your refund is next.", REFUND_PENDING: "Your refund is being sent back the way you paid. Most arrive in 5 to 10 business days.",
+    REFUNDED: "Your refund was sent. The reference is in your cancellation.", REJECTED: "Your cancellation was not approved. Your booking stays as it was.",
+  };
+  return [words[String(status || "").toUpperCase()] ?? "There is news about your cancellation.", String(note || "").trim()].filter(Boolean).join(" ");
+}
+
+function withdrawalRequestLabel(data: any): string {
+  const id = data.challengeId ?? data.releaseId;
+  return id == null || String(id).trim() === "" ? "withdrawal request" : `withdrawal request #${id}`;
+}
+
+function adminWithdrawalReviewBody(data: any): string {
+  const subject = data.challengeId != null
+    ? `Withdrawal #${data.challengeId}`
+    : data.releaseId != null ? `Withdrawal release #${data.releaseId}` : "An owner withdrawal";
+  const ownerName = String(data.ownerName ?? "").trim();
+  const owner = ownerName
+    ? ` for ${ownerName}${data.ownerId != null ? ` (owner #${data.ownerId})` : ""}`
+    : data.ownerId != null ? ` for owner #${data.ownerId}` : "";
+  const invoice = data.challengeId == null && data.invoiceId != null ? `, invoice #${data.invoiceId}` : "";
+  const reason = String(data.reason ?? "").trim();
+  const detail = /AzamPay disbursement error \(503\)/i.test(reason)
+    ? "AzamPay returned 503 during the withdrawal handoff."
+    : reason ? `Reason: ${reason.replace(/[.\s]+$/u, "")}.` : "Check the withdrawal and its transfer history.";
+  return `${subject}${owner}${invoice} needs finance review. ${detail} Open Owner payouts and check transfers on record before retrying the handoff. Do not create a separate payout.`;
+}
+
 /**
  * Notify all admins (creates notification with userId=null, ownerId=null so it appears in admin notifications)
  */
@@ -128,7 +159,7 @@ export async function notifyAdmins(template: string, data: any) {
       },
       owner_payout_withdrawal_review: {
         title: "Owner withdrawal needs finance review",
-        body: `Withdrawal release #${data.releaseId} for owner #${data.ownerId}, invoice #${data.invoiceId} could not finish safely. ${data.reason || "Check its recovery deductions and disbursement before taking action."} Do not submit another payout until reconciled.`
+        body: adminWithdrawalReviewBody(data)
       },
       owner_payout_withdrawal_requested: {
         title: "Owner withdrawal waiting for approval",
@@ -274,9 +305,49 @@ export async function notifyAdmins(template: string, data: any) {
           title: "Partner suggests an event page",
           body: `${data.partnerName || "A sales partner"}${data.agentCode ? ` (${data.agentCode})` : ""} suggests ${data.eventName || "an event"} in ${data.region || "Tanzania"}. Check the dates and start point in Sales, Events, then publish or decline it.`
         },
+        sales_home_word: {
+          title: "A partner wrote about a home",
+          body: `About the home near ${data.place || "a place in Tanzania"}: ${data.said || ""}`
+        },
+        sales_home_waiting: {
+          title: Number(data.count) === 1 ? "A visitor waits for a home" : `${data.count || "Some"} visitors wait for a home`,
+          body: `The first asked for a home near ${data.place || "a place in Tanzania"} and has waited ${data.waited || "some time"}. Open Homes to find.`
+        },
+        sales_home_quiet: {
+          title: "No word on a home for three days",
+          body: `${data.name || "The partner"} has not found the home near ${data.place || "a place in Tanzania"} yet. Give it to another partner, or let the visitor know.`
+        },
+        sales_home_answered: {
+          title: Number(data.found) > 0 ? "A partner found a home" : "A partner found nothing",
+          body: `The home a visitor asked for near ${data.place || "a place in Tanzania"}: ${Number(data.found) > 0 ? `${data.found} to offer. Tell the visitor in their chat.` : "nothing yet. Choose another partner, or tell the visitor."}`
+        },
         sales_event_needs: {
           title: Number(data.count) === 1 ? "An event needs you" : `${data.count || "Some"} things to do for events`,
           body: `${(Array.isArray(data.lines) ? data.lines : []).join(" ")}${Number(data.more) > 0 ? ` And ${data.more} more.` : ""} Open Event Management.`
+        },
+        event_entry_refund: {
+          title: `Entry money to send back`,
+          body: `${data.count || "Entries"} for ${data.eventName || "an event"}: ${data.why || "the money goes back"}. Open Programmes, Money.`
+        },
+        event_route_down: {
+          title: `Payouts to ${data.sponsor || "a sponsor"} stopped working`,
+          body: `${data.propertyTitle || "A place"} in ${data.eventName || "an event"} had no payout arrive for 24 hours. ${data.hasOther ? "The owner is paid to their usual account until it works again." : "The owner has no other account, so their money waits."} Open Programmes, Route.`
+        },
+        event_route_ended: {
+          title: `${data.propertyTitle || "A place"} left its payout route`,
+          body: `${data.eventName || "An event"}, ${data.sponsor || "the sponsor"}. ${data.reason || ""} The owner is paid to their usual account again.`
+        },
+        event_rooms_short: {
+          title: `${data.propertyTitle || "A place"} keeps fewer rooms than promised`,
+          body: `${data.missing} of the ${data.promised} rooms promised for ${data.eventName || "the event"} are not open on NoLSAF. It is no longer shown first. Call the owner.`
+        },
+        event_programme_joined: {
+          title: `${data.propertyTitle || "A property"} joined ${data.eventName || "a programme"}`,
+          body: `The owner of ${data.propertyTitle || "a property"} in ${data.region || "Tanzania"} accepted the terms. Open Programmes to see everyone who joined.`
+        },
+        event_programme_host: {
+          title: `${data.propertyTitle || "A property"} wants to host`,
+          body: `${data.propertyTitle || "A property"} in ${data.region || "Tanzania"} could keep ${data.rooms || "some"} ${Number(data.rooms) === 1 ? "room" : "rooms"} for ${data.eventName || "the event"}. Open Programmes to see everyone who said yes.`
         },
         sales_event_result: {
           title: `The result of ${data.eventName || "an event"} is ready`,
@@ -325,6 +396,24 @@ export async function notifyAdmins(template: string, data: any) {
         payment_stuck_unsettled: {
           title: "Paid but not settled, needs a human",
           body: `${data.target || "A payment"} received ${Number(data.amount || 0).toLocaleString("en-US")} TZS but has stayed unsettled for ${data.stuckMinutes || 0} minutes. The customer has paid. Settle or refund it manually.`
+        },
+        stay_moves_pattern: {
+          title: "The same name in many moves",
+          body: `${data.who || "Someone"} (${data.name || "name not saved"}) is in ${data.count || 3} guest moves in the last ${data.days || 30} days. Look at those moves before the next refund.`
+        },
+        stay_move_started: {
+          title: data.by === "OWNER" ? "An owner cannot host their guest" : "A guest says their host cannot take them",
+          body: data.by === "OWNER"
+            ? `${data.propertyTitle || "A place"} cannot host the guest of booking ${data.bookingReference || ""}. The guest was asked to choose another place. Judge the owner's reason.`
+            : `Booking ${data.bookingReference || ""} at ${data.propertyTitle || "their place"}. We asked the owner. Call them now if they do not answer: the guest cannot choose another place before that.`
+        },
+        stay_move_disputed: {
+          title: "An owner says they can host the guest",
+          body: `${data.ownerName || "The first owner"} says they never refused the guest at ${data.propertyTitle || "their place"}. The move is stopped until another admin checks with both of them.`
+        },
+        stay_move_refund: {
+          title: "A full refund waits for a second admin",
+          body: `A guest could not be moved${data.bookingReference ? ` (booking ${data.bookingReference})` : ""}. The full refund is in Cancellations. The admin who ran the move cannot approve it.`
         },
         security_account_locked: {
           title: "Account locked after failed sign-ins",
@@ -434,6 +523,10 @@ export async function notifyAdmins(template: string, data: any) {
         payout_amount_mismatch: {
           title: "Payout amount differs from the provider",
           body: `Payout #${data.disbursementId}: ${data.reason || "the provider reported a different amount"}. Check the provider statement before it settles. Review it in Disbursements.`
+        },
+        payout_outcome_unknown: {
+          title: "Payout sent, no answer from AzamPay",
+          body: `Payout #${data.disbursementId}: we do not know if AzamPay paid it. Find it on the AzamPay statement before anyone pays this again.`
         },
         payout_correlation_mismatch: {
           title: "Payout callback does not match",
@@ -585,6 +678,44 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       : typeof data?.bookingReference === "string" ? data.bookingReference : null;
     // Create notification in database if Notification model exists
     const notificationTemplates: Record<string, { title: string; body: string }> = {
+      event_programme_terms: {
+        title: `The terms for ${data.eventName || "the event"} are ready`,
+        body: `You can now join as a host. Read the terms for each place, choose what you give and where you are paid, then accept. Joining closes on ${data.joinBy || "the day shown on the page"}.`
+      },
+      event_programme_joined: {
+        title: `${data.propertyTitle || "Your place"} is in ${data.eventName || "the event"}`,
+        body: `You accepted the terms. ${data.propertyTitle || "This place"} is paid through ${data.sponsor || "the sponsor"} until ${data.until || "the day in the terms"}. You can read the terms again at any time.`
+      },
+      event_route_ending: {
+        title: `${data.propertyTitle || "Your place"}: event payouts end on ${data.until || "the agreed day"}`,
+        body: `Until then this place is paid through ${data.sponsor || "the sponsor"}. After that day payouts go to your usual account by themselves. Check that your usual account is right.`
+      },
+      event_route_ended: {
+        title: `${data.propertyTitle || "Your place"} is paid to your usual account again`,
+        body: `Payouts through ${data.sponsor || "the sponsor"} for ${data.eventName || "the event"} have ended. ${data.reason || ""} You do not need to do anything.`
+      },
+      event_route_fallback: {
+        title: `Payouts through ${data.sponsor || "the sponsor"} are not working`,
+        body: data.hasOther
+          ? `${data.propertyTitle || "Your place"} is paid to your usual account until they work again. Nothing is lost, and you can withdraw now.`
+          : `The money of ${data.propertyTitle || "your place"} is safe and waits in your balance. Add another payout account to be paid now.`
+      },
+      event_rooms_short: {
+        title: `Open the rooms you promised for ${data.eventName || "the event"}`,
+        body: `${data.propertyTitle || "Your place"} promised ${data.promised} ${Number(data.promised) === 1 ? "room" : "rooms"}, and ${data.missing} ${Number(data.missing) === 1 ? "is" : "are"} not open on NoLSAF. Open them so guests can book you.`
+      },
+      event_programme_selling: {
+        title: `Tickets for ${data.eventName || "the event"} are open`,
+        body: `Guests can now book your place together with their entry, ${data.dates || "for the event days"}. Keep the promised rooms open on NoLSAF.`
+      },
+      event_programme_ended: {
+        title: `${data.propertyTitle || "Your place"} is no longer in ${data.eventName || "the event"}`,
+        body: `${data.reason ? `Reason: ${data.reason}. ` : ""}Payouts go to your usual account again. Stays already booked are not changed.`
+      },
+      event_programme_invited: {
+        title: `Would you like to host ${data.eventName || "a big event"}?`,
+        body: `${data.eventName || "An event"} is planned in ${data.region || "your area"}, ${data.dates || "a date to be confirmed"}. ${data.stays || "Your place"} is near it. Say yes or no in a minute. Your answer does not bind you.`
+      },
       event_guests_coming: {
         title: `Guests are coming for ${data.eventName || "an event"}`,
         body: `${data.eventName || "An event"} is in ${data.region || "your area"} on ${data.dates || "dates near you"}. ${data.stays || "Your place"} is near it. Open your rooms and check your prices for those nights, so NoLSAF can bring you guests.`
@@ -768,11 +899,25 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       },
       owner_payout_withdrawal_review: {
         title: "Withdrawal request under review",
-        body: `Your withdrawal request #${data.releaseId} needs a check by our payments team. Please do not submit it again. We will update its status after review.`
+        body: `Your ${withdrawalRequestLabel(data)} needs a check by our payments team. Please do not submit it again. We will update its status after review.`
       },
       owner_payout_withdrawal_paid: {
         title: "Your money has been sent",
         body: `${data.amountText || "Your withdrawal"} was sent to ${data.destination || "your payout account"}${data.paidAt ? `, ${data.paidAt}` : ""}.`
+      },
+      owner_payout_event_paid: {
+        title: "Your event money has been sent",
+        body: `${data.amountText || "Your hired event payout"} was sent to your payout account.`
+      },
+      owner_payout_delayed: {
+        title: "Your payout is taking longer",
+        body: data.stage === "CONFIRMING"
+          ? `${data.amountText || "Your payout"} was sent, and the payment company has not confirmed it yet. We keep checking and will tell you here. You do not need to ask again.`
+          : `${data.amountText || "Your payout"} is being checked by our payments team before it is sent. Your money is safe with NoLSAF. We will tell you here when it is sent.`
+      },
+      owner_payout_not_sent: {
+        title: "Your payout did not go through",
+        body: `${data.amountText || "Your payout"} did not reach your account. It is still owed to you, and our payments team will follow it up. Check that your payout account is correct.`
       },
       owner_payout_withdrawal_failed: {
         title: "Withdrawal could not be sent",
@@ -780,7 +925,7 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       },
       owner_payout_withdrawal_reset: {
         title: "Withdrawal is ready to confirm again",
-        body: `Our payments team checked withdrawal request #${data.releaseId} and returned it to Ready. Request a new code in My Payouts if you still want to withdraw.`
+        body: `Our payments team checked ${withdrawalRequestLabel(data)} and returned it to Ready. Request a new code in My Payouts if you still want to withdraw.`
       },
       property_review_received: {
         title: "New guest review",
@@ -815,12 +960,12 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
         body: `Your property "${data.propertyTitle || 'Property'}" has been reinstated and is now live again.`
       },
       cancellation_status_update: {
-        title: "Cancellation Claim Update",
-        body: `Your cancellation claim${data.requestId ? ` #${data.requestId}` : ""}${data.bookingCode ? ` (code: ${data.bookingCode})` : ""} is now "${data.status || "UPDATED"}". ${data.decisionNote ? `Note: ${data.decisionNote}` : ""}`
+        title: "About your cancellation",
+        body: cancellationWords(data.status, data.decisionNote)
       },
       cancellation_message: {
-        title: "New Message on Cancellation Claim",
-        body: `You have a new message on your cancellation claim${data.requestId ? ` #${data.requestId}` : ""}${data.bookingCode ? ` (code: ${data.bookingCode})` : ""}.`
+        title: "A message about your cancellation",
+        body: "NoLSAF wrote to you about your cancellation. Open it to read and answer."
       },
       tour_cancellation_evidence_requested: {
         title: "Evidence requested for your tour cancellation",
@@ -848,6 +993,10 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
       cancellation_refunded: {
         title: "Guest Refund Completed",
         body: `The refund for the cancelled booking${bookingReference ? ` ${bookingReference}` : ""}${data.propertyTitle ? ` at "${data.propertyTitle}"` : ""} has been completed. The guest has received their payment.`
+      },
+      cancellation_withdrawn: {
+        title: "The guest is coming after all",
+        body: `The guest took back their request to cancel booking${bookingReference ? ` ${bookingReference}` : ""}${data.propertyTitle ? ` at "${data.propertyTitle}"` : ""}. The booking stays active and the check-in code is still valid.`
       },
       cancellation_rejected: {
         title: "Cancellation Request Rejected",
@@ -993,7 +1142,9 @@ export async function notifyOwner(ownerId: number, template: string, data: any) 
             ? "cancellation"
             : template.startsWith("booking")
               ? "booking"
-              : "property"
+              : template.startsWith("owner_payout")
+                ? "invoice"
+                : "property"
         }
       });
 
@@ -1244,6 +1395,34 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         title: "Your collection link is paused",
         body: `NoLSAF paused your public collection${data.reason ? `: ${data.reason}` : ""}. Guests opening the link see that it is unavailable. Your earnings are not affected.`
       },
+      sales_home_request: {
+        title: `Find a home near ${data.place || "a place in your area"}`,
+        body: `A visitor is coming and has not found a home there. NoLSAF chose you to look. Open the request to see what they need.`
+      },
+      sales_home_reminder: {
+        title: `Still waiting: a home near ${data.place || "a place in your area"}`,
+        body: "NoLSAF gave you this request yesterday. Open it to offer a place, or say that there is nothing there."
+      },
+      sales_home_place_live: {
+        title: "Your new place can be offered now",
+        body: `${data.title || "It"} is live, and a visitor still needs a home near ${data.place || "it"}. Open the request to send it.`
+      },
+      sales_home_shared: {
+        title: "Your place reached the visitor",
+        body: `NoLSAF sent what you found near ${data.place || "their place"} to the visitor. Keep it ready.`
+      },
+      sales_home_booked: {
+        title: `${data.title || "Your place"} was booked`,
+        body: `The visitor who needed a home near ${data.place || "your area"} booked the place you offered. Thank you for finding it.`
+      },
+      sales_home_request_ended: {
+        title: "You can stop looking",
+        body: `The search for a home near ${data.place || "a place in your area"} has ended. Thank you for looking.`
+      },
+      sales_home_request_moved: {
+        title: "You can stop looking",
+        body: `The home near ${data.place || "a place in your area"} is with another partner now. Thank you for looking.`
+      },
       sales_event_region_need: {
         title: `${data.region || "Your region"} needs stays for ${data.eventName || "an event"}`,
         body: `${data.eventName || "An event"} is in ${data.region || "your region"} on ${data.dates || "dates to be confirmed"} and NoLSAF needs more places to sleep near ${data.venue || "the venue"}. Please bring owners close to it.${data.link ? ` A page you can send them: ${data.link}` : ""}`
@@ -1259,6 +1438,34 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
       sales_event_result: {
         title: `See what you brought to ${data.eventName || "the event"}`,
         body: `${data.eventName || "The event"} is over. Open it to see the guests and owners who came from your link.`
+      },
+      event_tickets_ready: {
+        title: `Your tickets for ${data.eventName || "the event"}`,
+        body: `${data.count || "Your entry"} ${/^1 /.test(String(data.count || "")) ? "is" : "are"} paid. Every runner has their own ticket. Open it when you collect the race number.`
+      },
+      event_entries_full: {
+        title: "Your entry money is coming back",
+        body: `Your stay is confirmed, but the last entries for ${data.eventName || "the event"} had gone when your payment arrived. We send the money for ${data.count || "your entries"} back to you.`
+      },
+      event_called_off: {
+        title: `${data.eventName || "The event"} will not happen`,
+        body: `${data.reason ? `${data.reason}. ` : ""}Your entry money comes back in full. Your stay is still booked: keep it, or cancel it with a full refund.`
+      },
+      event_entry_refunded: {
+        title: "We sent your entry money back",
+        body: `${data.amount || "Your entry money"} for ${data.eventName || "the event"}${data.reference ? `, reference ${data.reference}` : ""}.`
+      },
+      sales_programme_open: {
+        title: `Owners can ask to host ${data.eventName || "a big event"}`,
+        body: `NoLSAF is looking for places in ${data.region || "Tanzania"} for ${data.eventName || "an event"}. Open Events for what to tell owners, and to see which of your places said yes.`
+      },
+      sales_programme_terms: {
+        title: `Your owners can join ${data.eventName || "the event"} now`,
+        body: `${Number(data.count) === 1 ? "1 of your places" : `${data.count || "Some"} of your places`} can accept the terms${data.joinBy ? ` until ${data.joinBy}` : ""}. Call the owner. They accept on their own phone, from their own account.`
+      },
+      sales_programme_joined: {
+        title: `${data.propertyTitle || "Your owner's place"} joined ${data.eventName || "the event"}`,
+        body: `The owner accepted the terms.${data.bonus ? ` Your bonus of ${data.bonus} comes after its first paid stay for the event is over.` : ""} Open Events to follow it.`
       },
       sales_event_open: {
         title: `${data.eventName || "A new event"} is open to share`,
@@ -1625,12 +1832,12 @@ export async function createUserNotification(db: Pick<Prisma.TransactionClient, 
         body: `${data.guestName || data.reference || "A guest inquiry"} at ${data.propertyTitle || "your property"} is ready for follow-up.`,
       },
       cancellation_status_update: {
-        title: "Cancellation Claim Update",
-        body: `Your cancellation claim${data.requestId ? ` #${data.requestId}` : ""}${data.bookingCode ? ` (code: ${data.bookingCode})` : ""} is now "${data.status || "UPDATED"}". ${data.decisionNote ? `Note: ${data.decisionNote}` : ""}`
+        title: "About your cancellation",
+        body: cancellationWords(data.status, data.decisionNote)
       },
       cancellation_message: {
-        title: "New Message on Cancellation Claim",
-        body: `You have a new message on your cancellation claim${data.requestId ? ` #${data.requestId}` : ""}${data.bookingCode ? ` (code: ${data.bookingCode})` : ""}.`
+        title: "A message about your cancellation",
+        body: "NoLSAF wrote to you about your cancellation. Open it to read and answer."
       },
       group_stay_update: {
         title: data.title || "Group Stay Update",

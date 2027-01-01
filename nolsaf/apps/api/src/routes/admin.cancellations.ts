@@ -1,7 +1,10 @@
 import { Router } from "express";
 import type { RequestHandler } from "express";
 import { prisma } from "@nolsaf/prisma";
-import { AuthedRequest, requireAuth, requireRole } from "../middleware/auth.js";
+import { AuthedRequest, blockImpersonated, requireAuth, requireRole } from "../middleware/auth.js";
+import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
+import { auditOrThrow } from "../lib/audit.js";
+import { destinationOf, MOVE_FAILED, MoveConflict, ownerWords, referenceUsed, refundTo, secondPerson, startedBy, USED_REFERENCE } from "../lib/moveGuards.js";
 import { notifyUser, notifyOwner } from "../lib/notifications.js";
 import { limitCancellationMessages } from "../middleware/rateLimit.js";
 import adminTourCasesRouter from "./admin.tourCases.js";
@@ -13,6 +16,8 @@ import {
   validateAccommodationCancellationRequirements,
   type AccommodationCancellationStatus,
 } from "../lib/accommodationCancellationWorkflow.js";
+import { FINAL_REQUEST, stayWasUsed } from "../services/stayCancellation.js";
+import { returnEntriesWithStay } from "../lib/eventEntries.js";
 import { cancellationDesk, guestPayment, refundCharges, refundFor } from "../services/cancellationDesk.js";
 import { updateNoLsafBookingStatus } from "../lib/nolsafMarketplaceNrms.js";
 import { recordRefundRecovery } from "../services/payouts/recovery.js";
@@ -127,6 +132,7 @@ router.get("/:id", (async (req: AuthedRequest, res) => {
         code: [booking.code?.code, booking.code?.codeVisible].some((one) => one && same(one) === same(item.bookingCode)),
         guest: item.user.id === bookedBy,
         policy: item.policyEligible,
+        unused: !stayWasUsed(booking),
       },
       next: ACCOMMODATION_CANCELLATION_TRANSITIONS[item.status as AccommodationCancellationStatus] ?? [],
     });
@@ -183,7 +189,25 @@ function getOwnerSideEffects(nextStatus: AccommodationCancellationStatus | null,
  *  REFUNDED   → provider reference is stored, owner notified: "refund complete"
  *  REJECTED   → owner notified: "request rejected, booking stays active"
  */
-router.patch("/:id", (async (req: AuthedRequest, res) => {
+/** Approving or closing a refund moves money, so it wants a fresh finance code. */
+const financeForMoney: RequestHandler = (req, res, next) =>
+  ["APPROVED", "REFUND_PENDING", "REFUNDED"].includes(String(normalizeStatus(req.body?.status))) ? void requireAdminFinanceGrant(req, res, next) : next();
+
+/** Where the money came from, whole. Only with a finance code, and every look is kept. */
+router.get("/:id/refund-to", blockImpersonated, requireAdminFinanceGrant as RequestHandler, (async (req: AuthedRequest, res) => {
+  try {
+    const item = await prisma.cancellationRequest.findUnique({ where: { id: Number(req.params.id) || 0 }, select: { bookingId: true } });
+    const to = item && (await refundTo(prisma, item.bookingId));
+    if (!item || !to) return res.status(404).json({ error: "No payment was found for this stay." });
+    await auditOrThrow(prisma, req as any, "REFUND_DESTINATION_VIEW", "BOOKING", null, { to: destinationOf(to) }, item.bookingId);
+    return res.json(to);
+  } catch (error: any) {
+    console.error("GET /admin/cancellations/:id/refund-to error:", error?.message || error);
+    return res.status(500).json({ error: "Failed to load the payment" });
+  }
+}) as RequestHandler);
+
+router.patch("/:id", blockImpersonated, financeForMoney, (async (req: AuthedRequest, res) => {
   try {
     const adminId = req.user!.id;
     const id = Number(req.params.id);
@@ -199,6 +223,7 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
       where: { id },
       select: {
         status: true,
+        createdAt: true,
         bookingId: true,
         userId: true,
         bookingCode: true,
@@ -224,9 +249,14 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
     const transition = validateAccommodationCancellationTransition(current.status, nextStatus);
     if (!transition.valid) return res.status(409).json({ error: transition.error });
 
+    // The guest asked, then came and slept there. The owner is owed for that stay, so no money goes back.
+    if (["APPROVED", "REFUND_PENDING", "REFUNDED"].includes(nextStatus) && stayWasUsed(current.booking))
+      return res.status(409).json({ error: "The guest already checked in with this code, so the stay was used and cannot be refunded. Refuse this request." });
+
     const payment = await guestPayment(prisma, current.bookingId);
     const hasPaymentProof = payment.proved;
-    const refundProvider = String(req.body?.refundProvider || payment.method || "").trim().slice(0, 80);
+    // It goes back the way it came. Typing a way only counts when the payment does not say.
+    const refundProvider = String(payment.method || req.body?.refundProvider || "").trim().slice(0, 80);
     const refundReference = String(req.body?.refundReference || "").trim().slice(0, 160);
     const approvedRefundAmount = refundFor(payment.paid, current.policyRefundPercent);
     const requirements = validateAccommodationCancellationRequirements({
@@ -239,6 +269,20 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
       approvedRefundAmount: nextStatus === "APPROVED" ? approvedRefundAmount : Number(current.refundAmount || 0),
     });
     if (!requirements.valid) return res.status(409).json({ error: requirements.error });
+
+    if (nextStatus === "REFUNDED" && (await referenceUsed(prisma, refundReference))) return res.status(409).json({ error: USED_REFERENCE });
+    // A full refund after a failed move is above the normal policy: whoever ran the move cannot also pay it out.
+    let alone = false;
+    if (current.policyRule === MOVE_FAILED && ["APPROVED", "REFUND_PENDING", "REFUNDED"].includes(nextStatus)) {
+      const move = await prisma.bookingRelocation.findFirst({ where: { bookingId: current.bookingId, status: "REFUND_REQUIRED" }, orderBy: { id: "desc" }, select: { id: true, openedBy: true, fromOwnerId: true } });
+      if (!move) return res.status(409).json({ error: "The move behind this refund is no longer open. Refuse this request." });
+      ({ alone } = await secondPerson(prisma as any, Number(adminId), [
+        move.openedBy,
+        (await ownerWords(prisma, current.bookingId)).get(move.id)?.checkedBy,
+        // No admin ran it: then whoever approves the refund does not also send it.
+        startedBy(move.openedBy, current.userId, move.fromOwnerId) === "NOLSAF" || nextStatus === "APPROVED" ? null : current.approvedByAdminId,
+      ], "You already had a hand in this refund, so another admin has to handle it."));
+    }
 
     // Policy section 8.4: method-specific refund charges, computed once when
     // the refund joins the payment queue. Policy 10.2 keeps bookings made
@@ -258,6 +302,7 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
       current.status as AccommodationCancellationStatus,
     );
 
+    const financial = ["APPROVED", "REFUND_PENDING", "REFUNDED"].includes(nextStatus);
     // Run all DB mutations atomically.
     const updated = await prisma.$transaction(async (tx) => {
       const changed = await tx.cancellationRequest.updateMany({
@@ -273,6 +318,12 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
       if (changed.count !== 1) throw new Error("CANCELLATION_STATE_CHANGED");
       // The refund left NoLSAF: take the matching share out of recognized revenue.
       if (nextStatus === "REFUNDED") await reverseAccommodationRefund(tx, id);
+      if (nextStatus === "REFUNDED" && current.policyRule === MOVE_FAILED)
+        await tx.bookingRelocation.updateMany({
+          where: { bookingId: current.bookingId, active: true, status: "REFUND_REQUIRED" },
+          data: { active: null, status: "CLOSED", closedAt: new Date(), closedBy: Number(adminId), revision: { increment: 1 } },
+        });
+      if (financial) await auditOrThrow(tx, req as any, `CANCELLATION_${nextStatus}`, "BOOKING", { status: current.status }, { requestId: id, status: nextStatus, rule: current.policyRule, amount: Number(nextStatus === "APPROVED" ? approvedRefundAmount : current.refundAmount || 0), ...(refundReference ? { refundReference } : {}), ...(alone ? { alone } : {}) }, current.bookingId);
       const request = await tx.cancellationRequest.findUniqueOrThrow({
         where: { id },
         select: {
@@ -306,20 +357,22 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
       // that was approved without closing its booking is closed here.
       const stillLive = ["REFUND_PENDING", "REFUNDED"].includes(nextStatus) && ["NEW", "CONFIRMED", "PENDING_CHECKIN"].includes(String(current.booking?.status));
       if ((shouldVoidAndCancel || stillLive) && current.booking) {
-        // Cancel the booking so it no longer appears as active.
-        if (current.booking.status !== "CANCELED") {
-          await updateNoLsafBookingStatus(tx, current.booking.id, "CANCELED");
-        }
-        // Void the check-in code so the owner cannot use it.
+        // Void the check-in code so the owner cannot use it, then close the booking.
+        // Only while it still works: a check-in at this very moment wins, and nothing here is kept.
         if (current.booking.code && current.booking.code.status === "ACTIVE") {
-          await tx.checkinCode.update({
-            where: { id: current.booking.code.id },
+          const voided = await tx.checkinCode.updateMany({
+            where: { id: current.booking.code.id, status: "ACTIVE" },
             data: {
               status: "VOID",
               voidReason: `Booking cancelled — cancellation request moved to ${nextStatus} by admin`,
               voidedAt: new Date(),
             },
           });
+          if (voided.count !== 1) throw new Error("CANCELLATION_STATE_CHANGED");
+        }
+        if (current.booking.status !== "CANCELED") {
+          await updateNoLsafBookingStatus(tx, current.booking.id, "CANCELED");
+          await returnEntriesWithStay(tx, current.booking.id, current.createdAt);
         }
       }
 
@@ -389,6 +442,7 @@ router.patch("/:id", (async (req: AuthedRequest, res) => {
 
     return res.json({ item: updated });
   } catch (error: any) {
+    if (error instanceof MoveConflict) return res.status(409).json({ error: error.message });
     if (error?.message === "CANCELLATION_STATE_CHANGED") {
       return res.status(409).json({ error: "This cancellation changed while you were reviewing it. Reload and try again." });
     }
@@ -427,7 +481,7 @@ router.post("/:id/messages", limitCancellationMessages, (async (req: AuthedReque
       select: { id: true, userId: true, status: true, bookingCode: true },
     });
     if (!current) return res.status(404).json({ error: "Cancellation request not found" });
-    if (["REFUNDED", "REJECTED"].includes(current.status)) {
+    if (FINAL_REQUEST.includes(current.status)) {
       return res.status(409).json({ error: "Messages are locked because this cancellation is final" });
     }
 

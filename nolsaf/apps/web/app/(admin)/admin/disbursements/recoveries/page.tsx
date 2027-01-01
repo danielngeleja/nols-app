@@ -1,283 +1,128 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, RefreshCw, RotateCcw } from "lucide-react";
+// Recoveries: the owner's share of a refund or chargeback on a stay they were
+// already paid for. It comes out of their next payouts; after 7 business days
+// they are asked to repay. Refunds arrive by themselves, chargebacks are
+// recorded here from the provider's notice (docs/OWNER_PAYOUT_WITHDRAWAL_PLAN.md).
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { ArrowRight, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
+import DeskHeader, { DeskNext, DeskTabs } from "@/components/admin/DeskHeader";
 import apiClient from "@/lib/apiClient";
+import DisbursementModal from "../_components/DisbursementModal";
+import { ListState, Reason, Said } from "../_components/DeskBits";
+import { count, eatDate, initials, money, tidyName, whatWentWrong } from "../_components/payoutWords";
+import css from "../_components/desk.module.css";
 
-/**
- * Owner payout recoveries (Property Owner Disbursement Policy 6.3.3;
- * docs/OWNER_PAYOUT_WITHDRAWAL_PLAN.md Phase 4). A recovery is the owner's
- * share of a refund or chargeback on a stay they were already paid for. It is
- * deducted from the owner's next payouts; after 7 business days the owner is
- * asked to repay. Refunds create recoveries automatically; chargebacks are
- * recorded here from the provider's notice.
- */
-
-type Recovery = {
-  id: number;
-  ownerId: number;
-  ownerName: string | null;
-  bookingReference: string;
-  kind: "REFUND" | "CHARGEBACK";
-  reference: string;
-  guestAmount: string;
-  amount: string;
-  recoveredAmount: string;
-  outstanding: number;
-  status: "OPEN" | "RECOVERED" | "WAIVED";
-  dueAt: string;
-  repayRequestedAt: string | null;
-  closedAt: string | null;
-  note: string | null;
-  createdAt: string;
-};
-
-const STATUS_TABS: Array<{ value: "" | Recovery["status"]; label: string }> = [
-  { value: "OPEN", label: "Open" },
-  { value: "RECOVERED", label: "Recovered" },
-  { value: "WAIVED", label: "Waived" },
-  { value: "", label: "All" },
-];
-
-const heroButton =
-  "inline-flex h-9 items-center gap-1.5 rounded-lg border border-solid border-white/15 bg-white/[0.06] px-3 text-xs font-semibold text-white/85 transition-colors hover:bg-white/[0.12] hover:text-white disabled:opacity-60";
-const field =
-  "box-border h-9 w-full min-w-0 rounded-lg border border-solid border-neutral-300 bg-white px-2.5 text-sm text-neutral-900 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15";
-const label = "m-0 text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400";
-
-function tzs(value: string | number) {
-  return `TSh ${Number(value).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
-}
-
-function eat(iso: string) {
-  return `${new Date(iso).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Africa/Dar_es_Salaam" })}`;
-}
-
-function errorMessage(cause: any, fallback: string) {
-  if (cause?.response?.data?.require2fa) return "Finance verification is required. Complete it in the verification panel, then try again.";
-  return cause?.response?.data?.error || fallback;
-}
+type Status = "OPEN" | "RECOVERED" | "WAIVED";
+type Debt = { id: number; ownerName: string | null; bookingReference: string; kind: "REFUND" | "CHARGEBACK"; reference: string; guestAmount: string; amount: string; recoveredAmount: string; outstanding: number; status: Status; dueAt: string; repayRequestedAt: string | null; closedAt: string | null; note: string | null; createdAt: string };
+type Totals = { counts: Partial<Record<Status, number>>; owed: number; recovered: number; overdue: number };
+const NAME: Record<Status, string> = { OPEN: "Being recovered", RECOVERED: "Recovered", WAIVED: "Forgiven" };
+const EMPTY: Record<Status, string> = { OPEN: "No owner owes anything.", RECOVERED: "Nothing has been fully recovered yet.", WAIVED: "Nothing has been forgiven." };
+const BLANK = { bookingReference: "", amount: "", providerReference: "", note: "" };
+const late = (debt: Debt) => debt.status === "OPEN" && new Date(debt.dueAt).getTime() < Date.now();
+const share = (part: number, whole: number) => whole > 0 ? Math.min(100, (part / whole) * 100) : 0;
 
 export default function RecoveriesPage() {
-  const [status, setStatus] = useState<"" | Recovery["status"]>("OPEN");
-  const [rows, setRows] = useState<Recovery[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [waiveNotes, setWaiveNotes] = useState<Record<number, string>>({});
-  const [chargeback, setChargeback] = useState({ bookingReference: "", amount: "", providerReference: "", note: "" });
+  const [status, setStatus] = useState<Status>("OPEN"), [rows, setRows] = useState<Debt[]>([]), [totals, setTotals] = useState<Totals | null>(null);
+  const [loading, setLoading] = useState(true), [cause, setCause] = useState<unknown>(null), [said, setSaid] = useState("");
+  const [open, setOpen] = useState<Debt | null>(null), [forgiving, setForgiving] = useState(false), [note, setNote] = useState("");
+  const [form, setForm] = useState<typeof BLANK | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError("");
-    try {
-      const response = await apiClient.get("/api/admin/disbursements/recoveries", { params: { status: status || undefined } });
-      setRows(response.data?.recoveries || []);
-    } catch (cause: any) {
-      setError(errorMessage(cause, "Could not load recoveries."));
-    } finally {
-      setLoading(false);
-    }
+    try { const { data } = await apiClient.get("/api/admin/disbursements/recoveries", { params: { status } }); setRows(data?.recoveries ?? []); setTotals(data?.totals ?? null); setCause(null); }
+    catch (error) { setRows([]); setCause(error); } finally { setLoading(false); }
   }, [status]);
+  useEffect(() => { void load(); }, [load]);
+  const pick = (next: Status) => { if (next !== status) { setRows([]); setStatus(next); } };
+  const show = (debt: Debt) => { setOpen(debt); setForgiving(false); setNote(""); setProblem(""); setSaid(""); };
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const facts = useMemo(() => {
-    const open = rows.filter((r) => r.status === "OPEN");
-    const outstanding = open.reduce((sum, r) => sum + Number(r.outstanding), 0);
-    const overdue = open.filter((r) => new Date(r.dueAt).getTime() < Date.now()).length;
-    return [
-      { label: "Open", value: loading ? "..." : String(open.length), detail: "owner debts being recovered" },
-      { label: "Outstanding", value: loading ? "..." : tzs(outstanding), detail: "taken from next payouts" },
-      { label: "Past 7 business days", value: loading ? "..." : String(overdue), detail: "owner asked to repay" },
-    ];
-  }, [rows, loading]);
-
-  const recordChargeback = async () => {
-    setBusy("chargeback");
-    setError("");
-    setNotice("");
+  const record = async () => {
+    if (!form) return;
+    setBusy(true); setProblem("");
     try {
-      await apiClient.post("/api/admin/disbursements/recoveries/chargeback", {
-        bookingReference: chargeback.bookingReference.trim(),
-        amount: Number(chargeback.amount),
-        providerReference: chargeback.providerReference.trim(),
-        note: chargeback.note.trim() || undefined,
-      });
-      setNotice("Chargeback recorded. The owner's share will be deducted from their next payouts, and the owner has been notified.");
-      setChargeback({ bookingReference: "", amount: "", providerReference: "", note: "" });
+      const { data } = await apiClient.post("/api/admin/disbursements/recoveries/chargeback", { bookingReference: form.bookingReference.trim(), amount: Number(form.amount), providerReference: form.providerReference.trim(), note: form.note.trim() || undefined });
+      setSaid(`Recorded. ${data?.recovery?.amount ? money(Number(data.recovery.amount)) : "The owner's share"} comes out of the owner's next payouts, and they have been told.`);
+      setForm(null);
+      if (status === "OPEN") await load(); else pick("OPEN");
+    } catch (error) { setProblem(whatWentWrong(error, "The chargeback could not be recorded.")); } finally { setBusy(false); }
+  };
+  const forgive = async () => {
+    if (!open) return;
+    setBusy(true); setProblem("");
+    try {
+      await apiClient.post(`/api/admin/disbursements/recoveries/${open.id}/waive`, { note: note.trim() });
+      setSaid(`${money(open.outstanding)} is forgiven. Nothing more is taken from ${open.ownerName ? tidyName(open.ownerName) : "the owner"} for it.`);
+      setOpen(null);
       await load();
-    } catch (cause: any) {
-      setError(errorMessage(cause, "Could not record the chargeback."));
-    } finally {
-      setBusy("");
-    }
+    } catch (error) { setProblem(whatWentWrong(error, "The debt could not be forgiven.")); } finally { setBusy(false); }
   };
 
-  const waive = async (id: number) => {
-    const note = (waiveNotes[id] || "").trim();
-    if (note.length < 5) {
-      setError(`Write why recovery #${id} is being waived before waiving it.`);
-      return;
-    }
-    setBusy(`waive-${id}`);
-    setError("");
-    setNotice("");
-    try {
-      await apiClient.post(`/api/admin/disbursements/recoveries/${id}/waive`, { note });
-      setNotice(`Recovery #${id} waived. Nothing more will be deducted for it.`);
-      await load();
-    } catch (cause: any) {
-      setError(errorMessage(cause, `Could not waive recovery #${id}.`));
-    } finally {
-      setBusy("");
-    }
-  };
-
-  const canRecord =
-    chargeback.bookingReference.trim().length >= 3 && Number(chargeback.amount) > 0 && chargeback.providerReference.trim().length >= 3;
-
+  const left = totals ? totals.owed - totals.recovered : 0, change = (part: Partial<typeof BLANK>) => setForm((now) => now && { ...now, ...part });
+  const ready = Boolean(form) && form!.bookingReference.trim().length >= 3 && Number(form!.amount) > 0 && form!.providerReference.trim().length >= 3;
   return (
-    <div id="disbursement-recoveries" className="w-full min-w-0 space-y-5">
-      <style>{`#disbursement-recoveries, #disbursement-recoveries * { box-sizing: border-box; }`}</style>
+    <div className={css.desk}>
+      <DeskHeader title="Recoveries" busy={loading} onRefresh={() => void load()} links={[{ href: "/admin/disbursements/owner-payouts", label: "Owner payouts" }]}
+        scene={<div className={css.sum} data-calm={totals && left <= 0 || undefined}>
+          {!totals ? <p>{cause ? "Not read yet" : "Reading what is owed"}</p> : left > 0 ? <><p><b>{money(left)}</b>still to come back from {count(totals.counts.OPEN ?? 0, "stay", "stays")}</p><div className={css.meter} role="img" aria-label={`${money(totals.recovered)} of ${money(totals.owed)} recovered`}><i style={{ width: `${share(totals.recovered, totals.owed)}%` }} /></div><p>{money(totals.recovered)} already taken from payouts</p></> : <p><ShieldCheck aria-hidden />No owner owes anything.</p>}
+        </div>}
+        foot={<>
+          <DeskTabs label="Which debts" tabs={(Object.keys(NAME) as Status[]).map((key) => ({ name: NAME[key], count: totals ? String(totals.counts[key] ?? 0) : "...", on: status === key, onPick: () => pick(key) }))} />
+          {totals?.overdue ? <p data-need style={{ marginLeft: "auto" }}>{count(totals.overdue, "owner is", "owners are")} past 7 business days and asked to repay.</p> : null}
+          <span style={totals?.overdue ? undefined : { marginLeft: "auto" }}><DeskNext onPick={() => { setForm(BLANK); setProblem(""); setSaid(""); }}>Record a chargeback</DeskNext></span>
+        </>} />
 
-      <section className="relative overflow-hidden rounded-2xl bg-[#0b2420] text-white">
-        <div className="relative px-5 py-5 sm:px-6 sm:py-6">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0">
-              <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-300/80">Owner payouts</p>
-              <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">Recoveries</h1>
-              <p className="m-0 mt-1 max-w-3xl text-sm text-white/60">
-                The owner&apos;s share of a refund or chargeback on a stay they were already paid for. It is deducted from their next payouts,
-                and while it is open their payouts come to an admin. Refunds are recorded automatically; record chargebacks below.
-              </p>
-            </div>
-            <button type="button" onClick={() => void load()} disabled={loading} className={`${heroButton} w-9 justify-center px-0`} aria-label="Refresh" title="Refresh">
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            </button>
-          </div>
-          <dl className="m-0 mt-5 grid grid-cols-1 gap-y-4 border-0 border-t border-solid border-white/10 pt-4 sm:grid-cols-3 sm:gap-y-0">
-            {facts.map((fact, index) => (
-              <div key={fact.label} className={`min-w-0 pr-4 ${index ? "sm:border-0 sm:border-l sm:border-solid sm:border-white/10 sm:pl-5" : ""}`}>
-                <dt className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">{fact.label}</dt>
-                <dd className="m-0 mt-1.5 truncate text-xl font-bold leading-tight tabular-nums text-white">{fact.value}</dd>
-                <dd className="m-0 mt-1 truncate text-xs text-white/50">{fact.detail}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      </section>
+      {said ? <Said onClose={() => setSaid("")}>{said}</Said> : null}
 
-      {error && <p className="m-0 rounded-xl border border-solid border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800" role="alert">{error}</p>}
-      {notice && <p className="m-0 rounded-xl border border-solid border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800" role="status">{notice}</p>}
-
-      <section className="overflow-hidden rounded-2xl border border-solid border-neutral-300 bg-white shadow-sm">
-        <div className="flex items-center gap-2 border-0 border-b border-solid border-neutral-200 px-4 py-3 sm:px-5">
-          <RotateCcw className="h-4 w-4 text-neutral-500" />
-          <h2 className="m-0 text-sm font-bold text-neutral-900">Record a card chargeback</h2>
-        </div>
-        <div className="grid grid-cols-1 gap-3 px-4 py-4 sm:grid-cols-2 sm:px-5 lg:grid-cols-4">
-          <div>
-            <label htmlFor="cb-booking" className={label}>Booking reference</label>
-            <input id="cb-booking" className={`${field} mt-1.5`} value={chargeback.bookingReference} onChange={(e) => setChargeback((p) => ({ ...p, bookingReference: e.target.value }))} placeholder="From the booking page" />
+      <section className={css.list} aria-busy={loading}>
+        {!rows.length ? <ListState what="recoveries" cause={cause} loading={loading} empty={EMPTY[status]} onRetry={load} /> : (
+          <div className={css.scroll}>
+            <table>
+              <thead><tr><th>Owner</th><th>Because of</th><th>Recovered</th><th className={css.right}>{status === "OPEN" ? "Still owed" : "Owner's share"}</th><th>{status === "OPEN" ? "Due" : "Closed"}</th><th><span className="sr-only">Next step</span></th></tr></thead>
+              <tbody>
+                {rows.map((debt) => (
+                  <tr key={debt.id} onClick={() => show(debt)}>
+                    <td><div className={css.who}><i aria-hidden>{initials(debt.ownerName ?? "Owner")}</i><span><strong>{debt.ownerName ?? "Owner"}</strong><small>Since {eatDate(debt.createdAt)}</small></span></div></td>
+                    <td>{debt.kind === "CHARGEBACK" ? "Card chargeback" : "Guest refund"}<small>Guest got back {money(Number(debt.guestAmount))}</small></td>
+                    <td><div className={css.meter} style={{ width: 130, margin: 0 }} aria-hidden><i style={{ width: `${share(Number(debt.recoveredAmount), Number(debt.amount))}%` }} /></div><small>{money(Number(debt.recoveredAmount))} of {money(Number(debt.amount))}</small></td>
+                    <td className={css.right}><b>{money(debt.status === "OPEN" ? debt.outstanding : Number(debt.amount))}</b></td>
+                    <td><span className={css.where} data-tone={late(debt) ? "bad" : debt.status === "RECOVERED" ? "paid" : undefined}>{debt.status === "OPEN" ? eatDate(debt.dueAt) : debt.closedAt ? eatDate(debt.closedAt) : "Closed"}</span>{late(debt) ? <small>{debt.repayRequestedAt ? "Asked to repay" : "Late"}</small> : null}</td>
+                    <td className={css.right}><button type="button" className={css.step} onClick={(event) => { event.stopPropagation(); show(debt); }}>Open</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
-          <div>
-            <label htmlFor="cb-amount" className={label}>Amount charged back (TZS)</label>
-            <input id="cb-amount" inputMode="numeric" className={`${field} mt-1.5`} value={chargeback.amount} onChange={(e) => setChargeback((p) => ({ ...p, amount: e.target.value.replace(/[^\d.]/g, "") }))} />
-          </div>
-          <div>
-            <label htmlFor="cb-ref" className={label}>Provider reference</label>
-            <input id="cb-ref" className={`${field} mt-1.5`} value={chargeback.providerReference} onChange={(e) => setChargeback((p) => ({ ...p, providerReference: e.target.value }))} placeholder="From the chargeback notice" />
-          </div>
-          <div>
-            <label htmlFor="cb-note" className={label}>Note (optional)</label>
-            <input id="cb-note" className={`${field} mt-1.5`} value={chargeback.note} onChange={(e) => setChargeback((p) => ({ ...p, note: e.target.value }))} />
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 border-0 border-t border-solid border-neutral-200 bg-neutral-50/60 px-4 py-3 sm:px-5">
-          <button
-            type="button"
-            onClick={() => void recordChargeback()}
-            disabled={!canRecord || busy === "chargeback"}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border-0 bg-[#02665e] px-4 text-sm font-semibold text-white hover:bg-[#014d47] disabled:opacity-50"
-          >
-            {busy === "chargeback" && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Record chargeback
-          </button>
-          <span className="text-xs text-neutral-500">Only the owner&apos;s share is recovered, never more than they were paid. Needs your finance code.</span>
-        </div>
-      </section>
-
-      <section className="overflow-hidden rounded-2xl border border-solid border-neutral-300 bg-white shadow-sm">
-        <div className="flex flex-wrap gap-1 border-0 border-b border-solid border-neutral-200 px-4 pt-2 sm:px-5">
-          {STATUS_TABS.map((tab) => (
-            <button
-              key={tab.value || "ALL"}
-              type="button"
-              onClick={() => setStatus(tab.value)}
-              className={`-mb-px h-9 border-0 border-b-2 border-solid bg-transparent px-3 text-sm font-semibold ${status === tab.value ? "border-[#02665e] text-neutral-900" : "border-transparent text-neutral-500 hover:text-neutral-800"}`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        {loading ? (
-          <p className="m-0 px-5 py-8 text-center text-sm text-neutral-500">Loading recoveries...</p>
-        ) : rows.length === 0 ? (
-          <p className="m-0 px-5 py-8 text-center text-sm text-neutral-500">No recoveries here.</p>
-        ) : (
-          <ul className="m-0 list-none divide-y divide-neutral-100 p-0">
-            {rows.map((r) => (
-              <li key={r.id} className="flex flex-col gap-3 px-4 py-3.5 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-neutral-900">#{r.id} {r.ownerName || `Owner ${r.ownerId}`}</span>
-                    <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] font-semibold text-neutral-600">{r.kind === "CHARGEBACK" ? "Chargeback" : "Refund"}</span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${r.status === "OPEN" ? "bg-amber-50 text-amber-800" : r.status === "RECOVERED" ? "bg-emerald-50 text-emerald-700" : "bg-neutral-100 text-neutral-600"}`}
-                    >
-                      {r.status === "OPEN" ? "Open" : r.status === "RECOVERED" ? "Recovered" : "Waived"}
-                    </span>
-                    {r.repayRequestedAt && r.status === "OPEN" && (
-                      <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">Repayment requested</span>
-                    )}
-                  </div>
-                  <p className="m-0 mt-1 text-xs text-neutral-500">
-                    Booking {r.bookingReference}. Guest got back {tzs(r.guestAmount)}; owner share {tzs(r.amount)}; recovered {tzs(r.recoveredAmount)}.
-                    {r.status === "OPEN" ? ` Due ${eat(r.dueAt)}.` : r.closedAt ? ` Closed ${eat(r.closedAt)}.` : ""}
-                    {r.note ? ` ${r.note}` : ""}
-                  </p>
-                </div>
-                <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
-                  <span className="text-sm font-bold tabular-nums text-neutral-900">{r.status === "OPEN" ? tzs(r.outstanding) : tzs(r.amount)}</span>
-                  {r.status === "OPEN" && (
-                    <>
-                      <input
-                        aria-label={`Reason to waive recovery ${r.id}`}
-                        placeholder="Reason to waive"
-                        value={waiveNotes[r.id] || ""}
-                        onChange={(e) => setWaiveNotes((p) => ({ ...p, [r.id]: e.target.value }))}
-                        className={`${field} w-48`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void waive(r.id)}
-                        disabled={busy === `waive-${r.id}`}
-                        className="inline-flex h-9 items-center rounded-lg border border-solid border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
-                      >
-                        Waive
-                      </button>
-                    </>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
         )}
       </section>
+
+      {open ? (
+        <DisbursementModal title={open.ownerName ?? "Owner"} subtitle={open.kind === "CHARGEBACK" ? `Card chargeback ${open.reference.replace(/^cb:/, "")}` : "Guest refund"} icon={<b>{initials(open.ownerName ?? "Owner")}</b>} onClose={() => setOpen(null)} locked={busy}
+          footer={open.status === "OPEN" ? <div className={css.row}>{problem ? <p role="alert" className={css.wrong}>{problem}</p> : null}{forgiving ? <button type="button" className={css.main} disabled={busy || note.trim().length < 5} onClick={() => void forgive()}>{busy ? <Loader2 className={css.turn} aria-hidden /> : null}Forgive {money(open.outstanding)}</button> : <button type="button" className={css.quiet} onClick={() => setForgiving(true)}>Forgive this debt</button>}</div> : undefined}>
+          <div className={`${css.record} ${css.form}`}>
+            <div className={css.sum}><p><b>{money(open.status === "OPEN" ? open.outstanding : Number(open.amount))}</b>{open.status === "OPEN" ? "still owed" : NAME[open.status].toLowerCase()}</p><div className={css.meter} aria-hidden><i style={{ width: `${share(Number(open.recoveredAmount), Number(open.amount))}%` }} /></div><p>{money(Number(open.recoveredAmount))} of {money(Number(open.amount))} taken from payouts</p></div>
+            <p>The guest got back {money(Number(open.guestAmount))}. Only the owner&apos;s share is recovered.{open.status === "OPEN" ? ` Due ${eatDate(open.dueAt)}.` : open.closedAt ? ` Closed ${eatDate(open.closedAt)}.` : ""}</p>
+            {open.note ? <p>{open.note}</p> : null}
+            <p><Link className={css.link} href={`/admin/bookings/${encodeURIComponent(open.bookingReference)}`}>Open the booking<ArrowRight aria-hidden /></Link></p>
+            {forgiving ? <Reason label="Why it is forgiven" value={note} min={5} max={500} busy={busy} hint="NoLSAF carries this loss, so say who agreed to it" onChange={setNote} /> : null}
+          </div>
+        </DisbursementModal>
+      ) : null}
+
+      {form ? (
+        <DisbursementModal title="Record a chargeback" subtitle="From the card provider's notice" icon={<RotateCcw className="h-5 w-5" />} onClose={() => setForm(null)} locked={busy}
+          footer={<div className={css.row}>{problem ? <p role="alert" className={css.wrong}>{problem}</p> : null}<button type="button" className={css.main} disabled={!ready || busy} onClick={() => void record()}>{busy ? <Loader2 className={css.turn} aria-hidden /> : null}Record it<ArrowRight aria-hidden /></button></div>}>
+          <div className={css.form}>
+            <label><span>Booking</span><input value={form.bookingReference} maxLength={80} disabled={busy} placeholder="Reference from the booking page" onChange={(event) => change({ bookingReference: event.target.value })} /></label>
+            <label><span>Amount the bank took back, in TSh</span><input inputMode="decimal" value={form.amount} disabled={busy} onChange={(event) => change({ amount: event.target.value.replace(/[^\d.]/g, "") })} />{Number(form.amount) > 0 ? <small>{money(Number(form.amount))}</small> : null}</label>
+            <label><span>Number on the notice</span><input value={form.providerReference} maxLength={100} disabled={busy} onChange={(event) => change({ providerReference: event.target.value })} /></label>
+            <label><span>Note, if any</span><input value={form.note} maxLength={400} disabled={busy} onChange={(event) => change({ note: event.target.value })} /></label>
+            <p className={css.faint}>The owner pays back their share only, never more than they were paid for the stay.</p>
+          </div>
+        </DisbursementModal>
+      ) : null}
     </div>
   );
 }

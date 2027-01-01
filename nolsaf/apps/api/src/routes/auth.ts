@@ -2616,7 +2616,7 @@ router.post('/passkeys/verify', limitPasskeyLogin, async (req, res) => {
     if (isAdmin && privileged(user.id) && await prisma.passkey.count({ where: { userId: user.id } }) < 2) {
       return res.status(403).json({ code: "ADMIN_BACKUP_REQUIRED", error: "Contact your security administrator about backup passkey enrollment." });
     }
-    if (requiresAccountMfa(user)) return await beginAccountMfaChallenge(req, res, (user as any).id);
+    if (requiresAccountMfa(user)) return await beginAccountMfaChallenge(req, res, (user as any).id, "passkey");
     const driverAppGate = getDriverWebAppGate(user as any, loginApp, req.headers['x-nolsaf-client']);
     if (driverAppGate) return res.status(403).json(driverAppGate);
     const token = await signUserJwt(

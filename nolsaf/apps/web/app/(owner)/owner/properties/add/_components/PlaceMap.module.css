@@ -1,0 +1,23 @@
+.frame, .frame * { box-sizing: border-box; }
+.frame { position: relative; overflow: hidden; height: clamp(210px, 38dvh, 290px); border: 1px solid #9ab7ac; border-radius: 8px 8px 0 0; background: #e8efec; }
+/* Mapbox makes its box relative, so the height is given, not stretched */
+.frame .map { width: 100%; height: 100%; }
+.loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: #eef4f1; color: #566b65; }
+.loading svg { width: 16px; height: 16px; }
+.search { position: absolute; top: 10px; right: 10px; left: 10px; display: flex; height: 38px; align-items: center; gap: 8px; padding: 0 5px 0 11px; border: 1px solid #9ab7ac; border-radius: 8px; background: #fff; }
+.search:focus-within { border-color: #02665e; }
+.search svg { width: 15px; height: 15px; flex: none; color: #566b65; }
+.frame .search input { width: 100%; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: none; box-shadow: none; color: #063f3a; font: inherit; font-size: 13.5px; }
+.frame .search input::placeholder { color: #66807a; }
+.search > button { height: 28px; flex: none; padding: 0 12px; border: 0; border-radius: 6px; background: #02665e; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.frame .search p { position: absolute; top: 42px; left: 0; padding: 5px 10px; border-radius: 6px; background: #fdf2ea; color: #8a4526; font-size: 12px; }
+.frame .search ul { position: absolute; top: 42px; right: -1px; left: -1px; z-index: 1; overflow: hidden auto; max-height: 158px; margin: 0; padding: 0; border: 1px solid #9ab7ac; border-radius: 8px; background: #fff; list-style: none; box-shadow: 0 10px 24px -12px rgb(6 30 27 / .45); }
+.search li + li { border-top: 1px solid #dde8e4; }
+.search li button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 9px 12px; border: 0; background: none; color: #063f3a; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.search li button:hover { background: #f1f8f5; }
+.search li b { flex: none; font-variant-numeric: tabular-nums; }
+.home { display: grid; width: 32px; height: 32px; place-items: center; border: 2px solid #fff; border-radius: 50%; background: #063f3a; box-shadow: 0 1px 5px rgb(6 30 27 / .45); }
+.home svg { width: 16px; height: 16px; fill: #fff; }
+.place { width: 28px; height: 36px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 36'%3E%3Cpath d='M14 1C6.8 1 1 6.8 1 14c0 9.3 13 21 13 21s13-11.700 13-21C27 6.800 21.200 1 14 1z' fill='%2302665e' stroke='%23fff' stroke-width='2'/%3E%3Ccircle cx='14' cy='14' r='4.500' fill='%23fff'/%3E%3C/svg%3E") center / contain no-repeat; }
+.missing { display: grid; justify-items: center; gap: 10px; padding: 28px 16px; border: 1px solid #9ab7ac; border-radius: 8px 8px 0 0; background: #f7fbf9; }
+@media (max-width: 767px) { .frame .search input { font-size: 16px; } }

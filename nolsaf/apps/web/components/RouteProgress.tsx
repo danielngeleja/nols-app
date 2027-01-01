@@ -15,6 +15,13 @@ export function hasClientNavigated(): boolean {
   return typeof window !== "undefined" && window.__nolsafNavigated === true;
 }
 
+const START = "nolsaf:route-start";
+
+/** Shows the bar for a button that moves to another page; links start it by themselves. */
+export function startRouteProgress() {
+  window.dispatchEvent(new Event(START));
+}
+
 function isInternalNavigation(event: MouseEvent): boolean {
   if (event.defaultPrevented || event.button !== 0) return false;
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
@@ -48,8 +55,7 @@ export default function RouteProgress() {
   };
 
   useEffect(() => {
-    const onClick = (event: MouseEvent) => {
-      if (!isInternalNavigation(event)) return;
+    const start = () => {
       window.__nolsafNavigated = true;
       clearTimers();
       setVisible(true);
@@ -61,9 +67,12 @@ export default function RouteProgress() {
       // Safety net if the navigation never completes (cancelled, error page, etc.).
       timers.current.push(window.setTimeout(() => setVisible(false), 12000));
     };
+    const onClick = (event: MouseEvent) => { if (isInternalNavigation(event)) start(); };
     document.addEventListener("click", onClick, true);
+    window.addEventListener(START, start);
     return () => {
       document.removeEventListener("click", onClick, true);
+      window.removeEventListener(START, start);
       clearTimers();
     };
   }, []);

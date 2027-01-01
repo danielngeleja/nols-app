@@ -9,7 +9,7 @@ export function isEventPage(pathname: string) {
 
 /** Public pages with one job and a frame of their own: no site menu above, no footer below. */
 export function standsAlonePage(pathname: string) {
-  return isEventPage(pathname) || pathname === "/public/request-a-visit";
+  return isEventPage(pathname) || ["/public/request-a-visit", "/public/booking/confirm", "/public/booking/payment", "/public/booking/tour-payment"].includes(pathname);
 }
 
 export function hidesPublicMobileNavigation(pathname: string) {
@@ -21,6 +21,7 @@ export function hidesPublicMobileNavigation(pathname: string) {
     pathname === "/sales" ||
     pathname.startsWith("/sales/") ||
     pathname.startsWith("/menu/") ||
+    pathname === "/verify/desk" ||
     pathname.startsWith("/public/sales-partner/") ||
     pathname === "/account/agent" ||
     pathname.startsWith("/account/agent/") ||

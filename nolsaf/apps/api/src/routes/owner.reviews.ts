@@ -123,7 +123,7 @@ router.get("/", asyncHandler(async (req: AuthedRequest, res: Response) => {
       select: { id: true, title: true },
       orderBy: { title: "asc" },
     }),
-    prisma.propertyReview.groupBy({ by: ["rating"], where: base, _count: { _all: true } }),
+    prisma.propertyReview.groupBy({ by: ["rating"], where: q.property ? { ...base, propertyId: q.property } : base, _count: { _all: true } }),
     prisma.propertyReview.groupBy({ by: ["propertyId"], where: base, _count: { _all: true }, _avg: { rating: true } }),
     prisma.propertyReview.groupBy({ by: ["propertyId"], where: { ...base, ownerResponse: null }, _count: { _all: true } }),
   ]);

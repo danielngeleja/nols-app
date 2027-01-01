@@ -94,6 +94,7 @@ const STREAMS = [
   { key: "AGENCY_TOUR", label: "Agency tours" },
   { key: "LONG_STAY_INSPECTION", label: "Long-stay inspections" },
   { key: "LONG_STAY_TENANCY", label: "Long-stay tenancies" },
+  { key: "EVENT_HOST_BONUS", label: "Event host bonus" },
   { key: "PERFORMANCE_BONUS", label: "Performance bonus" },
   { key: "MANUAL_ADJUSTMENT", label: "Adjustments" },
 ];
@@ -198,7 +199,7 @@ export default function SalesEarningsPage() {
       { key: "REFERRAL", label: "Collection referrals", amount: (s.byStream.DISTRIBUTION_REFERRAL || 0) + (s.byStream.DISTRIBUTION_TOUR || 0) + (s.byStream.DISTRIBUTION_LONG_STAY || 0), bar: "bg-indigo-400" },
       { key: "INSPECTION", label: "Inspections", amount: s.byStream.LONG_STAY_INSPECTION || 0, bar: "bg-teal-400" },
       { key: "LONG_STAY", label: "Long-stay tenancies", amount: s.byStream.LONG_STAY_TENANCY || 0, bar: "bg-emerald-300" },
-      { key: "OTHER", label: "Bonus and adjustments", amount: (s.byStream.PERFORMANCE_BONUS || 0) + (s.byStream.MANUAL_ADJUSTMENT || 0), bar: "bg-amber-400" },
+      { key: "OTHER", label: "Bonus and adjustments", amount: (s.byStream.EVENT_HOST_BONUS || 0) + (s.byStream.PERFORMANCE_BONUS || 0) + (s.byStream.MANUAL_ADJUSTMENT || 0), bar: "bg-amber-400" },
     ].filter((r) => !["AGENCY", "REFERRAL", "INSPECTION", "LONG_STAY"].includes(r.key) || r.amount > 0);
     const sum = rows.reduce((t, r) => t + Math.max(0, r.amount), 0);
     return rows.map((r) => ({ ...r, share: sum > 0 ? Math.max(0, r.amount) / sum : 0 }));

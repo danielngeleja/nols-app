@@ -1,0 +1,43 @@
+/* The owner's top bar: every control is the same height, one line and one green. */
+.bar { box-sizing: border-box; display: flex; height: 52px; min-width: 0; flex: 1; align-items: center; gap: 8px; padding: 0 9px; border: 1px solid #1d5b53; border-radius: 8px; background: #063f3a; color: #fff; }
+.bar * { box-sizing: border-box; }
+.icon, .new, .me { position: relative; display: inline-flex; height: 34px; flex: none; align-items: center; justify-content: center; margin: 0; padding: 0; border: 1px solid transparent; border-radius: 7px; background: none; color: #d5ece5; font: inherit; text-decoration: none; cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+.icon { width: 34px; }
+.icon svg { width: 19px; height: 19px; }
+.bar :is(.icon, .new, .me):hover, .bar :is(.icon, .new, .me)[aria-expanded="true"] { background: #0f5049; color: #fff; }
+.bar :is(a, button):focus-visible { outline: 2px solid #bdf3e3; outline-offset: 1px; }
+
+.brand { display: flex; min-width: 0; align-items: center; gap: 8px; margin-right: auto; padding: 4px 6px 4px 2px; border-radius: 7px; color: #fff; font-size: 15px; font-weight: 600; text-decoration: none; }
+.brand img { width: 26px; height: 26px; filter: brightness(0) invert(1); transform: scale(1.55); }
+
+.new { gap: 6px; padding: 0 12px 0 9px; border-color: #3f7a70; color: #fff; font-size: 13.5px; font-weight: 600; }
+.new svg { width: 16px; height: 16px; color: #bdf3e3; }
+.hold { position: relative; flex: none; }
+
+.icon b { position: absolute; top: -4px; left: 18px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #ffb072; box-shadow: 0 0 0 2px #063f3a; color: #4a1b0c; font-size: 10.5px; font-weight: 700; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }
+
+.me { height: 42px; gap: 10px; margin-left: 6px; padding: 0 8px 0 5px; text-align: left; }
+.me::before { content: ""; position: absolute; left: -6px; width: 1px; height: 24px; background: #1d5b53; }
+.me > span:not(.photo) { display: none; max-width: 160px; }
+.me > span b, .me > span small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me > span b { color: #fff; font-size: 13.5px; font-weight: 600; line-height: 1.3; }
+.me > span small { color: #a9cfc6; font-size: 12px; line-height: 1.3; }
+.me > svg { width: 15px; height: 15px; color: #a9cfc6; transition: transform 0.2s; }
+.me[aria-expanded="true"] > svg { transform: rotate(180deg); }
+
+/* The face fills the circle; a thin ring with a gap keeps it clear of the bar. */
+.photo { position: relative; display: grid; width: 34px; height: 34px; flex: none; place-items: center; overflow: visible; border-radius: 50%; background: #bdf3e3; color: #063f3a; font-size: 13.5px; font-weight: 700; }
+.photo img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; object-position: 50% 22%; }
+.photo::after { content: ""; position: absolute; inset: -3px; border: 1px solid #6fae9f; border-radius: 50%; }
+.photo[data-large] { width: 40px; height: 40px; margin: 3px; }
+.photo[data-large]::after { border-color: #9ab7ac; }
+
+@media (min-width: 1024px) { .me > span:not(.photo) { display: block; } }
+@media (max-width: 639px) {
+  .bar { gap: 6px; padding: 0 7px; }
+  .brand span { display: none; }
+  .new { width: 34px; padding: 0; }
+  .new > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .me { gap: 7px; padding-right: 3px; }
+}
+@media (prefers-reduced-motion: reduce) { .bar * { transition: none !important; } }

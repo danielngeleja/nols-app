@@ -119,6 +119,7 @@ export const OPEN_ROUTES: Record<string, OpenRoute> = {
   "GET /api/sales-join/preview": { kind: "token-link", reason: "Sales team invite preview; the invite token is the credential" },
 
   // Chatbot: anonymous visitors chat; each transcript is bound to the caller's own session cookie
+  "POST /api/chatbot/find-home": { kind: "own-session", reason: "A home request, kept in the caller's own chatbot session" },
   "POST /api/chatbot/message": { kind: "own-session", reason: "Visitor chat, bound to the caller's chatbot session" },
   "GET /api/chatbot/hello": { kind: "public", reason: "Where stays are; adds the caller's own next booking only when signed in" },
   "GET /api/chatbot/mentions": { kind: "public", reason: "Public listing mentions for chat links" },

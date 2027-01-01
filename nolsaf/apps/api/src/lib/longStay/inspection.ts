@@ -70,7 +70,7 @@ export function longStayInspectionRequiredForApproval(): boolean {
 
 /** The standards a long-stay home must meet. `required` items must PASS for a home to pass. */
 export const CHECKLIST: Array<{ key: string; label: string; required: boolean }> = [
-  { key: "MATCHES_LISTING", label: "The home matches the listing's photos, rooms and description", required: true },
+  { key: "MATCHES_LISTING", label: "The home matches the listing's photos, rooms, supplied furniture and description", required: true },
   { key: "LOCATION", label: "The home is at the listed location", required: true },
   { key: "RIGHT_TO_LET", label: "Met the owner or their agent and saw proof they may let it", required: true },
   { key: "WATER", label: "Running water works", required: true },
@@ -80,7 +80,7 @@ export const CHECKLIST: Array<{ key: string; label: string; required: boolean }>
   { key: "STRUCTURE", label: "No serious damage, leaks or damp", required: true },
   { key: "SAFETY", label: "No exposed wiring or obvious fire or health risk", required: true },
   { key: "ACCESS", label: "The home can be reached by road in the rainy season", required: false },
-  { key: "FURNISHING", label: "Furniture and appliances are as listed", required: false },
+  { key: "FURNISHING", label: "Supplied beds, furniture and appliances match the listing, including items not supplied", required: false },
   { key: "UTILITIES_AS_LISTED", label: "Utilities included or excluded as listed", required: false },
 ];
 type MonthlyCheck = { key: string; label: string; required: true };

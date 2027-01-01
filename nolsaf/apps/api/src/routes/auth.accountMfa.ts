@@ -15,7 +15,7 @@ import { getDriverWebAppGate } from "../lib/loginAppRolePolicy.js";
 
 const TTL = 300_000;
 const PREFIX = "auth:account-mfa:";
-type Challenge = { userId: number; binding: string; expiresAt: number; attempts: number; smsCodeHash?: string };
+type Challenge = { userId: number; binding: string; expiresAt: number; attempts: number; smsCodeHash?: string; firstFactor?: "passkey" };
 const local = new Map<string, Challenge>();
 const smsSent = new Map<number, number>();
 const usedCodes = new Map<string, number>();
@@ -94,7 +94,7 @@ async function claimTotp(user: any, code: string): Promise<boolean> {
   return true;
 }
 
-export async function beginAccountMfaChallenge(_req: Request, res: Response, userId: number): Promise<Response> {
+export async function beginAccountMfaChallenge(_req: Request, res: Response, userId: number, firstFactor?: "passkey"): Promise<Response> {
   res.setHeader("Cache-Control", "private, no-store");
   try {
     const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -110,7 +110,7 @@ export async function beginAccountMfaChallenge(_req: Request, res: Response, use
     }
     const smsCode = isSms ? generate6() : null;
     const challengeId = crypto.randomBytes(32).toString("hex");
-    const state: Challenge = { userId, binding: identityBinding(user), expiresAt: Date.now() + TTL, attempts: 0 };
+    const state: Challenge = { userId, binding: identityBinding(user), expiresAt: Date.now() + TTL, attempts: 0, ...(firstFactor === "passkey" ? { firstFactor } : {}) };
     if (smsCode) state.smsCodeHash = smsHash(smsCode);
     if (redis) await redis.set(PREFIX + challengeId, JSON.stringify(state), "PX", TTL);
     else {
@@ -191,9 +191,9 @@ accountMfaRouter.post("/mfa/verify", limitOtpVerify, async (req, res) => {
     const driverAppGate = getDriverWebAppGate(fresh, undefined, req.headers["x-nolsaf-client"]);
     if (driverAppGate) return res.status(403).json(driverAppGate);
     const token = await signUserJwt({ id: fresh.id, role: fresh.role, email: fresh.email },
-      { accountMfa: { method, binding: accountMfaBinding(fresh) } });
+      { accountMfa: { method, binding: accountMfaBinding(fresh) }, ...(state.firstFactor === "passkey" ? { passkey: true } : {}) });
     await setAuthCookie(res, token, fresh.role);
-    await recordSuccessfulSignIn(req, res, fresh, { method, token, mfa: true });
+    await recordSuccessfulSignIn(req, res, fresh, { method: state.firstFactor === "passkey" ? `passkey+${method}` : method, token, mfa: true });
     return res.json({ ok: true, token, user: { id: fresh.id, role: fresh.role, email: fresh.email } });
   } catch {
     return res.status(503).json({ code: "MFA_UNAVAILABLE", message: "Verification is temporarily unavailable. Please sign in again." });

@@ -1,6 +1,7 @@
 import { prisma } from "@nolsaf/prisma";
 import { isoDay, todayEat, addDays, countStaysNear, defaultStayDates, eventEnded, roomsOpenOn, sameEvent, staysNearEvent } from "../salesEvents";
 import { countryNameOf, countryOpen, placesOf, type EventPlace } from "../salesEventPlaces";
+import { type InShort, onShow, programmesOn } from "../eventProgrammeSell";
 import { publicCacheKey, withCache } from "../performance";
 import type { Lang, PlaceAnswer } from "./placeAnswers";
 import { knownPlaces } from "./staySearch";
@@ -19,17 +20,17 @@ import type { TwigaResolution } from "./types";
 const db = prisma as any;
 const t = (lang: Lang, en: string, sw: string) => (lang === "sw" ? sw : en);
 
-type BigEvent = { id: number; slug: string; name: string; story: string | null; officialUrl: string | null; startsOn: string | null; endsOn: string | null; expected: string | null; places: EventPlace[] };
+type BigEvent = { id: number; slug: string; name: string; story: string | null; officialUrl: string | null; startsOn: string | null; endsOn: string | null; expected: string | null; places: EventPlace[]; /** Set for an event of a sponsored programme. */ programme?: InShort | null };
 
 async function readEvents(): Promise<BigEvent[]> {
   // Those over within a year too, so "when was it" is not answered with "never heard of it".
   const since = new Date(`${addDays(todayEat(), -400)}T00:00:00Z`);
   const rows = await db.salesEvent.findMany({
     where: { status: "LIVE", OR: [{ endsOn: null }, { endsOn: { gte: since } }] }, orderBy: { startsOn: "asc" }, take: 500,
-    select: { id: true, slug: true, name: true, story: true, officialUrl: true, startsOn: true, endsOn: true, expected: true },
+    select: { id: true, slug: true, name: true, story: true, officialUrl: true, startsOn: true, endsOn: true, expected: true, kind: true },
   });
-  const places = await placesOf(db, rows.map((row: any) => row.id));
-  return rows.map((row: any) => ({ ...row, startsOn: row.startsOn && isoDay(row.startsOn), endsOn: row.endsOn && isoDay(row.endsOn), places: places.get(row.id) ?? [] }))
+  const [places, programmes] = await Promise.all([placesOf(db, rows.map((row: any) => row.id)), programmesOn(db, rows)]);
+  return rows.filter((row: any) => onShow(programmes.get(row.id))).map((row: any) => ({ ...row, programme: programmes.get(row.id) ?? null, startsOn: row.startsOn && isoDay(row.startsOn), endsOn: row.endsOn && isoDay(row.endsOn), places: places.get(row.id) ?? [] }))
     .sort((a: BigEvent, b: BigEvent) => (a.startsOn ?? "9999").localeCompare(b.startsOn ?? "9999"));
 }
 const liveEvents = (): Promise<BigEvent[]> => (db.salesEvent ? withCache(publicCacheKey("twiga-events", {}), readEvents, { ttl: 60 }) : Promise.resolve([]));
@@ -101,6 +102,16 @@ const allEvents = (lang: Lang) => ({ label: t(lang, "All events", "Matukio yote"
 /* ── one question about an event ──────────────────────────────────────── */
 
 type About = { event: BigEvent; place: EventPlace | null; now: Date };
+/** An event of a programme that sells no entry today: not open yet, or closed. */
+function soon(about: About | null, lang: Lang): string | null {
+  const programme = about?.event.programme;
+  if (!about || !programme || programme.stage === "SELLING") return null;
+  const by = programme.organiser ? t(lang, ` It is organised by ${programme.organiser}.`, ` Limeandaliwa na ${programme.organiser}.`) : "";
+  return programme.stage === "COMING"
+    ? t(lang, `Entries for ${about.event.name} open soon on its page here, sold together with your stay in one payment.${by} A stay booked before that day comes without an entry.`, `Viingilio vya ${about.event.name} vitafunguliwa hivi karibuni kwenye ukurasa wake hapa, pamoja na malazi kwa malipo mamoja.${by} Malazi yanayolipwa kabla ya siku hiyo hayana kiingilio.`)
+    : t(lang, `Entries for ${about.event.name} are closed.${by} You can still book a stay on its page and come to support.`, `Viingilio vya ${about.event.name} vimefungwa.${by} Bado unaweza kuhifadhi malazi kwenye ukurasa wake na kuja kushangilia.`);
+}
+
 const DETAILS: Array<Detail<About | null>> = [
   {
     asked: /\b(i|we|my|have|own|nina|tuna|yangu)\b.*\b((house|home|hotel|lodge|guest ?house|apartment|property|rooms?|nyumba|hoteli|vyumba) (near|close to|around|in|to (rent|list|offer))|karibu na|(list|rent out|host) (my|our))\b|\b(list|rent out|earn from) (my|our) \w+/,
@@ -110,9 +121,11 @@ const DETAILS: Array<Detail<About | null>> = [
   },
   {
     asked: /\b(tickets?|entry|entrance|register for|registration|sign up for|bib|tiketi|kiingilio|kujiandikisha|najiandikishaje|usajili wa mbio|organi[sz]ers?|organi[sz]ed by|organi[sz]ing it|official partner|waandaaji|mwandaaji)\b/,
-    say: (_, lang) => t(lang,
+    say: (about, lang) => soon(about, lang) ?? (about?.event.programme?.fee ? t(lang,
+      `You can get your entry to ${about.event.name} here, together with your stay. Choose a stay on its page, add the runners, and pay once. One entry is TSh ${about.event.programme.fee.toLocaleString("en-US")}, and each runner gets a ticket.`,
+      `Unaweza kupata kiingilio cha ${about.event.name} hapa, pamoja na malazi yako. Chagua malazi kwenye ukurasa wake, ongeza wakimbiaji, kisha ulipe mara moja. Kiingilio kimoja ni TSh ${about.event.programme.fee.toLocaleString("en-US")}, na kila mkimbiaji anapata tiketi.`) : t(lang,
       "Entry and tickets come from the organiser, not from NoLSAF. We are not the organiser or an official partner: we book the place where you sleep.",
-      "Kiingilio na tiketi hutolewa na waandaaji, si NoLSAF. Sisi si waandaaji wala washirika rasmi: tunahifadhi mahali pa kulala."),
+      "Kiingilio na tiketi hutolewa na waandaaji, si NoLSAF. Sisi si waandaaji wala washirika rasmi: tunahifadhi mahali pa kulala.")),
   },
   {
     asked: /\b(which (nights?|days?|dates?)|how many nights|when should (i|we) (arrive|come|book|leave)|nights should|usiku (gani|ngapi)|(nifike|tufike|niondoke) lini)\b/,
@@ -135,9 +148,11 @@ const DETAILS: Array<Detail<About | null>> = [
   },
   {
     asked: /\b(how much|prices?|costs?|bei|gharama)\b/,
-    say: (_, lang) => t(lang,
+    say: (about, lang) => soon(about, lang) ? `${t(lang, "Each stay on the event's page shows its total for the nights you choose.", "Kila malazi kwenye ukurasa wa tukio yanaonyesha jumla ya usiku unaochagua.")} ${soon(about, lang)}` : (about?.event.programme?.fee ? t(lang,
+      `Each stay on the event's page shows its total for the nights you choose. The entry is TSh ${about.event.programme.fee.toLocaleString("en-US")} for each runner, paid together with the stay.`,
+      `Kila malazi kwenye ukurasa wa tukio yanaonyesha jumla ya usiku unaochagua. Kiingilio ni TSh ${about.event.programme.fee.toLocaleString("en-US")} kwa kila mkimbiaji, na kinalipwa pamoja na malazi.`) : t(lang,
       "Each stay on the event's page shows its total for the nights you choose. If you mean the entry fee, the organiser sets it, not NoLSAF.",
-      "Kila malazi kwenye ukurasa wa tukio yanaonyesha jumla ya usiku unaochagua. Kama unamaanisha kiingilio, kinapangwa na waandaaji, si NoLSAF."),
+      "Kila malazi kwenye ukurasa wa tukio yanaonyesha jumla ya usiku unaochagua. Kama unamaanisha kiingilio, kinapangwa na waandaaji, si NoLSAF.")),
   },
 ];
 /** Their own booking, or a rule that is the same for every stay. */
@@ -176,11 +191,12 @@ function describe(event: BigEvent, asked: KnownPlace | null, crowd: boolean, yea
     text: [other, facts, t(lang, `NoLSAF does not book stays in ${place?.region ?? listed(closed, lang)} yet.${open.length ? ` It does in ${listed(cities(open), lang)}.` : ""}`, `NoLSAF bado haihifadhi malazi ${place?.region ?? listed(closed, lang)}.${open.length ? ` Inahifadhi ${listed(cities(open), lang)}.` : ""}`)].filter(Boolean).join("\n\n"),
     links: [...(open.length ? [{ label: t(lang, "See the event", "Tazama tukio"), href: pageOf(event) }] : []), allEvents(lang)], followUps: [],
   };
-  const opens = roomsOpenOn(event, now), count = staysNearEvent(place ? [place] : open);
+  const opens = roomsOpenOn(event, now), programme = Boolean(event.programme), count = programme ? null : staysNearEvent(place ? [place] : open);
   const sleep = !when ? t(lang, "Its page will have the dates first, then the rooms.", "Ukurasa wake utakuwa na tarehe kwanza, kisha vyumba.")
     : opens ? t(lang, `Rooms open on ${day(opens, lang)}, one year before.`, `Vyumba vinafunguliwa ${day(opens, lang)}, mwaka mmoja kabla.`)
     : [count ? t(lang, `NoLSAF has ${count} ${count === 1 ? "stay" : "stays"} close to it.`, `NoLSAF ina malazi ${count} karibu nalo.`) : "", t(lang, "Choose your nights on its page to see what is free, how far each stay is and what it costs.", "Chagua usiku kwenye ukurasa wake uone vilivyo wazi, umbali na bei ya kila malazi.")].filter(Boolean).join(" ");
-  const group = crowd && when && !opens ? t(lang, "You are a group, so you can also ask for group offers.", "Mko wengi, hivyo mnaweza pia kuomba ofa za kikundi.") : null;
+  // A programme lists only the places that joined it, so it does not send a group to every owner near the venue.
+  const group = crowd && when && !opens && !programme ? t(lang, "You are a group, so you can also ask for group offers.", "Mko wengi, hivyo mnaweza pia kuomba ofa za kikundi.") : null;
   const elsewhere = !place && closed.length ? t(lang, `NoLSAF books stays in ${listed(country, lang)} only for now, not yet in ${listed(closed, lang)}.`, `Kwa sasa NoLSAF inahifadhi malazi ${listed(country, lang)} tu, bado si ${listed(closed, lang)}.`) : null;
   return {
     text: [other, facts, sleep, group, elsewhere].filter(Boolean).join("\n\n"),

@@ -12,10 +12,12 @@ import { getFxRates, BASE_CURRENCY } from "./fx.js";
 import { GUEST_MONEY_IN, loadOwnerInvoiceDisbursements } from "./invoiceMoneyStageIndex.js";
 import { moneyStageOf } from "./invoiceMoneyStage.js";
 import { adminRecordReference } from "./adminRecordReference.js";
+import { paidOrders } from "./eventEntries.js";
+import { sponsorReceipts } from "./eventDeals.js";
 import { REVENUE_STREAMS, round2, type RevenueStream } from "./revenueLedger.js";
 import { LONG_STAY_FIGURE_FIELDS, longStayRevenueFigures } from "./longStay/revenueFigures.js";
 
-const OVERVIEW_KEY: Record<RevenueStream, "accommodation" | "tours" | "transport" | "groupStay" | "subscriptions" | "longStay" | "eventHire"> = {
+const OVERVIEW_KEY: Record<RevenueStream, "accommodation" | "tours" | "transport" | "groupStay" | "subscriptions" | "longStay" | "eventHire" | "eventEntries" | "eventContributions" | "eventSponsors"> = {
   ACCOMMODATION: "accommodation",
   TOUR: "tours",
   TRANSPORT: "transport",
@@ -23,6 +25,9 @@ const OVERVIEW_KEY: Record<RevenueStream, "accommodation" | "tours" | "transport
   SUBSCRIPTION: "subscriptions",
   LONG_STAY: "longStay",
   EVENT_HIRE: "eventHire",
+  EVENT_ENTRY: "eventEntries",
+  EVENT_CONTRIBUTION: "eventContributions",
+  EVENT_SPONSOR: "eventSponsors",
 };
 const LABEL: Record<RevenueStream, string> = {
   ACCOMMODATION: "Accommodation",
@@ -32,6 +37,9 @@ const LABEL: Record<RevenueStream, string> = {
   SUBSCRIPTION: "Subscriptions",
   LONG_STAY: "Long stay",
   EVENT_HIRE: "Event hire",
+  EVENT_ENTRY: "Event entries",
+  EVENT_CONTRIBUTION: "Event contributions",
+  EVENT_SPONSOR: "Event sponsors",
 };
 /** Differences under half a shilling are rounding, not a finding. */
 const TOLERANCE = 0.5;
@@ -138,6 +146,12 @@ async function overviewSources(range: DayRange): Promise<SourceFigure[]> {
       for(const event of events)out.push({stream:"EVENT_HIRE",sourceType:"EVENT_BOOKING",sourceId:event.id,label:event.reference,commissionTzs:event.fee,grossTzs:event.total-event.deposit});
     }catch(error:any){if(!["P2021","P2022"].includes(error?.code))throw error;}
   }
+  for (const o of await paidOrders(within)) {
+    const fees = n(o.entryAmount), given = n(o.contribution);
+    if (fees > 0) out.push({ stream: "EVENT_ENTRY", sourceType: "EVENT_ORDER", sourceId: o.id, label: "Event entries", commissionTzs: o.organiserKind === "NOLSAF" ? fees : 0, grossTzs: fees });
+    if (given > 0) out.push({ stream: "EVENT_CONTRIBUTION", sourceType: "EVENT_ORDER", sourceId: o.id, label: "Event contribution", commissionTzs: o.contributionTo === "NOLSAF" ? given : 0, grossTzs: given });
+  }
+  for (const s of await sponsorReceipts(db, within)) out.push({ stream: "EVENT_SPONSOR", sourceType: "SPONSOR_STEP", sourceId: s.id, label: "Event sponsor", commissionTzs: s.amount, grossTzs: s.amount });
   return out;
 }
 

@@ -23,6 +23,26 @@ export const PHOTO_AREAS = [
 
 export type PhotoArea = (typeof PHOTO_AREAS)[number]["key"];
 
+export const UNIT_PHOTO_AREAS = ["BEDROOM", "LIVING", "BATHROOM"] as const;
+export type UnitPhotoArea = (typeof UNIT_PHOTO_AREAS)[number];
+export const MIN_UNIT_AREA_PHOTOS = 2;
+
+export function roomPhotoPending(src: string, uploading?: boolean): boolean {
+  return Boolean(uploading) || src.startsWith("blob:");
+}
+
+export function unitPhotoCoverage(images: string[], areas: Record<string, PhotoArea>, uploading: boolean[] = []) {
+  const counts: Record<UnitPhotoArea, number> = { BEDROOM: 0, LIVING: 0, BATHROOM: 0 };
+  const seen = new Set<string>();
+  images.forEach((src, index) => {
+    if (!/^https?:\/\//i.test(src) || roomPhotoPending(src, uploading[index]) || seen.has(src)) return;
+    seen.add(src);
+    const area = areas[src];
+    if (area === "BEDROOM" || area === "LIVING" || area === "BATHROOM") counts[area]++;
+  });
+  return { counts, ready: UNIT_PHOTO_AREAS.every(area => counts[area] >= MIN_UNIT_AREA_PHOTOS) };
+}
+
 const LABELS = new Map<string, string>(PHOTO_AREAS.map((a) => [a.key, a.label]));
 const ORDER = new Map<string, number>(PHOTO_AREAS.map((a, i) => [a.key, i]));
 

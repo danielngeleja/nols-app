@@ -6,12 +6,14 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ArrowLeft, Check, Copy, DoorClosed, KeyRound, Loader2, MapPin, MessageSquare, Send, Star, StickyNote, User, UserRound, type LucideIcon } from "lucide-react";
-import Door, { Reach, type DoorPerson } from "@/components/bookings/Door";
+import Person from "./BookingPerson";
+import Door, { type DoorPerson } from "@/components/bookings/Door";
 import PageProblem from "@/components/ui/PageProblem";
 import { useNameThisRecord } from "@/lib/adminRecordName";
 import apiClient from "@/lib/apiClient";
 import { clock, dayWords, doorInWords, nightsOf } from "@/lib/bookingDoor";
 import css from "./record.module.css";
+import RelocateStay from "./RelocateStay";
 
 type CodeRequest = { id: number; status: string; channel: string | null; destinationMasked: string | null; reason: string | null; adminNote: string | null; resolvedBy: string | null; createdAt: string; owner: { name: string } | null };
 const REQUESTS: Record<string, string> = { SENT: "Sent automatically", RESOLVED: "Resent by admin", NEEDS_REVIEW: "Needs checking", UNREACHABLE: "Guest unreachable", REJECTED: "Closed" };
@@ -40,13 +42,7 @@ const Line = ({ Icon, name, children, act }: { Icon: LucideIcon; name: string; c
 /** A deleted account keeps a stand-in address that nobody reads. */
 const reachable = (who: DoorPerson): DoorPerson => (/\.invalid$/i.test(who.email ?? "") ? { ...who, email: null } : who);
 
-const Person = ({ Icon, name, who, side = "guest", children }: { Icon: LucideIcon; name: string; who: DoorPerson; side?: "guest" | "owner"; children?: ReactNode }) => (
-  <div className={css.person} data-side={side}>
-    <i aria-hidden><Icon /></i>
-    <div><h2>{name}</h2><b>{who.name ?? "Not on record"}</b>{who.phone || who.email ? <>{who.phone ? <span>{who.phone}</span> : null}{who.email ? <span>{who.email}</span> : null}</> : <span>No phone or email saved</span>}{children}</div>
-    {who.phone || who.email ? <Reach who={who} label="Call" quiet /> : null}
-  </div>
-);
+
 
 /** Every time the owner asked for the code to go to the guest again. The code itself is never part of it. */
 function CodeRequests({ bookingId }: { bookingId: number }) {
@@ -135,6 +131,7 @@ export default function AdminBookingRecord() {
         </footer>
       </section>
 
+      <RelocateStay key={b.reference} booking={b} guest={guest} reload={load} />
       <section className={css.meet} aria-label="Who, where and the code">
         <Person Icon={User} name="Guest" who={guest} />
         <Person Icon={UserRound} name="Owner" who={owner} side="owner">{habit && (habit.right || habit.wrong) ? <span>Last {habit.days} days: {habit.right} right {habit.right === 1 ? "code" : "codes"}, {habit.wrong} wrong</span> : null}</Person>
@@ -157,7 +154,7 @@ export default function AdminBookingRecord() {
       </section>
 
       <ul className={css.facts}>
-        <CodeRequests bookingId={Number(b.id)} />
+        <CodeRequests key={b.code?.id} bookingId={Number(b.id)} />
         {b.cancelReason ? <Line Icon={MessageSquare} name="Cancelled"><b>{b.cancelReason}</b>{b.canceledAt ? <span>{when(b.canceledAt)}</span> : null}</Line> : null}
         {b.notes ? <Line Icon={StickyNote} name="Notes"><p>{b.notes}</p></Line> : null}
         {review ? (

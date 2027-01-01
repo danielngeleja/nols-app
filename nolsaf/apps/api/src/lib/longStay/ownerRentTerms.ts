@@ -13,6 +13,7 @@ export type RentTermsRow = {
   maxTermMonths: number | null;
   upfrontMonths: number;
   securityDepositMonths: number;
+  securityDepositAmount?: number | null;
   noticePeriodDays: number;
   furnished?: string | null;
   utilities?: unknown;
@@ -41,6 +42,7 @@ function canonical(t: RentTermsRow) {
     maxTerm: t.maxTermMonths == null ? null : Number(t.maxTermMonths),
     upfront: Number(t.upfrontMonths),
     deposit: Number(t.securityDepositMonths),
+    ...(t.securityDepositAmount == null ? {} : { depositAmount: Number(t.securityDepositAmount) }),
     notice: Number(t.noticePeriodDays),
     furnished: String(t.furnished || ""),
     m6: pct(discounts.m6),
@@ -60,7 +62,7 @@ export function formatRent(amount: unknown, currency: string | null): string {
   return cur === "TZS" ? `TSh ${text}` : `${cur} ${text}`;
 }
 
-const months = (n: number) => `${n} month${n === 1 ? "" : "s"}`;
+const months = (n: number) => n === 0.5 ? "half a month" : `${n} month${n === 1 ? "" : "s"}`;
 
 /** One line for an SMS: "TSh 500,000 a month, 6 to 12 months, 2 months upfront". */
 export function rentTermsSummary(t: RentTermsRow): string {
@@ -76,7 +78,7 @@ export function rentTermsLines(t: RentTermsRow): Array<{ label: string; value: s
     { label: "Monthly rent", value: formatRent(t.monthlyRent, c.currency) },
     { label: "Lease length", value: c.maxTerm && c.maxTerm !== c.minTerm ? `${c.minTerm} to ${c.maxTerm} months` : `${months(c.minTerm)} or more` },
     { label: "Paid before move-in", value: months(c.upfront) },
-    { label: "Security deposit", value: c.deposit ? `${months(c.deposit)}, kept by you` : "None" },
+    { label: "Security deposit", value: t.securityDepositAmount != null ? `${formatRent(t.securityDepositAmount, c.currency)}, kept by you` : c.deposit ? `${months(c.deposit)}, kept by you` : "None" },
     { label: "Notice to end", value: `${c.notice} days` },
   ];
   const off = [c.m6 ? `${c.m6}% off for 6 months or more` : "", c.m12 ? `${c.m12}% off for 12 months` : ""].filter(Boolean);

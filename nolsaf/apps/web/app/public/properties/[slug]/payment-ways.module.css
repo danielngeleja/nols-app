@@ -1,0 +1,22 @@
+/* The two payees keep the colours of the payment steps above: dark green signs, light green has the keys. */
+.card, .card * { box-sizing: border-box; }
+.card { padding: 16px 18px; border: 1px solid #c6ddd5; border-radius: 12px; background: #fff; color: #40564f; font-size: 13.5px; line-height: 1.45; }
+.card h2, .card h3, .card p { margin: 0; color: #063f3a; font-size: 15px; font-weight: 600; line-height: 1.4; }
+.card h3 { font-size: 14.5px; }
+.card p { color: #40564f; font-size: 13.5px; font-weight: 400; }
+.payees { display: grid; margin: 14px 0 0; padding: 0; list-style: none; }
+.payees > li { position: relative; display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; }
+.payees > li:first-child { padding-bottom: 18px; }
+.payees > li:first-child::after { position: absolute; top: 40px; bottom: 4px; left: 17px; border-left: 2px solid #a9cfc3; content: ""; }
+.payees > li > i { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 50%; }
+.payees > li > i svg { width: 17px; height: 17px; }
+.payees [data-at="sign"] > i { background: #02665e; color: #fff; }
+.payees [data-at="keys"] > i { background: #a4d7d0; color: #063f3a; }
+.ways { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 7px; margin: 10px 0 0; padding: 0; list-style: none; }
+.ways li { display: grid; min-width: 0; justify-items: center; letter-spacing: -.01em; align-content: start; gap: 4px; color: #40564f; font-size: 12px; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
+.ways i { display: grid; width: 100%; height: 40px; place-items: center; border: 1px solid #d3e4de; border-radius: 8px; background: #fff; color: #02665e; }
+.ways i img { display: block; width: 40px; height: 28px !important; object-fit: contain; }
+.ways i img[data-crop] { object-fit: cover; }
+.ways i svg { width: 22px; height: 22px; }
+@media (max-width: 480px) { .card { padding: 16px; } }
+@media (max-width: 370px) { .payees .ways { gap: 8px 5px; } .payees .ways li { font-size: 11.5px; letter-spacing: -.03em; } .payees .ways:not(:has(li:nth-child(4))) { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

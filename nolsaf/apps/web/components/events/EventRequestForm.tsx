@@ -97,8 +97,8 @@ function scheduleLabel(start: string, end: string) {
     : `${startDay}, ${startTime} to ${endDay}, ${endTime} EAT`;
 }
 
-export default function EventRequestForm({ source, onCreated }: { source?: Source; onCreated?: () => Promise<void> }) {
-  const [expanded, setExpanded] = useState(Boolean(source));
+export default function EventRequestForm({ source, open, onCreated }: { source?: Source; open?: boolean; onCreated?: () => Promise<void> }) {
+  const [expanded, setExpanded] = useState(Boolean(source) || Boolean(open));
   if (!expanded) {
     return <button type="button" className={s.primary} onClick={() => setExpanded(true)}>
       <CalendarClock size={17} aria-hidden /> Request an event venue

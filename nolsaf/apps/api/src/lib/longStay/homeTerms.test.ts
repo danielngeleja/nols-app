@@ -6,7 +6,7 @@ const terms = { monthlyRent: 1_000_000, currency: "TZS", minTermMonths: 6, maxTe
   billEstimates: null, discounts: null, securityDepositMonths: 1, noticePeriodDays: 30, balanceMethods: ["BANK"],
   residencyRules: { petsAllowed: false, maxOccupants: 4 }, availableFrom: "2027-01-10" };
 const units = [["A", "Studio", 500_000], ["B", "Two bedroom", 900_000]].map(([code, roomType, monthlyRent]) =>
-  ({ code, roomType, bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT", roomsCount: 2, monthlyRent }));
+  ({ code, roomType, bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT", roomsCount: 2, monthlyRent, otherAmenities: ["Refrigerator"] }));
 
 function setup(over: any = {}) {
   const property: any = { id: 1, ownerId: 9, title: "Home", type: "APARTMENT", status: "APPROVED", rentalMode: "LONG_STAY", roomsSpec: [], ...over };

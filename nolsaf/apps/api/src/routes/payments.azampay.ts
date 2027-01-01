@@ -12,6 +12,7 @@
  */
 
 // apps/api/src/routes/payments.azampay.ts
+import { entriesToCharge } from "../lib/eventEntries.js";
 import { Router } from "express";
 import { prisma } from "@nolsaf/prisma";
 import { z } from "zod";
@@ -188,7 +189,10 @@ router.post("/initiate", requireAuth, paymentUserLimiter, paymentTargetLimiter, 
       }
     }
 
-    const amount = Number(invoice.total ?? invoice.netPayable ?? 0);
+    // Event entries bought with the stay are charged in the same payment, and must still be free.
+    const entries = await entriesToCharge(invoice.bookingId);
+    if (entries.refused) return res.status(409).json(entries.refused);
+    const amount = Number(invoice.total ?? invoice.netPayable ?? 0) + entries.amount;
     const currency = invoice.booking?.property?.currency ?? "TZS";
     if (!Number.isFinite(amount) || amount <= 0)
       return res.status(400).json({ error: "invalid_amount", message: "Invoice has no payable amount" });

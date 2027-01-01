@@ -30,6 +30,8 @@ type Part = "place" | "rooms" | "included" | "rules";
 
 type Props = {
   stay: EventStay; kind: string; area: string; far: string; venue: string; event: string; city: string | null; nights: Nights; fullHref: string;
+  /** One entry to the event, added to the price at the foot. 0 when this stay sells none. */
+  entry?: number;
   price: (total: number) => string; charged: (total: number) => string | null; onClose: () => void;
 };
 
@@ -151,7 +153,7 @@ function Rooms({ rooms, at, count, price, onPick }: { rooms: PeekRoom[]; at: num
 }
 
 /** A stay to read over without leaving the event: photos on one side, everything about it on the other, the price always in view. */
-export default function StayPeek({ stay, kind, area, far, venue, event, city, nights, fullHref, price, charged, onClose }: Props) {
+export default function StayPeek({ stay, kind, area, far, venue, event, city, nights, fullHref, entry = 0, price, charged, onClose }: Props) {
   const [peek, setPeek] = useState<Peek | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -315,8 +317,8 @@ export default function StayPeek({ stay, kind, area, far, venue, event, city, ni
           </div>
           <p className={css.sum} aria-live="polite">
             {room ? <span>{room.name}</span> : null}
-            <b key={total}>{peek && !rooms.length ? "Not free" : `${room ? "" : "From "}${price(total)}`}</b>
-            <small>{charged(total) ?? (count > 1 ? `${price(total / count)} x ${count} nights` : "1 night")}</small>
+            <b key={total}>{peek && !rooms.length ? "Not free" : `${room ? "" : "From "}${price(total + entry)}`}</b>
+            <small>{charged(total + entry) ?? (entry ? `Stay ${price(total)}, 1 entry ${price(entry)}` : count > 1 ? `${price(total / count)} x ${count} nights` : "1 night")}</small>
           </p>
           <Wire className={css.wire} />
           {peek && !rooms.length ? <button type="button" onClick={onClose}>Other stays</button>

@@ -23,6 +23,8 @@ import {
   Map as MapIcon,
   Minus,
   PartyPopper,
+  Ticket,
+  Award, HandHeart,
   Radar,
   RefreshCw,
   Send,
@@ -35,7 +37,7 @@ import {
 import apiClient from "@/lib/apiClient";
 import RevenueReconciliationPanel from "@/components/admin/RevenueReconciliationPanel";
 
-type StreamKey = "accommodation" | "tours" | "transport" | "groupStay" | "subscriptions" | "longStay" | "eventHire";
+type StreamKey = "accommodation" | "tours" | "transport" | "groupStay" | "subscriptions" | "longStay" | "eventHire" | "eventEntries" | "eventContributions" | "eventSponsors";
 
 type StreamSummary = {
   key: StreamKey;
@@ -83,6 +85,9 @@ const STREAM_META: Record<StreamKey, { icon: any; color: string; href: string | 
   subscriptions: { icon: CreditCard, color: "#2dd4bf", href: "/admin/nrms/billing" },
   longStay: { icon: Building2, color: "#f472b6", href: "/admin/long-stay/tenancies" },
   eventHire: { icon: PartyPopper, color: "#fb923c", href: "/admin/event-hire/payments" },
+  eventEntries: { icon: Ticket, color: "#facc15", href: "/admin/sales/events/programmes" },
+  eventContributions: { icon: HandHeart, color: "#c084fc", href: "/admin/sales/events/programmes" },
+  eventSponsors: { icon: Award, color: "#fdba74", href: "/admin/sales/events/programmes/reports" },
 };
 // A stream the API adds before this page knows it still renders, without a link.
 const UNKNOWN_STREAM_META = { icon: Waypoints, color: "#94a3b8", href: null as string | null };

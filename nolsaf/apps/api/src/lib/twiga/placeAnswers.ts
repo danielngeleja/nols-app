@@ -1,4 +1,6 @@
 import { prisma } from "@nolsaf/prisma";
+import { longStayOpen } from "../longStay/fees";
+import { addonOnSale, lowestMonthlyRent } from "../longStay/leaseBlock";
 import { calculateAvailability } from "../availabilityCalculator";
 import { buildPropertySlug } from "../publicPropertyDto";
 import { effectiveCommissionPercent } from "../stayPrice";
@@ -156,6 +158,7 @@ export const propertySelect = {
   nrmsBookingKey: true,
   rentalMode: true,
   services: true,
+  longStayListing: { select: { kind: true, addonStatus: true, currency: true, monthlyRent: true, minTermMonths: true, roomCode: true, maxLeases: true, addonRooms: true } },
 } as const;
 
 export type Listing = {
@@ -172,6 +175,7 @@ export type Listing = {
   nrmsBookingKey: string;
   rentalMode?: string | null;
   services?: unknown;
+  longStayListing?: any;
 };
 
 function priceOf(listing: Listing): number | null {
@@ -224,6 +228,17 @@ export function listingLine(listing: Listing, stay: StayRequest | null, lang: La
   return `- ${parts.join(" · ")}`;
 }
 
+/** A nightly place that also rents by the month: its lowest rent and shortest lease, while long stays are open. */
+function monthlyWay(listing: Listing): { rent: number; months: number } | null {
+  const terms = listing.longStayListing;
+  if (!longStayOpen() || !addonOnSale(terms) || terms.currency !== "TZS") return null;
+  const rent = lowestMonthlyRent(terms);
+  return rent ? { rent, months: terms.minTermMonths } : null;
+}
+
+/** The visitor asks about renting, not about nights. */
+const ASKS_MONTHLY = /\b(months?|monthly|rent|rental|lease|long[- ]?(stay|term)|miezi|mwezi|kodi|kupanga|kukodi|napanga)\b/i;
+
 /* ── property ─────────────────────────────────────────────────────────── */
 
 async function answerForProperty(key: string, message: string, lang: Lang, now: Date): Promise<PlaceAnswer | null> {
@@ -249,6 +264,19 @@ async function answerForProperty(key: string, message: string, lang: Lang, now: 
     };
   }
 
+  const month = monthlyWay(listing);
+  const monthLink: TwigaLink = { label: t(lang, "See it by the month", "Ione kwa mwezi"), href: `${bookingHref(slug, null)}?rental=long-stay` };
+  // Real nights win over the word: "10 to 12 of this month" is a nightly question.
+  if (month && (stay.problem === "too_long" || (!stay.checkIn && ASKS_MONTHLY.test(message)))) {
+    return {
+      text: t(lang,
+        `Yes, ${listing.title} also rents by the month${place ? ` in ${place}` : ""}. Rent starts at ${money(month.rent, "TZS")} a month, for ${month.months} months or more. Open it to see the full terms and when you can move in.`,
+        `Ndiyo, ${listing.title}${place ? ` iliyopo ${place}` : ""} inapangishwa pia kwa mwezi. Kodi inaanzia ${money(month.rent, "TZS")} kwa mwezi, kwa miezi ${month.months} au zaidi. Ifungue uone masharti yote na lini unaweza kuhamia.`),
+      links: [monthLink],
+      followUps: [],
+    };
+  }
+
   // No usable dates yet: introduce the place and ask.
   if (!stay.checkIn) {
     const intro = t(
@@ -258,11 +286,12 @@ async function answerForProperty(key: string, message: string, lang: Lang, now: 
     );
     const facts = [
       price ? t(lang, `From ${money(price, listing.currency)} a night`, `Kuanzia ${money(price, listing.currency)} kwa usiku`) : null,
+      month ? t(lang, `Also by the month, from ${money(month.rent, "TZS")}`, `Pia kwa mwezi, kuanzia ${money(month.rent, "TZS")}`) : null,
       listing.maxGuests ? t(lang, `Sleeps up to ${listing.maxGuests}`, `Hulaza hadi watu ${listing.maxGuests}`) : null,
       listing.totalBedrooms ? t(lang, `${listing.totalBedrooms} bedroom${listing.totalBedrooms === 1 ? "" : "s"}`, `Vyumba vya kulala ${listing.totalBedrooms}`) : null,
     ].filter(Boolean);
     const body = [intro, facts.length > 1 ? facts.map((f) => `- ${f}`).join("\n") : facts[0], problemText(stay, lang) ?? askForDates(lang, now)];
-    return { text: body.filter(Boolean).join("\n\n"), links: [openLink], followUps: dateChoices(todayInEat(now), lang) };
+    return { text: body.filter(Boolean).join("\n\n"), links: month ? [openLink, monthLink] : [openLink], followUps: dateChoices(todayInEat(now), lang) };
   }
 
   const range = rangeLabel(stay, lang);

@@ -64,6 +64,12 @@ export type OwnerWithdrawal = {
   returnedAt: string | null;
 };
 
+/** What is ready for one account. More than one only while a place hosts a sponsored event. */
+export type OwnerBalance = {
+  key: string; kind: "USUAL" | "EVENT"; ready: number; destination: string; holder: string; waitsUntil: string | null;
+  places: Array<{ title: string; event: string; sponsor: string; until: string; /** The sponsor's account is not working, so the usual one is used. */ resting: boolean }>;
+};
+
 export const PROVIDER_NAMES: Record<string, string> = {
   vodacom: "M-Pesa",
   mpesa: "M-Pesa",
@@ -141,7 +147,7 @@ export function ruleLabel(rule: string): string {
 }
 
 type ReleasesReply = {
-  enabled: boolean; releases: OwnerPayout[]; withdrawals?: OwnerWithdrawal[]; recoveryDue?: number;
+  enabled: boolean; releases: OwnerPayout[]; withdrawals?: OwnerWithdrawal[]; balances?: OwnerBalance[]; recoveryDue?: number;
   dailyLimit?: number; dailyRemaining?: number; dailyResetAt?: string | null; withdrawalsPaused?: string | null;
 };
 
@@ -192,6 +198,8 @@ export function useOwnerPayouts() {
   return {
     payouts: useMemo(() => (on ? reply?.releases ?? [] : []), [on, reply]),
     withdrawals: useMemo(() => (on ? reply?.withdrawals ?? [] : []), [on, reply]),
+    /** Empty while all the money goes to one account. */
+    balances: useMemo(() => (on && (reply?.balances?.length ?? 0) > 1 ? reply!.balances! : []), [on, reply]),
     enabled: on,
     recoveryDue: on ? Number(reply?.recoveryDue ?? 0) : 0,
     dailyLimit: on ? Number(reply?.dailyLimit ?? 0) : 0,

@@ -8,6 +8,7 @@
  * any other status has no public page to land on.
  */
 import QRCode from "qrcode";
+import { addonOnSale } from "./longStay/leaseBlock.js";
 import { buildPropertySlug } from "./publicPropertyDto.js";
 import { webOrigin } from "./salesPartnerCard.js";
 
@@ -23,6 +24,7 @@ export const bookingStickerSelect = {
   regionName: true,
   rentalMode: true,
   nrmsBookingKey: true,
+  longStayListing: { select: { kind: true, addonStatus: true } },
 } as const;
 
 export type StickerProperty = {
@@ -34,12 +36,14 @@ export type StickerProperty = {
   regionName?: string | null;
   rentalMode?: string | null;
   nrmsBookingKey: string | null;
+  longStayListing?: { kind?: string | null; addonStatus?: string | null } | null;
 };
 
 export type BookingSticker = {
   title: string;
   place: string | null;
-  rentalMode: "NIGHTLY" | "LONG_STAY";
+  /** BOTH: a nightly place that also rents by the month (an approved monthly add-on). */
+  rentalMode: "NIGHTLY" | "LONG_STAY" | "BOTH";
   url: string;
   qrSvg: string;
 };
@@ -89,7 +93,7 @@ export async function buildBookingSticker(property: StickerProperty, origin = we
   return {
     title: property.title,
     place: stickerPlace(property),
-    rentalMode: property.rentalMode === "LONG_STAY" ? "LONG_STAY" : "NIGHTLY",
+    rentalMode: property.rentalMode === "LONG_STAY" ? "LONG_STAY" : addonOnSale(property.longStayListing) ? "BOTH" : "NIGHTLY",
     url,
     qrSvg,
   };

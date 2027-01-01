@@ -2477,6 +2477,9 @@ select[title="Room type"] {
   /* Print only the invoice container and footer: hide everything else on the page to avoid printing global chrome */
   body * { visibility: hidden; }
   .print-invoice, .print-invoice * , .invoice-footer, .invoice-footer * { visibility: visible; }
+  .print-tickets, .print-tickets * { visibility: visible; }
+  body:has(.print-tickets) :is(header, footer, nav) { display: none !important; }
+  body:has(.print-tickets) .min-h-screen { min-height: 0 !important; }
   /* position the printable invoice at the top of the page */
   .print-invoice { position: absolute; left: 0.5in; right: 0.5in; top: 0.5in; }
   /* make footer fixed at bottom */
@@ -3205,32 +3208,10 @@ article[class*="max-w"] span {
   hyphens: auto;
 }
 
-/* Terms content text alignment - justified (block-like) on all screen sizes */
-.terms-content {
-  text-align: justify;
-}
-
-.terms-content p,
-.terms-content div,
-.terms-content span,
-.terms-content li {
-  text-align: justify;
-  word-break: break-word;
-  overflow-wrap: break-word;
-  hyphens: auto;
-}
-
-/* Terms content links styling */
-.terms-content a {
-  color: #2563eb;
-  text-decoration: underline;
-  transition: color 0.2s ease;
-}
-
-.terms-content a:hover {
-  color: #1e40af;
-  text-decoration: underline;
-}
+/* A policy keeps its contents list in view while the text scrolls. overflow-x: hidden on the
+   page around it would stop that; clip hides the same overflow without stopping it. */
+body:has([data-policy]),
+.overflow-x-hidden:not(.overflow-y-auto):has([data-policy]) { overflow-x: clip; }
 
 /* Ensure public-container media doesn't overflow on any device.
    Avoid targeting `*` because it breaks absolutely-positioned popups/menus. */

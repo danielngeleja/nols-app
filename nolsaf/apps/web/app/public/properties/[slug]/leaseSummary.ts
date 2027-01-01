@@ -7,11 +7,11 @@ export type LeasePrice = {
 };
 
 // Only aggregate quoted amounts for display. Discounts, fees and their caps belong to the API.
-export function leaseSummary(price: LeasePrice, currency: string, listedRent: number, months: number, depositMonths: number) {
+export function leaseSummary(price: LeasePrice, currency: string, listedRent: number, months: number, depositMonths: number, customDepositAmount?: number | null) {
   const scale = currency === "TZS" ? 1 : 100;
   const minor = (amount: number) => Math.round(amount * scale);
   const rent = minor(price.monthlyRent);
-  const deposit = rent * depositMonths;
+  const deposit = customDepositAmount == null ? Math.round(rent * depositMonths) : minor(customDepositAmount);
   const atMoveIn = minor(price.balanceDue) + deposit;
   return {
     termRent: rent * months / scale,

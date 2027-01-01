@@ -1,0 +1,28 @@
+/* The booking card: price, the two days, the rooms, the button. One flow, no boxes inside the box. */
+.card { box-sizing: border-box; padding: 20px; border: 1px solid #d3e4de; border-radius: 14px; background: #fff; color: #063f3a; font-size: 14px; line-height: 1.4; box-shadow: 0 18px 40px -26px rgb(2 40 36 / .4); }
+.card *, .card *::before, .card *::after { box-sizing: border-box; }
+.price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; margin: 0; color: #566b65; } .price strong { color: #063f3a; font-size: 28px; font-weight: 700; line-height: 1.2; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+
+.dates { position: relative; display: flex; align-items: center; margin-top: 16px; border-radius: 12px; background: #eef6f3; }
+.dates > button { display: block; min-width: 0; min-height: 66px; flex: 0 1 auto; margin: 0; padding: 11px 9px 11px 14px; border: 0; border-radius: 12px; background: none; color: #063f3a; font: inherit; text-align: left; cursor: pointer; transition: background .2s, box-shadow .2s; } .dates > button:last-of-type { padding: 11px 14px 11px 9px; text-align: right; }
+.dates > button:hover { background: #e0efea; } .dates > button[aria-expanded="true"] { background: #fff; box-shadow: inset 0 0 0 2px #02665e; } .dates > button:focus-visible { outline: 2px solid #02665e; outline-offset: 2px; }
+.dates small { display: inline-flex; align-items: center; gap: 6px; color: #4a625b; font-size: 12.5px; } .dates small svg { width: 14px; height: 14px; color: #02665e; } .dates > button > b { display: block; overflow: hidden; margin-top: 1px; color: #02665e; font-size: 15.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; } .dates [data-set] > b { color: #063f3a; }
+/* The lines on both sides give way first, so the longest dates still show whole on a narrow card. */
+.nights { display: flex; min-width: 0; flex: 1 0 auto; align-items: center; } .nights::before, .nights::after { min-width: 0; flex: 1; border-top: 2px dashed #a9cfc3; content: ""; }
+.nights b { flex: none; padding: 6px 11px; border-radius: 15px; background: #02665e; color: #fff; font-size: 13px; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.dates[data-ready] .nights::before, .dates[data-ready] .nights::after { border-top: 2px solid #02665e; }
+
+.answer:not(:empty) { margin-top: 14px; }
+.rooms { min-width: 0; margin: 14px 0 0; padding: 0; border: 0; } .rooms > header { display: flex; min-height: 32px; align-items: center; justify-content: space-between; gap: 12px; } .rooms > header b { font-weight: 600; } .rooms > header button { display: inline-flex; min-height: 32px; align-items: center; gap: 5px; margin: 0; padding: 0; border: 0; background: none; color: #02665e; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; } .rooms header svg { width: 14px; height: 14px; }
+.rooms [role="radio"] { display: grid; width: 100%; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 12px; margin: 0; padding: 12px 8px; border: 0; border-top: 1px solid #e3ede9; background: none; color: #063f3a; font: inherit; text-align: left; cursor: pointer; transition: background .2s; } .rooms [role="radio"]:hover:not(:disabled) { background: #f4faf8; } .rooms [role="radio"]:focus-visible, .rooms header button:focus-visible { outline: 2px solid #02665e; outline-offset: -2px; }
+.rooms [aria-checked="true"] { border-color: transparent; border-radius: 10px; background: #e6f4ef !important; } .rooms [aria-checked="true"] + [role="radio"] { border-color: transparent; }
+.rooms i { display: grid; width: 22px; height: 22px; place-items: center; border: 2px solid #9ab7ac; border-radius: 50%; background: #fff; color: #fff; } .rooms i svg { width: 13px; height: 13px; stroke-width: 3; } .rooms [aria-checked="true"] i { border-color: #02665e; background: #02665e; }
+.rooms [role="radio"] > span { display: grid; min-width: 0; } .rooms [role="radio"] > span:last-child { text-align: right; font-variant-numeric: tabular-nums; } .rooms [role="radio"] b { overflow: hidden; font-size: 14.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; } .rooms small { overflow: hidden; color: #566b65; font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; } .rooms em { color: #8a4526; font-style: normal; font-weight: 600; } .rooms mark { background: none; color: #02665e; font-weight: 600; }
+.rooms :disabled { cursor: not-allowed; } .rooms :disabled :is(b, small) { color: #6f837d; } .rooms :disabled i { border-color: #d3dbd8; background: #f2f5f4; }
+
+.total { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 16px 0 0; padding-top: 14px; border-top: 1px solid #d3e4de; } .total > span { display: grid; min-width: 0; } .total b { font-weight: 600; } .total small { color: #566b65; font-size: 12.5px; } .total strong { font-size: 20px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.go.go { width: 100%; height: 48px; margin-top: 16px; border-radius: 10px; font-size: 15px; }
+.go.go:disabled { background: #dcebe7; color: #35675d; }
+.safe { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 11px 0 0; color: #566b65; font-size: 13px; } .safe svg { width: 15px; height: 15px; color: #02665e; }
+@media (max-width: 480px) { .card { padding: 18px 16px; } .price strong { font-size: 25px; } }
+@media (prefers-reduced-motion: reduce) { .card * { transition: none !important; } }

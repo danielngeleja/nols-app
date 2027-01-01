@@ -63,6 +63,7 @@ import { addDaysToDay, ageOn, dayOf, eatToday, ID_TYPES, idExpiring, isIsoCountr
 import { requestDisbursement } from "../services/payouts/ledger.js";
 import { livingRulesFor, rawLivingRulesFor } from "../lib/longStay/offerService.js";
 import { LEASE_VERSION } from "../lib/longStay/lease.js";
+import { furnishingReview, suppliedItems, tenantItems } from "../lib/longStay/furnishing.js";
 import { sampleLeaseText } from "../lib/longStay/leasePreview.js";
 import { adminRecordReferenceOrNull as recordRef } from "../lib/adminRecordReference.js";
 import { addonLineFor, addonLines, addonRoomLabel, MONTHLY_ON_SALE_WHERE, termsForLine } from "../lib/longStay/leaseBlock.js";
@@ -1565,7 +1566,10 @@ router.get("/properties/:id", asyncHandler(async (req: AuthedRequest, res: Respo
     };
   }
   res.setHeader("Cache-Control", "private, no-store");
-  return res.json({ rentalMode: property.rentalMode, terms, quote, units, landlord: await landlordGate(prisma, property.ownerId), ...longStayExtra, addon });
+  // The admin sees each home the way the lease will state it. An add-on covers only the rooms let by the month.
+  const letCodes = isAddon ? (addonLines(property.longStayListing) ?? []).map(line => line.roomCode) : undefined;
+  const furnishing = terms ? furnishingReview(property.roomsSpec, terms.furnished, letCodes, terms.residencyRules?.monthlyAmenities) : null;
+  return res.json({ rentalMode: property.rentalMode, terms, quote, units, furnishing, landlord: await landlordGate(prisma, property.ownerId), ...longStayExtra, addon });
 }) as RequestHandler);
 
 /**
@@ -1820,6 +1824,8 @@ router.get("/properties/:id/lease-preview", asyncHandler(async (req: AuthedReque
     homeTitle: property.title || "[This home]",
     homeArea: [property.district, property.regionName].filter(Boolean).join(", "),
     roomLet: addonRoom,
+    supplied: suppliedItems(property.roomsSpec, terms.furnished, line?.roomCode, terms.residencyRules?.monthlyAmenities),
+    brings: tenantItems(property.roomsSpec, terms.furnished, line?.roomCode, terms.residencyRules?.monthlyAmenities),
     today: todayInEat(),
   });
   res.setHeader("Cache-Control", "private, no-store");

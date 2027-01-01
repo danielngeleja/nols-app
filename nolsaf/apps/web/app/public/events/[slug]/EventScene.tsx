@@ -34,14 +34,16 @@ const along = (t: number) => [0, 1].map((i) => (1 - t) ** 2 * FROM[i] + 2 * t * 
 export default function EventScene({ kind, region, today, startsOn, endsOn }: { kind: EventKind; region: string | null; today: string; startsOn: string | null; endsOn: string | null }) {
   const sun = sunOf(today, startsOn, endsOn);
   const [x, y] = along(sun.at);
-  const close = TO[0] - x < 46;
+  // Near its day the clock takes the day's place, and its way ends at the clock.
+  const close = TO[0] - x < 64, mid = [0, 1].map((i) => FROM[i] + (BEND[i] - FROM[i]) * sun.at);
+  const ends = close && sun.state !== "ON" && sun.state !== "OVER";
   const inSun = sun.state === "ON" ? daysLeft(today, startsOn, endsOn) ?? "Now" : sun.days != null ? `${sun.days} ${sun.days === 1 ? "day" : "days"}` : null;
   const ending = runsOut(today, startsOn, endsOn), color = HEAT[ending?.heat ?? 0];
   const wide = (inSun?.length ?? 0) > 8 ? 84 : 66;
   return (
     <svg viewBox="0 0 460 262" preserveAspectRatio="xMaxYMax meet" aria-hidden focusable="false" data-kind={kind}>
-      <path className={css.arc} d={`M${FROM} Q${BEND} ${TO}`} fill="none" stroke="#7fbfb0" strokeWidth="1.5" strokeDasharray="2 6" strokeLinecap="round" />
-      {sun.state === "OVER" || sun.state === "ON" ? null : <g className={css.day}>{close ? null : <circle cx={TO[0]} cy={TO[1]} r="5" fill="#fff" stroke="#02665e" strokeWidth="2.5" />}<text x={close ? x + 34 : TO[0] + 12} y={(close ? y : TO[1]) + 5} fontSize="14" fontWeight="650" fill="#02665e">{startsOn ? shortDay(startsOn) : "Dates to come"}</text></g>}
+      <path className={css.arc} d={ends ? `M${FROM} Q${mid} ${[x, y]}` : `M${FROM} Q${BEND} ${TO}`} fill="none" stroke="#7fbfb0" strokeWidth="1.5" strokeDasharray="2 6" strokeLinecap="round" />
+      {sun.state === "OVER" || sun.state === "ON" ? null : <g className={css.day}>{close ? null : <circle cx={TO[0]} cy={TO[1]} r="5" fill="#fff" stroke="#02665e" strokeWidth="2.5" />}<text x={close ? x + 40 : TO[0] + 12} y={(close ? y : TO[1]) + 5} fontSize="14" fontWeight="650" fill="#02665e">{startsOn ? shortDay(startsOn) : "Dates to come"}</text></g>}
       {inSun || sun.state === "OVER" ? null : <circle className={css.day} cx="92" cy="166" r="30" fill="#7fe0c8" opacity=".7" />}
       <Ground {...landOf(region, kind)} sea={kind === "SAIL"} css={css} />
       <path className={css.road} pathLength={100} d={WAY[kind]} fill="none" stroke="#7fe0c8" strokeWidth="3" strokeLinecap="round" />
@@ -50,8 +52,8 @@ export default function EventScene({ kind, region, today, startsOn, endsOn }: { 
       {inSun ? <g className={css.sunX} style={{ "--dx": `${FROM[0] - x}px` } as CSSProperties}><g className={css.sunY} style={{ "--dy": `${FROM[1] - y}px` } as CSSProperties}>
         <circle className={css.glow} cx={x} cy={y} r="27" fill={color} />
         <g transform={`translate(${x} ${y})`}><Clock part={ending?.part ?? null} color={color} /></g>
-        <rect x={x - wide / 2} y={y + 24} width={wide} height="21" rx="4" fill={color} stroke="#fff" strokeWidth="1.5" />
-        <text x={x} y={y + 39.5} textAnchor="middle" fontSize="14" fontWeight="700" fill="#fff">{inSun}</text>
+        <rect x={x - wide / 2} y={y + 35} width={wide} height="21" rx="4" fill={color} stroke="#fff" strokeWidth="1.5" />
+        <text x={x} y={y + 50.5} textAnchor="middle" fontSize="14" fontWeight="700" fill="#fff">{inSun}</text>
       </g></g> : null}
     </svg>
   );

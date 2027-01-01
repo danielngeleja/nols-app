@@ -3,8 +3,16 @@ import { Router, Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "@nolsaf/prisma";
 import { requireAuth, requireRole, blockImpersonated, AuthedRequest } from "../middleware/auth";
-import { CONVERSATION_STATUS, MESSAGE_ROLE, OPEN_CONVERSATION_STATUSES, isAwaitingNotice } from "../lib/twiga/handoff";
+import { CONVERSATION_STATUS, HANDOFF_REASON, MESSAGE_ROLE, OPEN_CONVERSATION_STATUSES, isAwaitingNotice } from "../lib/twiga/handoff";
 import { markAgentRead, readReceipts } from "../lib/twiga/readReceipts";
+import { HOME_REQUEST_TITLE, homeKeysIn, linkPastedHomes, tellHomeAnswer } from "../lib/twiga/homeRequest";
+import { HOME_ENTITY, HOME_GIVEN, askInChat, chosenPartner, homeOnDesk, homePartners, homeTrips, readAsk, tellHomePartner } from "../lib/salesHomeRequests";
+import { mailHomePartner } from "../lib/salesHomeEmail";
+import { homeRequestRef } from "../lib/salesReference";
+import { partnerLabels } from "../lib/salesVisitRequests";
+import { notifyUser } from "../lib/notifications";
+import { auditOrThrow } from "../lib/audit";
+import { sanitizeText } from "../lib/sanitize";
 
 const router = Router();
 
@@ -207,6 +215,25 @@ router.get("/conversations", async (req: Request, res: Response) => {
       prisma.chatbotConversation.count({ where }),
     ]);
 
+    // What each home request asks for, so the list says it instead of Twiga's thank you.
+    const homes = conversations.filter((conv: any) => conv.handoffReason === HANDOFF_REASON.HOME_REQUEST).map((conv: any) => conv.id);
+    const homeRequests = new Map<number, string>();
+    // And which partner is looking, so nobody sends a second one.
+    const homeWith = new Map<number, { name: string; stage: string }>();
+    if (homes.length) {
+      const asked = await prisma.chatbotMessage.findMany({
+        where: { conversationId: { in: homes }, role: MESSAGE_ROLE.USER, content: { startsWith: HOME_REQUEST_TITLE } },
+        orderBy: { id: "asc" },
+        select: { id: true, conversationId: true, content: true },
+      });
+      for (const one of asked) homeRequests.set(one.conversationId, one.content);
+      try {
+        const last = new Map<number, number>(asked.map((one: { id: number; conversationId: number }) => [one.conversationId, one.id] as [number, number])), trips = await homeTrips(prisma, [...last.values()]);
+        const names = await partnerLabels(prisma, [...trips.values()].map((trip) => trip.partnerId));
+        for (const [chatId, messageId] of last) { const trip = trips.get(messageId); if (trip) homeWith.set(chatId, { name: names.get(trip.partnerId)?.name ?? "A partner", stage: trip.stage }); }
+      } catch (error: any) { console.warn("[home-request] who is looking was not read:", error?.message); }
+    }
+
     return res.json({
       success: true,
       conversations: conversations.map((conv: any) => ({
@@ -224,6 +251,8 @@ router.get("/conversations", async (req: Request, res: Response) => {
         status: conv.status,
         assignedToId: conv.assignedToId,
         handoffReason: conv.handoffReason,
+        homeRequest: homeRequests.get(conv.id) ?? null,
+        homeWith: homeWith.get(conv.id) ?? null,
         handoffAt: conv.handoffAt,
         resolvedAt: conv.resolvedAt,
         lastMessage: conv.messages[0]?.content || null,
@@ -279,9 +308,13 @@ router.get("/conversations/:id", async (req: Request, res: Response) => {
       ? await prisma.user.findUnique({ where: { id: conversation.followedUpBy }, select: { name: true } }).catch(() => null)
       : null;
 
+    // Who is looking, when they asked us to find a home. The chat still opens without it.
+    const home = await homeOnDesk(prisma, conversation.id).catch((error: any) => { console.warn("[home-request] who is looking was not read:", error?.message); return null; });
+
     return res.json({
       success: true,
       conversation: {
+        home,
         supportContext: await operatorSupportContext(prisma,conversation),
         agentLastReadAt,
         visitorLastReadAt,
@@ -400,12 +433,13 @@ router.post(
       // transaction on purpose: a receipt must never be able to fail a reply.
       void markAgentRead(id);
 
+      const content = await linkPastedHomes(parsed.data.content.trim());
       const [message] = await prisma.$transaction([
         prisma.chatbotMessage.create({
           data: {
             conversationId: id,
             role: MESSAGE_ROLE.AGENT,
-            content: parsed.data.content.trim(),
+            content,
             language: conversation.language,
             authorId: adminId,
           },
@@ -425,6 +459,8 @@ router.post(
           },
         }),
       ]);
+      void tellHomeAnswer(id, message.content);
+      if (homeKeysIn(message.content).length) void tellHomePartner(prisma, id, "shared");
 
       return res.json({
         success: true,
@@ -501,6 +537,7 @@ router.post("/conversations/:id/resolve", blockImpersonated as any, async (req: 
       },
       select: { id: true, status: true, resolvedAt: true },
     });
+    void tellHomePartner(prisma, id, "ended");
 
     return res.json({ success: true, conversation });
   } catch (error: any) {
@@ -532,6 +569,57 @@ router.post("/conversations/:id/reopen", blockImpersonated as any, async (req: R
   } catch (error: any) {
     console.error("Reopen conversation error:", error);
     return res.status(500).json({ error: "Failed to reopen conversation" });
+  }
+});
+
+/** The home request of an open chat, or why it cannot be given to anyone. */
+async function homeToGive(id: number | null) {
+  if (id === null) return "Invalid conversation id";
+  const [chat, asked] = await Promise.all([prisma.chatbotConversation.findUnique({ where: { id }, select: { userId: true, status: true } }), askInChat(prisma, id)]);
+  const ask = asked && readAsk(asked.content);
+  if (!chat || !asked || !ask) return "This visitor has not asked for a home.";
+  if (!chat.userId) return "They have no account yet, so nobody could answer them.";
+  if (chat.status === CONVERSATION_STATUS.RESOLVED) return "This chat is resolved.";
+  return { messageId: asked.id, ask };
+}
+
+// GET /api/admin/chatbot/conversations/:id/home-partners - who could look for this home, best first
+router.get("/conversations/:id/home-partners", async (req: Request, res: Response) => {
+  try {
+    const home = await homeToGive(conversationId(req));
+    if (typeof home === "string") return res.status(409).json({ error: home });
+    res.setHeader("Cache-Control", "no-store");
+    return res.json({ partners: await homePartners(prisma, home.ask) });
+  } catch (error: any) {
+    console.error("Home partners error:", error?.message || error);
+    return res.status(500).json({ error: "The partners could not be read. Please try again." });
+  }
+});
+
+const givenSchema = z.object({ partner: z.string().max(40), ask: z.string().trim().max(300).transform((text) => sanitizeText(text)).nullish() }).strict();
+
+/** POST /api/admin/chatbot/conversations/:id/home-partner - give the request to one Sales Partner. They see the request, never who asked. */
+router.post("/conversations/:id/home-partner", blockImpersonated as any, async (req: Request, res: Response) => {
+  try {
+    const id = conversationId(req), body = givenSchema.safeParse(req.body ?? {}), home = await homeToGive(id);
+    if (!body.success) return res.status(400).json({ error: "Choose a partner." });
+    if (typeof home === "string") return res.status(409).json({ error: home });
+    const partner = await chosenPartner(prisma, body.data.partner, home.ask);
+    if (!partner) return res.status(409).json({ error: "This partner cannot take it now. Choose another." });
+    const before = (await homeTrips(prisma, [home.messageId])).get(home.messageId);
+    if (before?.partnerId === partner.id && before.stage !== "NONE") return res.status(409).json({ error: `${partner.name} has it already.` });
+    await auditOrThrow(prisma, req as any, HOME_GIVEN, HOME_ENTITY, before ? { partnerId: before.partnerId, stage: before.stage } : null, { chatId: id, partnerId: partner.id, ask: body.data.ask || null }, home.messageId);
+    const path = `/sales/home-requests?open=${homeRequestRef(home.messageId)}`;
+    await notifyUser(partner.userId, "sales_home_request", { place: home.ask.near, actionPath: path });
+    void mailHomePartner(prisma, partner.userId, { title: `Find a home near ${home.ask.near}`, body: "A visitor is coming and has not found a home there. NoLSAF chose you to look. Open the request to see what they need, then offer a place or say that there is nothing there.", path });
+    if (before && before.partnerId !== partner.id && before.stage !== "NONE") {
+      const former = await prisma.salesPartnerProfile.findUnique({ where: { id: before.partnerId }, select: { userId: true } });
+      if (former) await notifyUser(former.userId, "sales_home_request_moved", { place: home.ask.near, actionPath: "/sales/home-requests" });
+    }
+    return res.json({ success: true, name: partner.name });
+  } catch (error: any) {
+    console.error("Give home request error:", error?.message || error);
+    return res.status(500).json({ error: "The request was not sent. Please try again." });
   }
 });
 

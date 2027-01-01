@@ -1,0 +1,19 @@
+.plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 45%), 1fr)); overflow: hidden; margin: 0; padding: 0; border: 2.5px solid #02665e; border-radius: 7px; background: #c6ddd5; gap: 2px; list-style: none; }
+.plan[data-pairs] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.plan > li { display: flex; min-width: 0; flex-direction: column; align-items: center; justify-content: flex-end; padding: 13px 8px 11px; background: #f6fbf9; text-align: center; }
+.plan svg { max-width: 100% !important; height: auto; margin-bottom: 7px; animation: down .5s calc(var(--i) * .09s) both ease-out; }
+.plan b { max-width: 100%; color: #063f3a; font-size: 13px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.plan li > span { color: #40564f; font-size: 12.5px; line-height: 1.35; }
+.plan li > span[data-own] { color: #2b7389; font-weight: 600; }
+.frame { fill: #fff; stroke: #02665e; stroke-width: 6; }
+.pillow { fill: #c8e7e4; }
+.cover { fill: #45aa99; }
+.fold { fill: #02665e; }
+.rail { fill: none; stroke: #45aa99; stroke-width: 5; stroke-linecap: round; }
+[data-own] .frame { fill: #f3f9fb; stroke: #2b7389; stroke-dasharray: 15 11; }
+[data-own] .pillow { fill: #cfe3ea; }
+[data-own] .cover { fill: #dcebf0; }
+[data-own] .fold { fill: #b4d3de; }
+[data-own] .rail { stroke: #8fbccb; }
+@keyframes down { from { opacity: 0; transform: translateY(-9px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .plan svg { animation: none; } }

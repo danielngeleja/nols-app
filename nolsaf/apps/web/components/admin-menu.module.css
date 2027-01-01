@@ -1,4 +1,4 @@
-/* The admin side menu, in the style of the top bar: flat green, plain icons, thin
+/* The admin and owner side menu, in the style of the top bar: flat green, plain icons, thin
    lines. Every row keeps its place when the menu goes from icons to names, so
    nothing jumps under the pointer. */
 .menu, .menu * { box-sizing: border-box; }
@@ -18,6 +18,7 @@
 
 .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; transition: opacity 0.2s 0.05s; }
 .count { flex: none; color: #ffb072; font-weight: 600; font-variant-numeric: tabular-nums; }
+.count[data-calm] { color: #a9cfc6; }
 .row > .turn { width: 13px; height: 13px; margin-right: -2px; color: #5f9489; transition: transform 0.25s, color 0.15s; }
 .row[aria-expanded="true"] > .turn { transform: rotate(90deg); color: #bdf3e3; }
 
@@ -35,6 +36,16 @@
 .sub [data-active] { color: #fff; font-weight: 600; }
 .sub [data-active]::before { width: 12px; height: 2px; background: #bdf3e3; }
 
+/* A page with pages of its own: its name opens it, the arrow only folds. */
+.fold { position: relative; }
+.fold > a { padding-right: 18px; }
+.fold > button { position: absolute; top: 2px; right: 0; display: grid; width: 18px; height: 23px; margin: 0; padding: 0; place-items: center; border: 0; border-radius: 6px; background: none; color: #7fb3a8; cursor: pointer; }
+.fold > button:hover { background: #0f5049; color: #fff; }
+.fold > button:focus-visible { outline: 2px solid #bdf3e3; outline-offset: -2px; }
+.fold > button svg { width: 13px; height: 13px; transition: transform 0.25s; }
+.fold > button[aria-expanded="true"] svg { transform: rotate(90deg); }
+.fold .sub > div { margin-left: 22px; }
+
 /* Icons only: names fade, waiting work becomes a dot on the icon. */
 .menu[data-slim] { overflow: hidden auto; scrollbar-width: none; }
 .menu[data-slim] .name, .menu[data-slim] .turn, .menu[data-slim] .title span { opacity: 0; }
@@ -49,5 +60,6 @@
   .menu { font-size: 13.5px; }
   .row { height: 40px; }
   .sub a { height: 36px; }
+  .fold > button { top: 0; width: 36px; height: 36px; }
 }
 @media (prefers-reduced-motion: reduce) { .menu * { animation: none !important; transition: none !important; } }

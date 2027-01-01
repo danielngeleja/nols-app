@@ -3,6 +3,7 @@ import {
   LongStayListingError,
   applyDiscount,
   discountForTerm,
+  furnishingInventoryRefusal,
   longStaySubmitRefusal,
   rentForTerm,
   longStayTypeRefusal,
@@ -15,6 +16,7 @@ import {
   writeRentalMode,
 } from "./listing.js";
 import { normalizeLongStayRates } from "./fees.js";
+import { addonLineFor, termsForLine } from "./leaseBlock.js";
 
 const TODAY = "2026-11-21";
 const terms = {
@@ -30,6 +32,25 @@ const terms = {
   residencyRules: { petsAllowed: false, maxOccupants: 4 },
   availableFrom: "2027-01-01",
 };
+
+describe("monthly furnishing inventory", () => {
+  const emptyBedroom = { name: "Bedroom 1", beds: { twin: 0, full: 0, queen: 0, king: 0 }, sleeps: 2 };
+  it("accepts an empty unfurnished or semi-furnished bedroom, but not a furnished one", () => {
+    const rooms = [{ bookingMode: "ENTIRE_UNIT", bedrooms: [emptyBedroom] }];
+    expect(furnishingInventoryRefusal(rooms, "UNFURNISHED")).toBeNull();
+    expect(furnishingInventoryRefusal(rooms, "SEMI")).toMatch(/at least one main item/);
+    expect(furnishingInventoryRefusal([{ ...rooms[0], otherAmenities: ["Refrigerator"] }], "SEMI")).toBeNull();
+    expect(furnishingInventoryRefusal([{ ...rooms[0], otherAmenities: ["Freestanding wardrobe"] }], "SEMI")).toBeNull();
+    expect(furnishingInventoryRefusal([{ ...rooms[0], otherAmenities: ["Microwave", "Curtains", "Mosquito nets"] }], "SEMI")).toMatch(/at least one main item/);
+    expect(furnishingInventoryRefusal([{ ...rooms[0], otherAmenities: ["Built-in wardrobes", "Sink and worktop"] }], "SEMI")).toMatch(/at least one main item/);
+    expect(furnishingInventoryRefusal(rooms, "FURNISHED")).toMatch(/supplied bed/);
+  });
+  it("rejects supplied beds and a contradictory bed amenity for an unfurnished home", () => {
+    expect(furnishingInventoryRefusal([{ beds: { queen: 1 } }], "UNFURNISHED")).toMatch(/cannot list supplied beds/);
+    expect(furnishingInventoryRefusal([{ bedrooms: [emptyBedroom], otherAmenities: ["Beds and mattresses"] }], "UNFURNISHED")).toMatch(/Remove 'Beds and mattresses'/);
+    expect(furnishingInventoryRefusal([{ bedrooms: [emptyBedroom], otherAmenities: ["Sofa set"] }], "UNFURNISHED")).toMatch(/fixed fittings only. Remove Sofa set/);
+  });
+});
 
 describe("public reservation status", () => {
   it.each(["ACCEPTED", "AWAITING_PAYMENT", "RESERVED", "MOVE_IN"])("shows %s as a reservation hold", (status) => {
@@ -83,7 +104,7 @@ function fakeDb(opts: { grant?: { pausedAt?: Date | null; pauseReason?: string |
     longStayAccessRequest: { findFirst: vi.fn(async () => (opts.pendingRequest ? { id: 1 } : null)) },
     tenancy: { findMany: vi.fn(async () => (opts.tenancies ?? []).map((status) => ({ status }))) },
     longStayListing: { upsert: vi.fn(), deleteMany: vi.fn(), findUnique: vi.fn(async () => opts.listing ?? null) },
-    property: { update: vi.fn(), findUnique: vi.fn(async () => ({ roomsSpec: opts.roomsSpec ?? [{ bookingMode: "ENTIRE_UNIT" }] })) },
+    property: { update: vi.fn(), findUnique: vi.fn(async () => ({ roomsSpec: opts.roomsSpec ?? [{ bookingMode: "ENTIRE_UNIT", beds: { queen: 1 }, otherAmenities: ["Sofa set"] }] })) },
     booking: { count: vi.fn(async () => opts.bookings ?? 0) },
   };
 }
@@ -94,6 +115,18 @@ describe("parseLongStayTerms", () => {
   it("accepts complete terms and removes duplicate methods", () => {
     const parsed = parseLongStayTerms({ ...terms, balanceMethods: ["BANK", "BANK"] }, TODAY);
     expect(parsed.balanceMethods).toEqual(["BANK"]);
+  });
+
+  it("accepts half a month's rent and an editable fixed TZS deposit", () => {
+    const half = parseLongStayTerms({ ...terms, monthlyRent: 800_000, securityDepositMonths: 0.5 }, TODAY);
+    expect(publicLongStayView(termsToRow(half), [], TODAY)?.depositAmount).toBe(400_000);
+    const oddRent = parseLongStayTerms({ ...terms, monthlyRent: 800_001, securityDepositMonths: 0.5 }, TODAY);
+    expect(publicLongStayView(termsToRow(oddRent), [], TODAY)?.depositAmount).toBe(400_001);
+    const custom = parseLongStayTerms({ ...terms, monthlyRent: 800_000, securityDepositMonths: 0, securityDepositAmount: 350_000 }, TODAY);
+    expect(publicLongStayView(termsToRow(custom), [], TODAY)).toMatchObject({ securityDepositAmount: 350_000, depositAmount: 350_000 });
+    expect(() => parseLongStayTerms({ ...terms, securityDepositMonths: 0.75 }, TODAY)).toThrow(LongStayListingError);
+    expect(() => parseLongStayTerms({ ...terms, securityDepositMonths: 1, securityDepositAmount: 350_000 }, TODAY)).toThrow(LongStayListingError);
+    expect(() => parseLongStayTerms({ ...terms, monthlyRent: 800_000, securityDepositMonths: 0, securityDepositAmount: 1_600_001 }, TODAY)).toThrow(LongStayListingError);
   });
 
   it("refuses unknown fields, bad terms and dates outside the window", () => {
@@ -119,10 +152,57 @@ describe("parseLongStayTerms", () => {
 });
 
 describe("validateRentalMode", () => {
+  it("uses the booked layout's occupancy and applies a lower shared limit", async () => {
+    const roomsSpec = [
+      { roomType: "Two-bedroom", code: "two", bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT", roomsCount: 5, monthlyRent: 1_000_000, bedrooms: [{ sleeps: 2 }, { sleeps: 2 }] },
+      { roomType: "Three-bedroom", code: "three", bookingMode: "ENTIRE_UNIT", unitStyle: "UNIT", roomsCount: 2, monthlyRent: 1_500_000, bedrooms: [{ sleeps: 2 }, { sleeps: 2 }, { sleeps: 2 }] },
+    ];
+    async function occupants(useBedroomCapacity: boolean, maxOccupants: number) {
+      const change = await validateRentalMode(fakeDb(), {
+        ...base, roomsSpec,
+        terms: { ...terms, furnished: "UNFURNISHED", residencyRules: { petsAllowed: false, useBedroomCapacity, maxOccupants } },
+      });
+      const listing = { addonRooms: change.lines };
+      return roomsSpec.map(room => termsForLine(change.terms!, addonLineFor(listing, room.code)).residencyRules?.maxOccupants);
+    }
+    expect(await occupants(true, 1)).toEqual([4, 6]);
+    expect(await occupants(false, 5)).toEqual([4, 5]);
+  });
+
+  it("allows a manual limit for an older layout with no bedroom capacities", async () => {
+    const roomsSpec = [{ bookingMode: "ENTIRE_UNIT", bedrooms: [{ name: "Bedroom 1" }] }];
+    for (const useBedroomCapacity of [true, false]) {
+      const save = validateRentalMode(fakeDb(), {
+        ...base, roomsSpec,
+        terms: { ...terms, furnished: "UNFURNISHED", residencyRules: { petsAllowed: false, useBedroomCapacity, maxOccupants: 3 } },
+      });
+      if (useBedroomCapacity) await expect(save).rejects.toThrow(/set a manual occupancy limit/);
+      else await expect(save).resolves.toMatchObject({ terms: { residencyRules: { maxOccupants: 3 } } });
+    }
+  });
+
+  it("stores the bedroom total on a whole-home lease without unit lines", async () => {
+    const change = await validateRentalMode(fakeDb(), {
+      ...base,
+      roomsSpec: [{ bookingMode: "ENTIRE_UNIT", roomsCount: 1, bedrooms: [{ sleeps: 2 }, { sleeps: 3 }] }],
+      terms: { ...terms, furnished: "UNFURNISHED", residencyRules: { petsAllowed: false, useBedroomCapacity: true, maxOccupants: 1 } },
+    });
+    expect(change.lines).toEqual([]);
+    expect(change.terms?.residencyRules?.maxOccupants).toBe(5);
+  });
+
   it("lets a switched-on landlord list a home monthly", async () => {
     const change = await validateRentalMode(fakeDb(), base);
     expect(change.rentalMode).toBe("LONG_STAY");
     expect(change.terms?.monthlyRent).toBe(1_500_000);
+  });
+
+  it("saves an empty unfurnished bedroom and refuses a furnished claim for it", async () => {
+    const roomsSpec = [{ bookingMode: "ENTIRE_UNIT", bedrooms: [{ name: "Bedroom 1", beds: { twin: 0, full: 0, queen: 0, king: 0 }, sleeps: 2 }] }];
+    await expect(validateRentalMode(fakeDb(), { ...base, propertyId: null, roomsSpec, terms: { ...terms, furnished: "UNFURNISHED" } }))
+      .resolves.toMatchObject({ rentalMode: "LONG_STAY", terms: { furnished: "UNFURNISHED" } });
+    await expect(validateRentalMode(fakeDb(), { ...base, propertyId: null, roomsSpec }))
+      .rejects.toThrow(/supplied bed/);
   });
 
   it("lets a Sales Partner write monthly terms once the owner is on, or while their request waits (section 15)", async () => {
@@ -173,6 +253,8 @@ describe("longStaySubmitRefusal and type changes", () => {
   it("re-checks the switch, the type and the saved terms", async () => {
     const row = termsToRow(parseLongStayTerms(terms, TODAY));
     expect(await longStaySubmitRefusal(fakeDb({ listing: row }), property)).toBeNull();
+    // Supplied items taken off after the terms were saved are caught here.
+    expect(await longStaySubmitRefusal(fakeDb({ listing: row, roomsSpec: [{ bookingMode: "ENTIRE_UNIT", beds: { queen: 1 } }] }), property)).toMatch(/somewhere to sit/);
     expect(await longStaySubmitRefusal(fakeDb({ grant: null, listing: row }), property)).toMatch(/not switched on/);
     expect(await longStaySubmitRefusal(fakeDb({ listing: row }), { ...property, type: "LODGE" })).toMatch(/houses, apartments/);
     expect(await longStaySubmitRefusal(fakeDb(), property)).toMatch(/monthly rent and terms/);

@@ -4,25 +4,18 @@ import React from "react";
 import NextLink from "next/link";
 import { usePathname } from "next/navigation";
 
-const POLICY_ROOTS = new Set([
-  "/terms",
-  "/privacy",
-  "/cookies-policy",
-  "/verification-policy",
-  "/cancellation-policy",
-  "/driver-disbursement-policy",
-  "/property-owner-disbursement-policy",
-  "/disbursement-policy",
-]);
+/** The policies each workspace can open inside its own frame. Any other one opens on its public address. */
+const INSIDE: Record<string, readonly string[]> = {
+  "/admin": ["/terms", "/privacy", "/cookies-policy", "/verification-policy", "/cancellation-policy", "/driver-disbursement-policy", "/property-owner-disbursement-policy", "/disbursement-policy"],
+  "/owner": ["/terms", "/privacy", "/cookies-policy", "/verification-policy", "/cancellation-policy", "/driver-disbursement-policy", "/property-owner-disbursement-policy"],
+  "/driver": ["/terms", "/privacy", "/cookies-policy", "/verification-policy", "/cancellation-policy", "/driver-disbursement-policy"],
+};
 
-function getPolicyBasePath(pathname: string | null): "" | "/admin" | "/owner" {
-  if (!pathname) return "";
-  if (pathname.startsWith("/admin")) return "/admin";
-  if (pathname.startsWith("/owner")) return "/owner";
-  return "";
+function getPolicyBasePath(pathname: string | null): string {
+  return Object.keys(INSIDE).find((base) => pathname?.startsWith(`${base}/`)) ?? "";
 }
 
-function resolveHref(href: string, basePath: "" | "/admin" | "/owner") {
+function resolveHref(href: string, basePath: string) {
   if (!basePath) return href;
   if (!href.startsWith("/")) return href;
 
@@ -30,7 +23,7 @@ function resolveHref(href: string, basePath: "" | "/admin" | "/owner") {
   const path = match?.[1] ?? href;
   const suffix = match?.[2] ?? "";
 
-  if (!POLICY_ROOTS.has(path)) return href;
+  if (!INSIDE[basePath].includes(path)) return href;
   if (href.startsWith(basePath + "/")) return href;
 
   return `${basePath}${path}${suffix}`;

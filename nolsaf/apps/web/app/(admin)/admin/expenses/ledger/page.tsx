@@ -70,6 +70,7 @@ const CATEGORY_DOT: Record<string, string> = {
   HOSTING: "#34d399",
   STAFF: "#5eead4",
   MARKETING: "#f0abfc",
+  COMMUNITY: "#86efac",
   OTHER: "#94a3b8",
 };
 

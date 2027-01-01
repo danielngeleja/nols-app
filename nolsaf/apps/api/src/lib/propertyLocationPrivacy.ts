@@ -45,3 +45,28 @@ export function approximateCoordinates(propertyId: number, latitude: number, lon
     longitude: Number((longitude + dLng).toFixed(4)),
   };
 }
+
+/**
+ * Property.services as the public may see it. Distances to three named places
+ * are enough to work out where a home stands, so for private homes they are
+ * rounded (half a kilometre, whole kilometres beyond 10) and the saved points
+ * are left out. Businesses with a public address keep theirs.
+ */
+export function publicServices(type: unknown, services: unknown): unknown {
+  if (services == null || hasPublicExactLocation(type)) return services ?? null;
+  let value: any = services;
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { return services; }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value) || !Array.isArray(value.nearbyFacilities)) return services;
+  return {
+    ...value,
+    nearbyFacilities: value.nearbyFacilities.map((place: any) => {
+      if (!place || typeof place !== "object") return place;
+      const { lat: _lat, lng: _lng, ...rest } = place;
+      const km = typeof rest.distanceKm === "string" ? Number.parseFloat(rest.distanceKm) : rest.distanceKm;
+      if (typeof km !== "number" || !Number.isFinite(km)) return { ...rest, distanceKm: null };
+      return { ...rest, distanceKm: km > 10 ? Math.round(km) : Math.max(0.5, Math.round(km * 2) / 2) };
+    }),
+  };
+}

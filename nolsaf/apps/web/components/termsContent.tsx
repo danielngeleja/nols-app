@@ -1,9 +1,7 @@
-"use client";
-
 import Link from "@/components/PolicyLink";
 import { TermsSection } from "./Terms";
 
-export const TERMS_LAST_UPDATED = "8 October 2026";
+export const TERMS_LAST_UPDATED = "1 January 2027";
 
 export const TERMS_SECTIONS: TermsSection[] = [
   {
@@ -85,18 +83,17 @@ export const TERMS_SECTIONS: TermsSection[] = [
           clearly articulated at the point of sale.<br />
           b. Authorized Payment Methods; Only those payment methods expressly accepted by NoLSAF shall be utilized for transactions.
           Payment options include;<br />
-          i. Credit/Debit Cards; VISA cards and similar credit/debit cards.<br />
-          ii. Online Payment Platforms; PayPal and Stripe.<br />
-          iii. Local Payment Methods; Such as M-Pesa, AzamPay, Mixx by Yas, Airtel Money, and HaloPesa. Users should select the method that
+          i. Cards: Visa and Mastercard.<br />
+          ii. Mobile money: M-Pesa, Airtel Money, Mixx by Yas, HaloPesa and AzamPesa.<br />
+          iii. Banks: CRDB Bank and NMB Bank. Users should select the method that
           best accommodates their needs and ensure that they possess the requisite means to complete the transaction.<br />
           1.3.3 Payout<br />
           All payments made by Users shall be directed to NoLSAF accounts. Subsequently, NoLSAF shall disburse the appropriate amounts to
-          the respective Owners and Drivers in accordance with established agreements and payout schedules (this is according to
+          the respective Owners and Drivers in accordance with established agreements and payout schedules (this is according to{" "}
           <Link href="/disbursement-policy" className="text-blue-600 hover:text-blue-800 underline">Disbursement Policy</Link>). This ensures that both the Owners and Drivers receive timely compensation for their services while
           maintaining financial transparency.<br />
-          1.3.4 Cash Payment options, NoLSAF agrees to process only digital payments, except in instances where individuals submit a
-          non-refundable deposit at the time of booking to secure their reservation. In such cases, the individual shall have the option
-          to complete the remaining payment either through digital methods or by submitting cash upon check-in.<br />
+          1.3.4 Cash Payments, NoLSAF accepts digital payments only. The one exception is a Group Stay: after the deposit is paid
+          digitally, the remaining balance may be paid digitally or in cash at check-in.<br />
           1.3.5 Booking Validity period, a booking shall remain valid for a period of 24 hours from the time of reservation if only a
           non-refundable deposit is paid. If the remaining balance is not settled within this timeframe, the booking may be subject to
           cancellation, and the property may become available for other Users.<br />
@@ -164,7 +161,7 @@ export const TERMS_SECTIONS: TermsSection[] = [
 
         <p>
           <strong>1.6 Cancellations and Refunds</strong><br />
-          Cancellation terms vary based on the service booked, and Users are encouraged to review the specific <Link href="/cancellation-policy" className="text-blue-600 hover:text-blue-800 underline">Cancellation Policy</Link>
+          Cancellation terms vary based on the service booked, and Users are encouraged to review the specific <Link href="/cancellation-policy" className="text-blue-600 hover:text-blue-800 underline">Cancellation Policy</Link>{" "}
           provided at the time of booking. Each property and service may have its own set of guidelines regarding cancellations, which
           can include:<br />
           1.6.1 Free Cancellation Period, conditions under which Users may cancel their booking without incurring any fees, typically

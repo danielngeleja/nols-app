@@ -1,166 +1,108 @@
 "use client";
 
-import { Fragment, useMemo } from "react";
-import { ArrowRight, BedDouble, Check, Cigarette, CigaretteOff, Dog, FileText, Gauge, Lock, Minus, MoonStar, PawPrint, Plus, ShieldCheck, Tag, Users, Zap, ZapOff } from "lucide-react";
-import { AddPropertySection } from "./AddPropertySection";
-import { StepFooter } from "./StepFooter";
+import { useRef, type ReactNode } from "react";
+import { ArrowRight, Bath, BedDouble, Check, Cigarette, CigaretteOff, FileText, Gauge, Home, Minus, MoonStar, PawPrint, Plus, Tag, UserCheck, Users, UserX, X, Zap, ZapOff } from "lucide-react";
+import { leaseRulesPayload, livingRuleLines } from "@/components/longStay/LeasePreviewDialog";
 import { electricityEstimate, electricityHeadline, readElectricityRule, type ElectricityMode, type ElectricityRule } from "@/lib/electricityRule";
+import { AddPropertySection } from "./AddPropertySection";
+import { AskRow, Choices, Columns } from "./ServicesStep";
+import { StepFooter } from "./StepFooter";
+import row from "./ServicesStep.module.css";
+import css from "./TotalsStep.module.css";
 
-/**
- * Nightly stays: who pays for electricity. Many apartments let even a 5-night
- * guest buy their own LUKU tokens; the guest must know before paying.
- */
-function ElectricityQuestion({ rule, onChange }: { rule: ElectricityRule; onChange: (next: ElectricityRule) => void }) {
-  const set = (patch: Partial<ElectricityRule>) => onChange({ ...rule, ...patch });
-  const options: Array<{ mode: ElectricityMode; label: string; hint: string; Icon: typeof Zap }> = [
-    { mode: "INCLUDED", label: "Included", hint: "In the nightly price", Icon: Zap },
-    { mode: "LIMITED", label: "Up to a limit", hint: "Free units, then top up", Icon: Gauge },
-    { mode: "GUEST_PAYS", label: "Guest buys LUKU", hint: "Guest pays all power", Icon: ZapOff },
-  ];
-  const units = rule.freeUnitsPerDay ?? 0;
-  const stepUnits = (delta: number) => set({ freeUnitsPerDay: Math.min(1000, Math.max(1, (units || 0) + delta)) });
-  const num = (v: string) => { const n = Math.round(Number(v.replace(/[^\d]/g, ""))); return Number.isFinite(n) && n > 0 ? n : null; };
-  const paying = rule.mode !== "INCLUDED";
-  const estimate = electricityEstimate(rule);
-  const stepper = "grid h-9 w-9 cursor-pointer place-items-center rounded-md border-0 bg-white/[0.06] p-0 text-white/70 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-30";
-  const chip = (on: boolean) => `h-7 cursor-pointer rounded-md border-0 px-2.5 text-[12px] font-semibold tabular-nums transition ${on ? "bg-teal-400/20 text-teal-200" : "bg-white/[0.05] text-white/55 hover:bg-white/10 hover:text-white/85"}`;
+type Icon = typeof Zap;
+type NumSetter = (v: number | "") => void;
+const digits = (text: string, most = 4) => text.replace(/[^0-9]/g, "").slice(0, most);
 
+/** Less, the number, more. The number can also be typed. */
+function Counter({ id, label, value, min = 0, max = 9999, unit, onChange }: { id: string; label: string; value: number | ""; min?: number; max?: number; unit?: string; onChange: NumSetter }) {
+  const now = Number(value) || 0;
   return (
-    <div className="ap-card-body ap-divided">
-      <div className={RULE_ROW.replace("first:border-t-0", "border-t-0 py-0")}>
-        <RuleLabel Icon={Zap} label="Electricity during a stay" hint="Guests see it before booking and tick it before paying" />
+    <div className={css.counter} data-set={now > 0 || undefined}>
+      <button type="button" aria-label={`Fewer ${label}`} disabled={now <= min} onClick={() => onChange(Math.max(min, now - 1))}><Minus aria-hidden /></button>
+      <input id={id} data-field-focus="" type="text" inputMode="numeric" aria-label={`Number of ${label}`} value={value === "" ? "" : String(value)} placeholder="0"
+        onFocus={(e) => e.target.select()} onChange={(e) => { const raw = digits(e.target.value); onChange(raw === "" ? "" : Math.min(max, Number(raw))); }} />
+      {unit ? <span>{unit}</span> : null}
+      <button type="button" aria-label={`More ${label}`} disabled={now >= max} onClick={() => onChange(Math.min(max, now + 1))}><Plus aria-hidden /></button>
+    </div>
+  );
+}
 
-        <div className="min-w-0 space-y-3">
-          {/* The three answers, each saying what it means */}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Electricity during a stay">
-            {options.map((o) => {
-              const on = rule.mode === o.mode;
-              return (
-                <button
-                  key={o.mode}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => set({ mode: o.mode, ...(o.mode === "LIMITED" && !rule.freeUnitsPerDay ? { freeUnitsPerDay: 10 } : {}) })}
-                  className={`flex cursor-pointer items-center gap-3 rounded-lg border border-solid px-3 py-2.5 text-left transition ${on ? "border-teal-400/50 bg-teal-400/[0.08]" : "border-white/[0.08] bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.04]"}`}
-                >
-                  <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-md ${on ? "bg-teal-400/20 text-teal-200" : "bg-white/[0.06] text-white/50"}`}>
-                    <o.Icon className="h-4 w-4" aria-hidden />
-                  </span>
-                  <span className="min-w-0">
-                    <span className={`block text-[13px] font-semibold ${on ? "text-white" : "text-white/75"}`}>{o.label}</span>
-                    <span className="block truncate text-[11.5px] text-white/40">{o.hint}</span>
-                  </span>
-                  <span className={`ml-auto grid h-4 w-4 shrink-0 place-items-center rounded-full border border-solid ${on ? "border-teal-300 bg-teal-300" : "border-white/25"}`} aria-hidden>
-                    {on ? <Check className="h-2.5 w-2.5 text-[#0b2420]" /> : null}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+function Figure({ Icon, name, note, children }: { Icon: Icon; name: string; note: string; children: ReactNode }) {
+  return (
+    <div className={css.figure}>
+      <span className={css.round} aria-hidden><Icon /></span>
+      <div><h4>{name}</h4><div className={css.amount}>{children}</div><p>{note}</p></div>
+    </div>
+  );
+}
 
-          {paying ? (
-            <div className="grid gap-3 rounded-lg bg-white/[0.03] p-3 sm:grid-cols-2">
-              {rule.mode === "LIMITED" ? (
-                <div>
-                  <span className="ap-stat-label mb-2 block">Free units a day</span>
-                  <div className="flex items-center gap-2">
-                    <button type="button" aria-label="Fewer units" disabled={units <= 1} onClick={() => stepUnits(-1)} className={stepper}><Minus className="h-3.5 w-3.5" /></button>
-                    <label className="relative flex-1">
-                      <span className="sr-only">Free units a day</span>
-                      <input
-                        value={units || ""}
-                        onChange={(e) => set({ freeUnitsPerDay: num(e.target.value) })}
-                        inputMode="numeric"
-                        placeholder="10"
-                        style={{ paddingRight: "5.25rem", paddingLeft: "0.75rem" }}
-                        className="ap-input text-[15px] font-semibold tabular-nums"
-                      />
-                      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[12px] text-white/40">units/day</span>
-                    </label>
-                    <button type="button" aria-label="More units" disabled={units >= 1000} onClick={() => stepUnits(1)} className={stepper}><Plus className="h-3.5 w-3.5" /></button>
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {[5, 10, 15, 20].map((n) => (
-                      <button key={n} type="button" onClick={() => set({ freeUnitsPerDay: n })} className={chip(units === n)}>{n}</button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
+const TIMES: string[] = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
 
-              <div className={rule.mode === "LIMITED" ? "" : "sm:col-span-2"}>
-                <span className="ap-stat-label mb-2 block">{rule.mode === "LIMITED" ? "Usual top-up a day" : "Usual cost a day"} <span className="ap-label-opt">optional</span></span>
-                <label className="relative block">
-                  <span className="sr-only">Usual cost a day in Tanzanian shillings</span>
-                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[12px] font-semibold text-white/40">TSh</span>
-                  <input
-                    value={rule.perDayTzs ? rule.perDayTzs.toLocaleString("en-US") : ""}
-                    onChange={(e) => set({ perDayTzs: num(e.target.value) })}
-                    inputMode="numeric"
-                    placeholder="3,000"
-                    // Inline so the .ap-input padding cannot override it and hide the text under "TSh".
-                    style={{ paddingLeft: "3.25rem" }}
-                    className="ap-input text-[15px] font-semibold tabular-nums"
-                  />
-                </label>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {[2000, 3000, 5000, 10000].map((n) => (
-                    <button key={n} type="button" onClick={() => set({ perDayTzs: rule.perDayTzs === n ? null : n })} className={chip(rule.perDayTzs === n)}>{n.toLocaleString("en-US")}</button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ) : null}
+/** From one time to another, as one joined box */
+function TimeRange({ name, from, to, onFrom, onTo }: { name: string; from: string; to: string; onFrom: (v: string) => void; onTo: (v: string) => void }) {
+  const pick = (value: string, empty: string, onChange: (v: string) => void) => (
+    <select data-field-focus="" aria-label={`${name}, ${empty.toLowerCase()}`} data-set={value || undefined} value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">{empty}</option>
+      {(value && !TIMES.includes(value) ? [...TIMES, value].sort() : TIMES).map((time) => <option key={time} value={time}>{time}</option>)}
+    </select>
+  );
+  return <div className={css.range}>{pick(from, "From", onFrom)}<ArrowRight aria-hidden />{pick(to, "Until", onTo)}</div>;
+}
 
-          {/* Exactly what guests will see on the listing */}
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-white/35">Guests see</span>
-            <span className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-semibold ${paying ? "bg-amber-400/15 text-amber-200" : "bg-emerald-400/10 text-emerald-200"}`}>
-              {paying ? <ZapOff className="h-3.5 w-3.5" aria-hidden /> : <Zap className="h-3.5 w-3.5" aria-hidden />}
-              {electricityHeadline(rule)}{estimate ? ` · ${estimate.replace(/^About/, "about")}` : ""}
-            </span>
-            {paying ? <span className="text-[11.5px] text-white/40">and must tick it before paying</span> : null}
-          </div>
-        </div>
+/** The night from noon to noon, with the quiet part filled in */
+function NightBar({ from, to }: { from: string; to: string }) {
+  const at = (time: string) => { const [h, m] = time.split(":").map(Number); return (((h + (m || 0) / 60 + 12) % 24) / 24) * 100; };
+  const start = at(from), end = at(to);
+  const parts = start === end ? [] : start < end ? [[start, end]] : [[start, 100], [0, end]];
+  return (
+    <div className={css.night} aria-hidden>
+      <div>{parts.map(([a, b]) => <i key={a} style={{ left: `${a}%`, width: `${b - a}%` }} />)}</div>
+      <p><span>12:00</span><span>18:00</span><span>00:00</span><span>06:00</span><span>12:00</span></p>
+    </div>
+  );
+}
+
+/** Nightly stays: who pays for electricity, and what the guest is told before paying. */
+function Electricity({ rule, onChange }: { rule: ElectricityRule; onChange: (next: ElectricityRule) => void }) {
+  const set = (patch: Partial<ElectricityRule>) => onChange({ ...rule, ...patch });
+  const paying = rule.mode !== "INCLUDED", estimate = electricityEstimate(rule);
+  return (
+    <div className={row.split} data-line>
+      <div>
+        <AskRow name="Who pays for electricity">
+          <Choices<ElectricityMode> label="Who pays for electricity" value={rule.mode} onChange={(mode) => set({ mode, ...(mode === "LIMITED" && !rule.freeUnitsPerDay ? { freeUnitsPerDay: 10 } : {}) })}
+            options={[{ v: "INCLUDED", label: "In the price", Icon: Zap }, { v: "LIMITED", label: "Up to a limit", Icon: Gauge }, { v: "GUEST_PAYS", label: "Guest buys LUKU", Icon: ZapOff }]} />
+        </AskRow>
+        {paying ? <div className={css.extra} data-two={rule.mode === "LIMITED" || undefined}>
+        {rule.mode === "LIMITED" ? (
+          <AskRow name="Free units a day" note="Included in the price"><Counter id="free-units" label="free units" min={1} max={1000} value={rule.freeUnitsPerDay ?? ""} onChange={(v) => set({ freeUnitsPerDay: Number(v) || null })} /></AskRow>
+        ) : null}
+          <AskRow name={rule.mode === "LIMITED" ? "Usual top-up a day" : "Usual cost a day"} note="Optional">
+            <label className={css.money}><span>TZS</span><input data-field-focus="" inputMode="numeric" aria-label="Usual cost a day in shillings" placeholder="3,000" value={rule.perDayTzs ? rule.perDayTzs.toLocaleString("en-US") : ""} onChange={(e) => set({ perDayTzs: Number(digits(e.target.value, 7)) || null })} /></label>
+          </AskRow>
+        </div> : null}
+      </div>
+      <div className={css.told}>
+        <h4>Guests read</h4>
+        <p data-pays={paying || undefined}>{paying ? <ZapOff aria-hidden /> : <Zap aria-hidden />}<b>{electricityHeadline(rule)}</b></p>
+        {estimate ? <p><Tag aria-hidden />{estimate}</p> : null}
+        {paying ? <p><Check aria-hidden />They tick that they saw it before paying</p> : null}
       </div>
     </div>
   );
 }
 
-type NumSetter = (v: number | "") => void;
+/** What a good description says. Each ticks itself once the text mentions it. */
+const PROMPTS = [
+  { key: "where", label: "Where it is", test: /\b(located|location|near|close to|minutes?|km|walk|street|road|area|town|city|beach|centre|center)\b/i },
+  { key: "special", label: "What stands out", test: /\b(view|views|garden|pool|rooftop|terrace|balcony|quiet|spacious|modern|cosy|cozy|unique|special|best)\b/i },
+  { key: "nearby", label: "What is nearby", test: /\b(restaurant|shop|shops|mall|market|airport|bus|park|museum|attraction|attractions|hospital|pharmacy|school|nearby)\b/i },
+  { key: "suits", label: "Who it suits", test: /\b(famil(y|ies)|business|couples?|travell?ers?|groups?|students?|workers?|professionals?|kids|children)\b/i },
+] as const;
 
-/** Writing prompts that tick themselves when the description mentions them */
-const PROMPTS: { label: string; hint: string; test: RegExp }[] = [
-  { label: "Where it is", hint: "Area, street or landmark", test: /\b(located|location|near|close to|minutes?|km|walk|street|road|area|town|city|beach|centre|center)\b/i },
-  { label: "What stands out", hint: "The one thing guests remember", test: /\b(view|views|garden|pool|rooftop|terrace|balcony|quiet|spacious|modern|cosy|cozy|unique|special|best)\b/i },
-  { label: "What is nearby", hint: "Shops, food, sights, transport", test: /\b(restaurant|shop|shops|mall|market|airport|bus|park|museum|attraction|attractions|hospital|nearby)\b/i },
-  { label: "Who it suits", hint: "Families, business, couples", test: /\b(famil(y|ies)|business|couples?|travell?ers?|groups?|students?|guests?|kids|children)\b/i },
-];
-
-/** Check-in and check-out choices, every half hour. */
-const RULE_TIMES: string[] = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
-
-/** Long stay: the clauses every lease already carries, so owners do not repeat them. */
-const LEASE_BASICS = ["No subletting or nightly re-letting", "Visits with 24h notice", "Repairs split", "No changes without your OK", "Residential use only", "Respect for neighbours"];
-
-/** One living rule per row: label on the left, the answer on the right; stacked on phones. */
-const RULE_ROW = "grid items-center gap-x-6 gap-y-2.5 border-0 border-t border-solid border-white/[0.06] py-4 first:border-t-0 sm:grid-cols-[minmax(0,220px)_minmax(0,1fr)]";
-
-function RuleLabel({ Icon, label, hint, optional, htmlFor }: { Icon: typeof Users; label: string; hint: string; optional?: boolean; htmlFor?: string }) {
-  const Wrap = htmlFor ? "label" : "div";
-  return (
-    <Wrap {...(htmlFor ? { htmlFor } : {})} className="flex min-w-0 items-center gap-3">
-      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-teal-400/10 text-teal-300"><Icon className="h-4 w-4" aria-hidden /></span>
-      <span className="min-w-0">
-        <span className="flex items-center gap-2 text-[13.5px] font-semibold text-white/90">
-          {label}
-          {optional ? <span className="rounded bg-white/[0.06] px-1.5 py-px text-[10.5px] font-medium text-white/45">Optional</span> : null}
-        </span>
-        <span className="mt-0.5 block truncate text-[12px] text-white/45">{hint}</span>
-      </span>
-    </Wrap>
-  );
-}
+/** The clauses every lease already carries, so owners do not repeat them. */
+const LEASE_BASICS = ["No subletting or nightly letting", "Visits with 24 hours notice", "Repairs are shared out", "No changes without your OK", "Only for living in", "Respect for neighbours"];
 
 export function TotalsStep({
   isVisible,
@@ -171,6 +113,9 @@ export function TotalsStep({
   maxGuests,
   setMaxGuests,
   declaredInventoryGuests,
+  privateBathrooms = 0,
+  area = "",
+  nearby = [],
   desc,
   setDesc,
   acceptGroupBooking,
@@ -191,6 +136,11 @@ export function TotalsStep({
   maxGuests: number | "";
   setMaxGuests: NumSetter;
   declaredInventoryGuests: number | null;
+  /** Private bathrooms the saved rooms already declare */
+  privateBathrooms?: number;
+  /** "Mburahati, Ubungo", and the names of the saved nearby places: for the description starters */
+  area?: string;
+  nearby?: string[];
   desc: string;
   setDesc: (v: string) => void;
   acceptGroupBooking: boolean;
@@ -221,31 +171,39 @@ export function TotalsStep({
 }) {
   const baths = Number(totalBathrooms) || 0;
   const guests = declaredInventoryGuests ?? (Number(maxGuests) || 0);
-  const bedrooms = Number(totalBedrooms) || 0;
+  const people = monthly ? "tenants" : "guests";
+  const box = useRef<HTMLTextAreaElement>(null);
 
-  const descLength = desc.trim().length;
-  const descLevel = descLength >= 300 ? 3 : descLength >= 80 ? 2 : descLength > 0 ? 1 : 0;
-  const descWord = ["Not started", "Too short", "Good", "Great"][descLevel];
-  const prompts = useMemo(() => PROMPTS.map((p) => ({ ...p, done: p.test.test(desc) })), [desc]);
-
-  const rulesSet = [
-    houseRules.checkInFrom || houseRules.checkInTo,
-    houseRules.checkOutFrom || houseRules.checkOutTo,
-    houseRules.petsAllowed !== null,
-    houseRules.smokingNotAllowed !== null,
-    houseRules.other.trim(),
-  ].filter(Boolean).length;
+  // Starters use only what is already known; the rest is left open for the owner to finish.
+  const starters: Record<(typeof PROMPTS)[number]["key"], string> = {
+    where: area ? `Located in ${area}.` : "Located in ",
+    special: "It stands out for its ",
+    nearby: nearby.length ? `Nearby: ${new Intl.ListFormat("en-GB").format(nearby.slice(0, 3))}.` : "Nearby you will find ",
+    suits: "It suits ",
+  };
+  // An opened sentence that nobody has finished says nothing yet.
+  const open = Object.values(starters).find((text) => !text.endsWith(".") && desc.trimEnd().endsWith(text.trim()));
+  const said = open ? desc.trimEnd().slice(0, -open.trim().length) : desc;
+  const length = said.trim().length;
+  const level = length >= 300 ? 3 : length >= 80 ? 2 : length > 0 ? 1 : 0;
+  const levelWord = ["Not started", "Too short", "Good", "Great"][level];
+  const begin = (text: string) => {
+    const next = desc.trim() ? `${desc.trimEnd()} ${text}` : text;
+    setDesc(next);
+    requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(next.length, next.length); });
+  };
 
   const setRule = (patch: Record<string, unknown>) => setHouseRules((prev: any) => ({ ...prev, ...patch }));
+  const rulesSet = [houseRules.checkInFrom || houseRules.checkInTo, houseRules.checkOutFrom || houseRules.checkOutTo, houseRules.petsAllowed !== null, houseRules.smokingNotAllowed !== null, houseRules.other.trim()].filter(Boolean).length;
+  const living = [houseRules.smokingPolicy, houseRules.overnightGuests].filter(Boolean).length;
+  const nights = houseRules.overnightNights || 7;
+  const leaseLines = monthly ? livingRuleLines(leaseRulesPayload(houseRules)) : [];
 
   return (
     <AddPropertySection as="section" sectionRef={sectionRef} isVisible={isVisible} className="add-property-step-surface">
       {isVisible && (
         <div className="w-full">
           <div className="ap-step-ground">
-            {/* ---------------------------------------------------------------
-                1. Capacity, read at a glance
-               --------------------------------------------------------------- */}
             <section className="ap-card">
               <header className="ap-card-head">
                 <span className="ap-card-head-no">1</span>
@@ -253,132 +211,51 @@ export function TotalsStep({
                   <h3 className="ap-card-title">Capacity</h3>
                   <p className="ap-card-sub">What the whole property holds.</p>
                 </div>
-                {baths > 0 && guests > 0 ? (
-                  <span className="ap-card-tag">
-                    <Check className="h-3.5 w-3.5" aria-hidden />
-                    Set
-                  </span>
-                ) : (
-                  <span className="ap-card-tag is-todo">Required</span>
-                )}
+                {baths > 0 && guests > 0 ? <span className="ap-card-tag"><Check className="h-3.5 w-3.5" aria-hidden />Set</span> : <span className="ap-card-tag is-todo">{baths > 0 ? `Add the ${people}` : "Add the bathrooms"}</span>}
               </header>
-
-              <div className="ap-stats">
-                <div className="ap-stat">
-                  <span className="ap-stat-label">
-                    Bedrooms
-                    <span className="ap-stat-auto">
-                      <Lock className="h-2.5 w-2.5" aria-hidden /> Auto
-                    </span>
-                  </span>
-                  <span className="ap-stat-value" aria-label={`Total bedrooms ${bedrooms}`}>{bedrooms}</span>
-                  <span className="ap-stat-note">Counted from your saved room groups</span>
-                </div>
-
-                <div className="ap-stat">
-                  <label htmlFor="total-bathrooms" className="ap-stat-label">Bathrooms</label>
-                  <div className={`ap-stepper ap-stat-stepper${baths > 0 ? " is-set" : ""}`}>
-                    <button type="button" aria-label="One less bathroom" onClick={() => setTotalBathrooms(baths <= 1 ? 0 : baths - 1)} disabled={baths === 0} className="ap-step-btn">
-                      <Minus className="h-4 w-4" />
-                    </button>
-                    <input
-                      id="total-bathrooms"
-                      type="text"
-                      inputMode="numeric"
-                      value={totalBathrooms === "" ? "" : String(totalBathrooms)}
-                      onChange={(e) => {
-                        const raw = e.target.value.replace(/[^0-9]/g, "").slice(0, 4);
-                        setTotalBathrooms(raw === "" ? "" : Number(raw));
-                      }}
-                      onFocus={(e) => e.target.select()}
-                      placeholder="0"
-                    />
-                    <button type="button" aria-label="One more bathroom" onClick={() => setTotalBathrooms(baths + 1)} className="ap-step-btn is-plus">
-                      <Plus className="h-4 w-4" />
-                    </button>
-                  </div>
-                  <span className="ap-stat-note">Private and shared, across the property</span>
-                </div>
-
-                <div className="ap-stat">
-                  {declaredInventoryGuests !== null ? <span className="ap-stat-label">Max guests</span> : <label htmlFor="max-guests" className="ap-stat-label">Max guests</label>}
-                  {declaredInventoryGuests !== null ? <div className="ap-sum is-set"><Users className="h-4 w-4 text-teal-300" aria-hidden /><span id="max-guests" className="ap-sum-value">{declaredInventoryGuests}</span></div> : <div className={`ap-stepper ap-stat-stepper${guests > 0 ? " is-set" : ""}`}>
-                    <button type="button" aria-label="One guest less" onClick={() => setMaxGuests(Math.max(1, guests - 1))} disabled={guests <= 1} className="ap-step-btn">
-                      <Minus className="h-4 w-4" />
-                    </button>
-                    <input
-                      id="max-guests"
-                      type="text"
-                      inputMode="numeric"
-                      value={maxGuests === "" ? "" : String(maxGuests)}
-                      onChange={(e) => {
-                        const raw = e.target.value.replace(/[^0-9]/g, "").slice(0, 4);
-                        setMaxGuests(raw === "" ? "" : Number(raw));
-                      }}
-                      onFocus={(e) => e.target.select()}
-                      placeholder="1"
-                    />
-                    <button type="button" aria-label="One guest more" onClick={() => setMaxGuests(guests + 1)} className="ap-step-btn is-plus">
-                      <Plus className="h-4 w-4" />
-                    </button>
-                  </div>}
-                  <span className="ap-stat-note">{declaredInventoryGuests !== null ? "Total declared across the saved rooms. Edit room capacity to change this." : "Everyone who can sleep here at once"}</span>
-                </div>
+              <div className={css.figures}>
+                <Figure Icon={BedDouble} name="Bedrooms" note="Counted from your rooms"><b>{Number(totalBedrooms) || 0}</b></Figure>
+                <Figure Icon={Bath} name="Bathrooms" note={privateBathrooms > baths ? `${privateBathrooms} private in your rooms, plus any shared` : "Private and shared together"}>
+                  <Counter id="total-bathrooms" label="bathrooms" value={totalBathrooms} onChange={setTotalBathrooms} />
+                  {privateBathrooms > baths ? <button type="button" className={css.use} onClick={() => setTotalBathrooms(privateBathrooms)}>Use {privateBathrooms}</button> : null}
+                </Figure>
+                <Figure Icon={Users} name={monthly ? "Most people" : "Most guests"} note={declaredInventoryGuests !== null ? "Added up from your rooms" : "Everyone who can sleep here at once"}>
+                  {declaredInventoryGuests !== null ? <b>{declaredInventoryGuests}</b> : <Counter id="max-guests" label={people} min={1} value={maxGuests} onChange={setMaxGuests} />}
+                </Figure>
               </div>
             </section>
 
-            {/* ---------------------------------------------------------------
-                2. Description, with prompts that tick as you write
-               --------------------------------------------------------------- */}
             <section className="ap-card">
               <header className="ap-card-head">
                 <span className="ap-card-head-no">2</span>
                 <div className="ap-card-head-copy">
                   <h3 className="ap-card-title">Description</h3>
-                  <p className="ap-card-sub">The first thing guests read after the photos.</p>
+                  <p className="ap-card-sub">The first thing {people} read after the photos.</p>
                 </div>
-                <span className={`ap-card-tag${descLevel >= 2 ? "" : " is-todo"}`}>
-                  {descLevel >= 2 ? <Check className="h-3.5 w-3.5" aria-hidden /> : null}
-                  {descWord}
-                </span>
+                <span className={`ap-card-tag${level >= 2 ? "" : " is-todo"}`}>{level >= 2 ? <Check className="h-3.5 w-3.5" aria-hidden /> : null}{levelWord}</span>
               </header>
-
-              <div className="ap-split">
-                <div className="ap-split-main">
-                  <label htmlFor="property-description" className="sr-only">Property description</label>
-                  <textarea
-                    id="property-description"
-                    rows={7}
-                    className="ap-input ap-textarea"
-                    placeholder="e.g. A calm guest house five minutes from the beach, with a rooftop terrace and garden. Close to shops and the bus stand, ideal for families and business travellers."
-                    value={desc}
-                    onChange={(e) => setDesc(e.target.value)}
-                  />
-                  <div className="ap-desc-meter">
-                    <span className="ap-photo-meter" aria-hidden>
-                      {[1, 2, 3].map((n) => (
-                        <span key={n} className={descLevel >= n ? "is-done" : ""} />
-                      ))}
-                    </span>
-                    <span className="text-white/70">{descWord}</span>
-                    <span className="ml-auto font-mono tabular-nums text-white/50">{descLength} characters</span>
+              <div className={css.write}>
+                <div className={css.paper}>
+                  <textarea ref={box} id="property-description" data-field-focus="" aria-label="Property description" value={desc} onChange={(e) => setDesc(e.target.value)}
+                    placeholder={monthly ? "e.g. A quiet two bedroom home five minutes from the main road, with its own water tank and a guard at night. Close to shops and the bus stand." : "e.g. A calm guest house five minutes from the beach, with a rooftop terrace and garden. Close to shops and the bus stand."} />
+                  <div className={css.meter} data-level={level}>
+                    <span aria-hidden><i style={{ width: `${Math.min(100, (length / 300) * 100)}%` }} /></span>
+                    <b>{levelWord}</b>
+                    <small>{length < 80 ? `${80 - length} more letters` : length < 300 ? `${300 - length} more to make it great` : null}</small>
                   </div>
                 </div>
-
-                <aside className="ap-split-side">
-                  <span className="ap-label">A strong description covers</span>
-                  <ul className="ap-checklist is-stacked ap-prompts">
-                    {prompts.map((p) => (
-                      <li key={p.label} className={p.done ? "is-done" : ""}>
-                        <span className="ap-checklist-dot">{p.done ? <Check className="h-3 w-3" /> : null}</span>
-                        <span className="min-w-0">
-                          <span className="block">{p.label}</span>
-                          <span className="block text-[11px] font-normal text-white/40">{p.hint}</span>
-                        </span>
+                <ol className={css.stops} aria-label="A good description says">
+                  {PROMPTS.map((prompt) => {
+                    const done = prompt.test.test(said);
+                    return (
+                      <li key={prompt.key} data-done={done || undefined}>
+                        <span aria-hidden>{done ? <Check /> : null}</span>
+                        <b>{prompt.label}</b>
+                        {done ? <small>Said</small> : <button type="button" aria-label={`Write: ${prompt.label}`} onClick={() => begin(starters[prompt.key])}><Plus aria-hidden />Write it</button>}
                       </li>
-                    ))}
-                  </ul>
-                </aside>
+                    );
+                  })}
+                </ol>
               </div>
             </section>
 
@@ -388,241 +265,76 @@ export function TotalsStep({
                   <span className="ap-card-head-no">3</span>
                   <div className="ap-card-head-copy">
                     <h3 className="ap-card-title">Living rules</h3>
-                    <p className="ap-card-sub">What tenants ask first. Written into the lease.</p>
+                    <p className="ap-card-sub">Your answers go into the lease.</p>
                   </div>
-                  <span className={`ap-card-tag${houseRules.smokingPolicy || houseRules.overnightGuests ? "" : " is-todo"}`}>
-                    {[houseRules.smokingPolicy, houseRules.overnightGuests, houseRules.quietFrom || houseRules.quietTo].filter(Boolean).length} of 3 set
-                  </span>
+                  {living === 2 ? <span className="ap-card-tag"><Check className="h-3.5 w-3.5" aria-hidden />Set</span> : <span className="ap-card-tag is-todo">{2 - living} to answer</span>}
                 </header>
-                <div>
-                  {/* One rule per row: what it is on the left, the answer on the right */}
-                  <div className="px-4 sm:px-5" style={{ boxSizing: "border-box" }}>
-                    {([
-                      {
-                        key: "smoking", label: "Smoking", hint: "Inside the home and on balconies", Icon: CigaretteOff,
-                        value: houseRules.smokingPolicy || "",
-                        options: [["outside", "Outside only"], ["none", "Not at all"], ["allowed", "Allowed"]] as Array<[string, string]>,
-                        pick: (v: string) => setRule({ smokingPolicy: v, smokingNotAllowed: v !== "allowed" }),
-                      },
-                      {
-                        key: "guests", label: "Overnight visitors", hint: "Friends or family staying the night", Icon: Users,
-                        value: houseRules.overnightGuests || "",
-                        options: [["allowed", "Welcome"], ["limited", "Some nights"], ["none", "Not allowed"]] as Array<[string, string]>,
-                        pick: (v: string) => setRule({ overnightGuests: v }),
-                      },
-                    ]).map((row) => (
-                      <div key={row.key} className={RULE_ROW} style={{ boxSizing: "border-box" }}>
-                        <RuleLabel Icon={row.Icon} label={row.label} hint={row.hint} />
-                        <div className="min-w-0">
-                          <div className="flex w-full rounded-lg bg-white/[0.05] p-0.5" role="radiogroup" aria-label={row.label} style={{ boxSizing: "border-box" }}>
-                            {row.options.map(([v, l]) => (
-                              <button key={v} type="button" role="radio" aria-checked={row.value === v} onClick={() => row.pick(v)}
-                                className={`h-9 min-w-0 flex-1 cursor-pointer truncate rounded-md border-0 px-2 text-[13px] font-semibold transition-colors [font-family:inherit] ${row.value === v ? "bg-teal-500/90 text-white shadow-sm" : "bg-transparent text-white/55 hover:text-white/85"}`}>{l}</button>
-                            ))}
-                          </div>
-                          {row.key === "guests" && houseRules.overnightGuests === "limited" ? (
-                            <div className="mt-2 flex items-center justify-end gap-1.5 text-[12px] text-white/55">
-                              Up to
-                              <button type="button" aria-label="Fewer nights" disabled={(houseRules.overnightNights || 7) <= 1} onClick={() => setRule({ overnightNights: Math.max(1, (houseRules.overnightNights || 7) - 1) })} className="grid h-7 w-7 cursor-pointer place-items-center rounded-md border-0 bg-white/[0.06] p-0 text-white/70 hover:bg-white/10 disabled:opacity-30"><Minus className="h-3 w-3" /></button>
-                              <span className="w-6 text-center text-[13px] font-semibold tabular-nums text-white">{houseRules.overnightNights || 7}</span>
-                              <button type="button" aria-label="More nights" disabled={(houseRules.overnightNights || 7) >= 30} onClick={() => setRule({ overnightNights: Math.min(30, (houseRules.overnightNights || 7) + 1) })} className="grid h-7 w-7 cursor-pointer place-items-center rounded-md border-0 bg-white/[0.06] p-0 text-white/70 hover:bg-white/10 disabled:opacity-30"><Plus className="h-3 w-3" /></button>
-                              nights a month
-                            </div>
-                          ) : null}
+                <div className={row.rows}>
+                  <div className={row.split}>
+                    <div>
+                      <AskRow name="Smoking">
+                        <Choices label="Smoking" value={houseRules.smokingPolicy || ""} onChange={(v) => setRule({ smokingPolicy: v, smokingNotAllowed: v !== "allowed" })}
+                          options={[{ v: "outside", label: "Outside only", Icon: Home }, { v: "none", label: "Not at all", Icon: CigaretteOff, no: true }, { v: "allowed", label: "Allowed", Icon: Cigarette }]} />
+                      </AskRow>
+                      <AskRow name="Overnight visitors">
+                        <Choices label="Overnight visitors" value={houseRules.overnightGuests || ""} onChange={(v) => setRule({ overnightGuests: v })}
+                          options={[{ v: "allowed", label: "Welcome", Icon: UserCheck }, { v: "limited", label: "Some nights", Icon: MoonStar }, { v: "none", label: "Not allowed", Icon: UserX, no: true }]} />
+                        {houseRules.overnightGuests === "limited" ? <div className={css.nights}>Up to<Counter id="visitor-nights" label="nights" min={1} max={30} value={nights} onChange={(v) => setRule({ overnightNights: Number(v) || 1 })} />nights a month</div> : null}
+                      </AskRow>
+                      <AskRow name="Quiet hours" note="Optional">
+                        <div className={css.quiet}>
+                          <TimeRange name="Quiet hours" from={String(houseRules.quietFrom || "")} to={String(houseRules.quietTo || "")} onFrom={(quietFrom) => setRule({ quietFrom })} onTo={(quietTo) => setRule({ quietTo })} />
+                          {houseRules.quietFrom || houseRules.quietTo
+                            ? <button type="button" className={css.use} onClick={() => setRule({ quietFrom: "", quietTo: "" })}><X aria-hidden />Clear</button>
+                            : <button type="button" className={css.use} onClick={() => setRule({ quietFrom: "22:00", quietTo: "06:00" })}>22:00 to 06:00</button>}
                         </div>
-                      </div>
-                    ))}
-
-                    {/* Quiet hours */}
-                    <div className={RULE_ROW} style={{ boxSizing: "border-box" }}>
-                      <RuleLabel Icon={MoonStar} label="Quiet hours" hint="When noise should stop" optional />
-                      <div className="ap-range" style={{ width: "100%", height: 40, margin: 0, boxSizing: "border-box" }}>
-                        {([["from", "quietFrom", "From"], ["to", "quietTo", "Until"]] as const).map(([edge, field, ph], i) => {
-                          const current = String((houseRules as any)[field] || "");
-                          const options = current && !RULE_TIMES.includes(current) ? [...RULE_TIMES, current].sort() : RULE_TIMES;
-                          return <Fragment key={edge}>
-                            {i === 1 ? <span className="ap-range-sep" aria-hidden><ArrowRight className="h-3.5 w-3.5" /></span> : null}
-                            <label className="sr-only" htmlFor={`rule-${field}`}>Quiet hours {edge}</label>
-                            <select id={`rule-${field}`} value={current} onChange={(e) => setRule({ [field]: e.target.value })} className={current ? "is-set" : ""}>
-                              <option value="">{ph}</option>
-                              {options.map((t) => <option key={t} value={t}>{t}</option>)}
-                            </select>
-                          </Fragment>;
-                        })}
-                      </div>
+                        {houseRules.quietFrom && houseRules.quietTo ? <NightBar from={houseRules.quietFrom} to={houseRules.quietTo} /> : null}
+                      </AskRow>
+                      <AskRow name="Anything else" note="Optional">
+                        <input className={css.line} data-field-focus="" aria-label="Another rule, in your words" value={houseRules.other} maxLength={300} onChange={(e) => setRule({ other: e.target.value })} placeholder="e.g. The gate closes at 22:00" />
+                      </AskRow>
                     </div>
-
-                    {/* Anything else */}
-                    <div className={RULE_ROW} style={{ boxSizing: "border-box" }}>
-                      <RuleLabel Icon={Tag} label="Anything else" hint="One short rule, in your words" optional htmlFor="rule-other-monthly" />
-                      <input id="rule-other-monthly" value={houseRules.other} onChange={(e) => setRule({ other: e.target.value })} maxLength={300}
-                        className="block h-10 w-full rounded-lg border border-solid border-white/10 bg-white/[0.04] px-3 text-[13px] text-white outline-none placeholder:text-white/30 focus:border-teal-400/60 [font-family:inherit]"
-                        style={{ boxSizing: "border-box", margin: 0 }} placeholder="e.g. The gate closes at 22:00" />
+                    <div className={css.lease}>
+                      <div><h4><FileText aria-hidden />What goes in the lease</h4>{onPreviewLease ? <button type="button" className={css.use} onClick={onPreviewLease}>Read it all</button> : null}</div>
+                      <ul aria-live="polite">
+                        {leaseLines.length ? leaseLines.map((line) => <li key={line}><Check aria-hidden />{line}</li>) : <li data-empty>Your answers appear here.</li>}
+                      </ul>
+                      <h5>Already in every lease</h5>
+                      <ul className={css.basics}>{LEASE_BASICS.map((item) => <li key={item}><Check aria-hidden />{item}</li>)}</ul>
                     </div>
-                  </div>
-
-                  {/* What every lease already says, so the owner does not repeat it */}
-                  <div className="border-0 border-t border-solid border-white/[0.06] bg-white/[0.015] px-4 py-4 sm:px-5" style={{ boxSizing: "border-box" }}>
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <span className="flex items-center gap-2 text-[13px] font-semibold text-white/85"><ShieldCheck className="h-4 w-4 text-teal-300" />Already in every lease</span>
-                      {onPreviewLease ? (
-                        <button type="button" onClick={onPreviewLease} className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-teal-400/15 px-3 text-[12.5px] font-semibold text-teal-200 hover:bg-teal-400/25 [font-family:inherit]">
-                          <FileText className="h-3.5 w-3.5" />Read the lease
-                        </button>
-                      ) : null}
-                    </div>
-                    <ul className="m-0 mt-3 flex list-none flex-wrap gap-1.5 p-0">
-                      {LEASE_BASICS.map((item) => (
-                        <li key={item} className="inline-flex items-center gap-1.5 rounded-md border border-solid border-white/[0.07] bg-white/[0.03] px-2.5 py-1 text-[12px] text-white/60">
-                          <Check className="h-3 w-3 text-teal-300/80" aria-hidden />{item}
-                        </li>
-                      ))}
-                    </ul>
                   </div>
                 </div>
               </section>
-            ) : <>
-            {/* ---------------------------------------------------------------
-                3. House rules, one row each
-               --------------------------------------------------------------- */}
-            <section className="ap-card">
-              <header className="ap-card-head">
-                <span className="ap-card-head-no">3</span>
-                <div className="ap-card-head-copy">
-                  <h3 className="ap-card-title">House rules</h3>
-                  <p className="ap-card-sub">Shown to guests on the property page before they book.</p>
-                </div>
-                <span className={`ap-card-tag${rulesSet > 0 ? "" : " is-todo"}`}>
-                  {rulesSet > 0 ? (
-                    <>
-                      <Check className="h-3.5 w-3.5" aria-hidden />
-                      {rulesSet} of 5 set
-                    </>
-                  ) : (
-                    "Optional"
-                  )}
-                </span>
-              </header>
-
-              {/* Row one: four short rules side by side */}
-              <div className="ap-rules">
-                {[
-                  { key: "in", label: "Check-in", from: "checkInFrom", to: "checkInTo" },
-                  { key: "out", label: "Check-out", from: "checkOutFrom", to: "checkOutTo" },
-                ].map((row) => (
-                  <div key={row.key} className="ap-rule-cell">
-                    <span className="ap-stat-label">{row.label}</span>
-                    <div className="ap-range">
-                      {([["from", row.from], ["to", row.to]] as const).map(([edge, field], i) => {
-                        const current = String((houseRules as any)[field] || "");
-                        const options = current && !RULE_TIMES.includes(current) ? [...RULE_TIMES, current].sort() : RULE_TIMES;
-                        return <Fragment key={edge}>
-                          {i === 1 ? <span className="ap-range-sep" aria-hidden><ArrowRight className="h-3.5 w-3.5" /></span> : null}
-                          <label className="sr-only" htmlFor={`rule-${field}`}>{row.label} {edge}</label>
-                          <select
-                            id={`rule-${field}`}
-                            value={current}
-                            onChange={(e) => setRule({ [field]: e.target.value })}
-                            className={current ? "is-set" : ""}
-                          >
-                            <option value="">{edge === "from" ? "From" : "Until"}</option>
-                            {options.map((t) => <option key={t} value={t}>{t}</option>)}
-                          </select>
-                        </Fragment>;
-                      })}
-                    </div>
+            ) : (
+              <section className="ap-card">
+                <header className="ap-card-head">
+                  <span className="ap-card-head-no">3</span>
+                  <div className="ap-card-head-copy">
+                    <h3 className="ap-card-title">House rules</h3>
+                    <p className="ap-card-sub">Guests see them before they book.</p>
                   </div>
-                ))}
-
-                <div className="ap-rule-cell">
-                  <span className="ap-stat-label">Pets</span>
-                  <div className="ap-toggles is-compact is-seg" role="radiogroup" aria-label="Pets">
-                    {[
-                      { label: "Allowed", v: true, Icon: PawPrint },
-                      { label: "No pets", v: false, Icon: Dog },
-                    ].map((o) => (
-                      <button
-                        key={o.label}
-                        type="button"
-                        role="radio"
-                        aria-checked={houseRules.petsAllowed === o.v}
-                        onClick={() => setRule({ petsAllowed: o.v })}
-                        className={`ap-toggle${houseRules.petsAllowed === o.v ? " is-on" : ""}`}
-                      >
-                        <o.Icon className="h-4 w-4" />
-                        {o.label}
-                      </button>
-                    ))}
-                  </div>
+                  {rulesSet > 0 ? <span className="ap-card-tag"><Check className="h-3.5 w-3.5" aria-hidden />{rulesSet} of 5 set</span> : <span className="ap-card-tag is-todo">Optional</span>}
+                </header>
+                <div className={row.rows}>
+                  <Columns count={4}>
+                    <AskRow name="Check-in"><TimeRange name="Check-in" from={houseRules.checkInFrom} to={houseRules.checkInTo} onFrom={(checkInFrom) => setRule({ checkInFrom })} onTo={(checkInTo) => setRule({ checkInTo })} /></AskRow>
+                    <AskRow name="Check-out"><TimeRange name="Check-out" from={houseRules.checkOutFrom} to={houseRules.checkOutTo} onFrom={(checkOutFrom) => setRule({ checkOutFrom })} onTo={(checkOutTo) => setRule({ checkOutTo })} /></AskRow>
+                    <AskRow name="Pets">
+                      <Choices label="Pets" value={houseRules.petsAllowed === null ? "" : houseRules.petsAllowed ? "yes" : "no"} onChange={(v) => setRule({ petsAllowed: v === "yes" })} options={[{ v: "yes", label: "Allowed", Icon: PawPrint }, { v: "no", label: "No pets", Icon: X, no: true }]} />
+                      {houseRules.petsAllowed ? <input className={css.line} data-gap data-field-focus="" aria-label="Conditions for pets, optional" value={houseRules.petsNote} maxLength={200} onChange={(e) => setRule({ petsNote: e.target.value })} placeholder="e.g. Small pets only" /> : null}
+                    </AskRow>
+                    <AskRow name="Smoking">
+                      <Choices label="Smoking" value={houseRules.smokingNotAllowed === null ? "" : houseRules.smokingNotAllowed ? "no" : "yes"} onChange={(v) => setRule({ smokingNotAllowed: v === "no" })} options={[{ v: "yes", label: "Allowed", Icon: Cigarette }, { v: "no", label: "No", Icon: CigaretteOff, no: true }]} />
+                    </AskRow>
+                  </Columns>
+                  <Electricity rule={readElectricityRule(houseRules.electricity)} onChange={(electricity) => setRule({ electricity })} />
+                  <AskRow name="Other rules" note="Optional">
+                    <input className={css.line} data-field-focus="" aria-label="Other rules, in your words" value={houseRules.other} onChange={(e) => setRule({ other: e.target.value })} placeholder="e.g. Quiet hours after 22:00, no outside visitors" />
+                  </AskRow>
                 </div>
+              </section>
+            )}
 
-                <div className="ap-rule-cell">
-                  <span className="ap-stat-label">Smoking</span>
-                  <div className="ap-toggles is-compact is-seg" role="radiogroup" aria-label="Smoking">
-                    {[
-                      { label: "Allowed", notAllowed: false, Icon: Cigarette },
-                      { label: "No smoking", notAllowed: true, Icon: CigaretteOff },
-                    ].map((o) => (
-                      <button
-                        key={o.label}
-                        type="button"
-                        role="radio"
-                        aria-checked={houseRules.smokingNotAllowed === o.notAllowed}
-                        onClick={() => setRule({ smokingNotAllowed: o.notAllowed })}
-                        className={`ap-toggle${houseRules.smokingNotAllowed === o.notAllowed ? " is-on" : ""}`}
-                      >
-                        <o.Icon className="h-4 w-4" />
-                        {o.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Electricity: who pays during a stay. Guests see it before they book. */}
-              <ElectricityQuestion
-                rule={readElectricityRule(houseRules.electricity)}
-                onChange={(electricity) => setRule({ electricity })}
-              />
-
-              {/* Row two: the written parts */}
-              <div className="ap-card-body ap-divided">
-                <div className="flex flex-col gap-3 lg:flex-row">
-                  {houseRules.petsAllowed === true ? (
-                    <div className="lg:w-[calc(25%-0.5rem)] lg:flex-shrink-0">
-                      <label htmlFor="rule-pets-note" className="ap-stat-label mb-2">Pet conditions</label>
-                      <input
-                        id="rule-pets-note"
-                        type="text"
-                        value={houseRules.petsNote}
-                        onChange={(e) => setRule({ petsNote: e.target.value })}
-                        className="ap-input"
-                        placeholder="e.g. Small pets only"
-                      />
-                    </div>
-                  ) : null}
-                  <div className="min-w-0 flex-1">
-                    <label htmlFor="rule-other" className="ap-stat-label mb-2">
-                      Other rules <span className="ap-label-opt">optional</span>
-                    </label>
-                    <textarea
-                      id="rule-other"
-                      rows={2}
-                      value={houseRules.other}
-                      onChange={(e) => setRule({ other: e.target.value })}
-                      className="ap-input ap-textarea"
-                      placeholder="e.g. Quiet hours after 22:00, no outside visitors"
-                    />
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            </>}
-
-            {/* ---------------------------------------------------------------
-                4. Group bookings: one switch, and what it means once on
-               --------------------------------------------------------------- */}
             {monthly ? null : <section className="ap-card">
               <header className="ap-card-head">
                 <span className="ap-card-head-no">4</span>
@@ -660,14 +372,7 @@ export function TotalsStep({
         </div>
       )}
 
-      {isVisible && (
-        <StepFooter
-          onPrev={goToPreviousStep}
-          onNext={goToNextStep}
-          prevDisabled={currentStep <= 0}
-          nextDisabled={currentStep >= 6}
-        />
-      )}
+      {isVisible && <StepFooter onPrev={goToPreviousStep} onNext={goToNextStep} prevDisabled={currentStep <= 0} nextDisabled={currentStep >= 6} />}
     </AddPropertySection>
   );
 }

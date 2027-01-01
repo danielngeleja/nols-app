@@ -130,14 +130,14 @@ export const SETTLE_RULES: Record<string, Rule> = {
     field: "requestId",
     check: async (client, ids) => byStatus(
       await client.cancellationRequest.findMany({ where: { id: { in: ids } }, select: { id: true, status: true } }), ids,
-      (s) => (["APPROVED", "REFUND_PENDING", "REFUNDED", "REJECTED"].includes(s) ? `The cancellation was ${lower(s)}.` : null), "The cancellation no longer exists.",
+      (s) => (["APPROVED", "REFUND_PENDING", "REFUNDED", "REJECTED", "WITHDRAWN"].includes(s) ? `The cancellation was ${lower(s)}.` : null), "The cancellation no longer exists.",
     ),
   },
   cancellation_message: {
     field: "requestId",
     check: async (client, ids) => byStatus(
       await client.cancellationRequest.findMany({ where: { id: { in: ids } }, select: { id: true, status: true } }), ids,
-      (s) => (["REFUNDED", "REJECTED"].includes(s) ? `The cancellation is closed (${lower(s)}).` : null), "The cancellation no longer exists.",
+      (s) => (["REFUNDED", "REJECTED", "WITHDRAWN"].includes(s) ? `The cancellation is closed (${lower(s)}).` : null), "The cancellation no longer exists.",
     ),
   },
   tour_cancellation_submitted: {

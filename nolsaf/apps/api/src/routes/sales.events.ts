@@ -48,6 +48,9 @@ import { INSIGHT_DAYS, readEventInsights } from "../lib/salesEventInsights.js";
 import { ASK_ACTION, asksOf, eventDaysInWords, ownersNear, readEventNeeds } from "../lib/salesEventNeeds.js";
 import { partnerEvent, partnerNextSteps } from "../lib/salesEventPartner.js";
 import { readEventReport, reportFigures } from "../lib/salesEventReport.js";
+import { backersOf, givingFor } from "../lib/eventDeals.js";
+import { type HostRank, eventRooms, eventRoomsSold, onShow, programmeForGuests, programmeOnPage, programmesOn, rankJoined, ratedLow } from "../lib/eventProgrammeSell.js";
+import { buildPropertySlug } from "../lib/publicPropertyDto.js";
 import { signReportSealTicket } from "../lib/reportSealTicket.js";
 import { MAX_PROOF_BYTES, applicationFields, dropProof, isPhoto, looksLikeHotel, ownAnswers, ownContact, proofLink, readApplication, refusedWhy, saveProof } from "../lib/salesEventApplication.js";
 import { PLACES_WANTED, TARGET_ACTION, circleOf, goalsOf } from "../lib/salesEventPlacesWanted.js";
@@ -58,8 +61,8 @@ import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import { propertyRef, resolveAmong } from "../lib/salesReference.js";
 import { MAX_SHARER_RATE, NOLSAF_ITSELF, isOwnersPage, ownersPageOf, eventTablesMissing } from "../lib/salesEventCredit.js";
 import {
-  EVENT_KEY, type EventDates, EVENT_RADIUS, EVENT_SLUG, MAX_EVENT_DAYS, addDays, countStaysNear, defaultStayDates, eventEnded, eventFigures, eventState, sameEvent, eventStayCards, eventStayDrive, eventStayPeek, eventStayDates, eventTours,
-  freeEventSlug, isoDay, newEventKey, noFigures, onMap, recordEventStayOpen, ROAD_WITHIN_M, roadNear, roomsOpenOn, staysNearEvent, staysNearPlace, todayEat, type EventFigures, type EventStayRow,
+  EVENT_KEY, isProgramme, type EventDates, EVENT_RADIUS, EVENT_SLUG, MAX_EVENT_DAYS, addDays, countStaysNear, defaultStayDates, eventEnded, eventFigures, eventState, sameEvent, eventStayCards, eventStayDrive, eventStayPeek, eventStayDates, eventTours, MAX_EVENT_STAYS,
+  freeEventSlug, sameElsewhere, isoDay, newEventKey, noFigures, onMap, recordEventStayOpen, ROAD_WITHIN_M, roadNear, roomsOpenOn, staysNearEvent, staysNearPlace, todayEat, type EventFigures, type EventStayRow,
 } from "../lib/salesEvents.js";
 import {
   MAX_EVENT_PLACES, MAX_KEY_DAYS, countryNameOf, countryOpen, keyDays, openCountries, placeSlug, placeView, placesInWords, placesOf, pointInCountry, type EventPlace,
@@ -138,7 +141,8 @@ publicRouter.get("/", pageLimit, whenReady(false, async (req, res) => {
     const over = await db.salesEvent.findMany({ where: { status: "LIVE", endsOn: { lt: day(today), gte: day(addDays(today, -PAST_DAYS)) } }, orderBy: { endsOn: "desc" }, take: 500, select: { slug: true, story: true, updatedAt: true } });
     return res.json({ items: over, total: over.length });
   }
-  const events = await db.salesEvent.findMany({ where: { status: "LIVE", OR: [{ endsOn: null }, { endsOn: { gte: new Date(`${todayEat()}T00:00:00Z`) } }] }, orderBy: { startsOn: "asc" }, take: 500 });
+  const all = await db.salesEvent.findMany({ where: { status: "LIVE", OR: [{ endsOn: null }, { endsOn: { gte: new Date(`${todayEat()}T00:00:00Z`) } }] }, orderBy: { startsOn: "asc" }, take: 500 });
+  const programmes = await programmesOn(db, all), events = all.filter((e: any) => onShow(programmes.get(e.id)));
   const places = await placesOf(db, events.map((e: any) => e.id));
   events.sort(bySoonest);
   // The site's menu is read on every visit: the next few, in short, and kept a while.
@@ -147,13 +151,13 @@ publicRouter.get("/", pageLimit, whenReady(false, async (req, res) => {
     return res.json({
       items: events.slice(0, MENU_EVENTS).map((e: any) => {
         const { slug, name, startsOn, endsOn, expected, places: at } = eventView(e, places.get(e.id)!);
-        return { slug, name, startsOn, endsOn, expected, places: at.map(({ region, countryName }) => ({ region, countryName })) };
+        return { slug, name, startsOn, endsOn, expected, programme: isProgramme(e), places: at.map(({ region, countryName }) => ({ region, countryName })) };
       }),
       total: events.length,
     });
   }
   void countStaysNear(db, events.flatMap((e: any) => places.get(e.id)!));
-  return res.json({ items: events.map((e: any) => ({ ...eventView(e, places.get(e.id)!), stays: staysNearEvent(places.get(e.id)!), updatedAt: e.updatedAt })), total: events.length });
+  return res.json({ items: events.map((e: any) => ({ ...eventView(e, places.get(e.id)!), programme: programmes.get(e.id) ?? null, stays: isProgramme(e) ? null : staysNearEvent(places.get(e.id)!), updatedAt: e.updatedAt })), total: events.length });
 }));
 
 publicRouter.get("/:slug", pageLimit, whenReady(false, async (req, res) => {
@@ -166,19 +170,46 @@ publicRouter.get("/:slug", pageLimit, whenReady(false, async (req, res) => {
   const places = (await placesOf(db, [event.id])).get(event.id)!;
   const place = choosePlace(places, req.query.city);
   if (!ended) void countStaysNear(db, places);
+  const shown = await programmeOnPage(db, event);
   res.setHeader("Cache-Control", "no-store");
   return res.json({
     event: { ...eventView(event, places), ended },
     next: ended ? await nextOf(event) : null,
-    staysNear: ended || !place ? null : staysNearEvent([place]),
+    staysNear: ended || !place || shown ? null : staysNearEvent([place]),
     city: place?.slug ?? null,
     today: todayEat(),
     roomsOpenOn: roomsOpenOn(event),
-    dates: defaultStayDates(event, place),
+    dates: onShow(shown) ? defaultStayDates(event, place) : null,
     partner: shares ? { name: publicPartnerName(partner.user, partner.distributionNameStyle) } : null,
+    programme: shown ? programmeForGuests({ ...shown, backers: await backersOf(db, shown.programme, shown.sponsors) }, event) : null,
+    giving: await givingFor(db, event.id),
     tours: ended || !place ? [] : await eventTours(db, place, partner && hasLine(lines, "TOURS") ? partner.id : null),
   });
 }));
+
+/**
+ * An event of a programme lists only the places that joined it, all of them and not only the
+ * nearest forty, at every stage. No other hotel appears, also when every joined place is full.
+ */
+async function staysOf(event: any, place: EventPlace, dates: NonNullable<ReturnType<typeof eventStayDates>>) {
+  const programme = await programmeOnPage(db, event);
+  if (!programme) return { stays: (await eventStayCards(db, place, dates)).map(({ free: _free, ...s }) => s) };
+  const { stage, joined, settings } = programme, of = new Map<string, { joined: any; rank: HostRank }>();
+  const low = stage === "SELLING" ? await ratedLow(db, joined.map((j) => j.propertyId)) : new Set<number>();
+  // staysNearPlace gives only the joined places of a programme; here they are put in order.
+  const stays = await eventStayCards(db, place, dates, (rows) => {
+    // What an owner gives counts only while entries are sold; otherwise the nearest stands first.
+    const ranked = stage === "SELLING" ? rankJoined(rows, joined, settings.levels, low) : [...rows].sort((x, y) => x.km - y.km).map((row) => ({ row, rank: "HOST" as const }));
+    return ranked.slice(0, MAX_JOINED_STAYS).map(({ row, rank }) => {
+      of.set(buildPropertySlug(String(row.property.title || ""), String(row.property.nrmsBookingKey || "")), { rank, joined: joined.find((j) => j.propertyId === row.property.id) });
+      return row;
+    });
+  });
+  // The count of rooms is an extra: when it cannot be read the places are still listed, without it.
+  const sold = stays.length ? await eventRoomsSold(db, programme.programme.id).catch(() => null) : null;
+  return { stays: stays.map(({ free, ...s }) => { const at = of.get(s.slug); return { ...s, first: false, joined: true, rank: at?.rank ?? "HOST", rooms: sold && at?.joined?.rooms ? eventRooms(Number(at.joined.rooms), sold.get(at.joined.propertyId) ?? 0, free) : null }; }) };
+}
+const MAX_JOINED_STAYS = 200;
 
 publicRouter.get("/:slug/stays", staysLimit, whenReady(false, async (req, res) => {
   const event = await liveEvent(req.params.slug);
@@ -188,7 +219,7 @@ publicRouter.get("/:slug/stays", staysLimit, whenReady(false, async (req, res) =
   const dates = eventStayDates(event, place, req.query.checkIn, req.query.checkOut);
   if (!dates) return res.status(400).json({ error: "Choose nights around the event" });
   res.setHeader("Cache-Control", "no-store");
-  return res.json({ checkIn: dates.checkIn, checkOut: dates.checkOut, nights: dates.nights, venue: place.latitude == null || place.longitude == null ? null : onMap(place), stays: await eventStayCards(db, place, dates) });
+  return res.json({ checkIn: dates.checkIn, checkOut: dates.checkOut, nights: dates.nights, venue: place.latitude == null || place.longitude == null ? null : onMap(place), ...(await staysOf(event, place, dates)) });
 }));
 
 /** The partner whose link this is, when their links work and they sell stays. */
@@ -205,7 +236,7 @@ publicRouter.get("/:slug/owners", staysLimit, whenReady(false, async (req, res) 
   if (!event || !place || place.latitude == null || place.longitude == null) return res.status(404).json({ error: "Event not found" });
   res.setHeader("Cache-Control", "no-store");
   const sender = await senderOf(req.query.by);
-  return res.json({ event: eventView(event, places), city: place.slug, today: todayEat(), partner: sender ? { name: publicPartnerName(sender.user, sender.distributionNameStyle) } : null, venue: onMap(place), radiusKm: Number(place.radiusKm) || EVENT_RADIUS.default, ...(await circleOf(db, event.id, place)) });
+  return res.json({ event: eventView(event, places), programme: (await programmesOn(db, [event])).get(event.id) ?? null, city: place.slug, today: todayEat(), partner: sender ? { name: publicPartnerName(sender.user, sender.distributionNameStyle) } : null, venue: onMap(place), radiusKm: Number(place.radiusKm) || EVENT_RADIUS.default, ...(await circleOf(db, event.id, place)) });
 }));
 
 /** One stay of the page, in short: rooms free on these nights, photos, what it offers. */
@@ -330,7 +361,7 @@ partnerRouter.get("/events", whenReady(true, async (req: SalesAuthedRequest, res
     db.salesEvent.findMany({ where: { proposedByPartnerId: partnerId, OR: [{ status: { in: ["PROPOSED", "DRAFT", "DECLINED"] } }, { status: "LIVE", liveAt: { gte: new Date(Date.now() - NEW_PAGE_DAYS * 86_400_000) } }] }, orderBy: { createdAt: "desc" }, take: 10 }),
     referralSettings(db),
   ]);
-  const [figures, places, answers] = await Promise.all([eventFigures(db, events.map((e: any) => e.id), partnerId), placesOf(db, [...events, ...suggested].map((e: any) => e.id)), ownAnswers(db, suggested.map((e: any) => e.id))]);
+  const [programmes, figures, places, answers] = await Promise.all([programmesOn(db, events), eventFigures(db, events.map((e: any) => e.id), partnerId), placesOf(db, [...events, ...suggested].map((e: any) => e.id)), ownAnswers(db, suggested.map((e: any) => e.id))]);
   const code = partner?.distributionCode || "";
   const blocked = whyBlocked(partner, lines);
   const ended = (e: any) => Number(eventEnded(e));
@@ -340,7 +371,7 @@ partnerRouter.get("/events", whenReady(true, async (req: SalesAuthedRequest, res
     earning: lineEarns(settings, "STAYS"),
     today: todayEat(),
     events: events.sort((a: any, b: any) => ended(a) - ended(b) || bySoonest(a, b)).map((event: any) => ({
-      ...eventView(event, places.get(event.id)!), state: eventState(event),
+      ...eventView(event, places.get(event.id)!), state: eventState(event), programme: programmes.get(event.id) ?? null,
       url: `${publicOrigin()}/public/events/${event.slug}?by=${code}`,
       figures: figures.get(`${event.id}:${partnerId}`) ?? noFigures(),
     })),
@@ -373,7 +404,7 @@ partnerRouter.get("/events/:slug", staysLimit, whenReady(true, async (req: Sales
   res.setHeader("Cache-Control", "no-store");
   return res.json({
     blocked, earning: lineEarns(settings, "STAYS"), today: todayEat(), event: { ...eventView(event, all), state: eventState(event) }, url: `${link}?by=${code}`, ownersUrl: `${link}/owners?by=${code}`,
-    roomsOpenOn: roomsOpenOn(event), sharerRatePercent: event.sharerRatePercent == null ? null : Number(event.sharerRatePercent), figures: mine, ...work,
+    programme: (await programmesOn(db, [event])).get(event.id) ?? null, roomsOpenOn: roomsOpenOn(event), sharerRatePercent: event.sharerRatePercent == null ? null : Number(event.sharerRatePercent), figures: mine, ...work,
     next: blocked ? [] : partnerNextSteps({ ended, bookable, opened: mine.opened, viewed: mine.viewed, booked: mine.booked + mine.started, ...work }),
   });
 }));
@@ -565,8 +596,8 @@ const SHARES_EVENTS = { status: "ACTIVE", salesLines: { contains: "STAYS" } };
 adminRouter.get("/events", limitSalesAdminRead as any, whenReady(true, async (_req, res) => {
   const [all, settings] = await Promise.all([db.salesEvent.findMany({ orderBy: { startsOn: "desc" }, take: 500 }), referralSettings(db)]);
   const events = all.filter((e: any) => !KNOWN_ONLY.includes(e.status));
-  const [figures, places, names] = await Promise.all([
-    eventFigures(db, events.map((e: any) => e.id)),
+  const [programmes, figures, places, names] = await Promise.all([
+    programmesOn(db, events), eventFigures(db, events.map((e: any) => e.id)),
     placesOf(db, all.map((e: any) => e.id)),
     partnerNames([...new Set<number>(events.map((e: any) => e.proposedByPartnerId).filter(Boolean))]),
   ]);
@@ -579,7 +610,7 @@ adminRouter.get("/events", limitSalesAdminRead as any, whenReady(true, async (_r
     today: todayEat(), earning: lineEarns(settings, "STAYS"), maxSharerRate: MAX_SHARER_RATE, openCountries: openCountries(),
     events: events.map((event: any) => {
       const rows = of(event.id);
-      return adminView(event, places.get(event.id)!, { figures: addUp(rows), own: figures.get(ownKey(event.id)) ?? noFigures(), partners: rows.length, suggestedBy: names.get(event.proposedByPartnerId)?.name ?? null });
+      return adminView(event, places.get(event.id)!, { programme: programmes.get(event.id) ?? null, figures: addUp(rows), own: figures.get(ownKey(event.id)) ?? noFigures(), partners: rows.length, suggestedBy: names.get(event.proposedByPartnerId)?.name ?? null });
     }),
   });
 }));
@@ -668,7 +699,7 @@ adminRouter.get("/events/:key", limitSalesAdminRead as any, whenReady(true, asyn
   const signer = new Map<number, number>(signed.map((s: any) => [s.propertyId, s.salesPartnerId]));
   res.setHeader("Cache-Control", "no-store");
   return res.json({
-    event: adminView(event, places, { figures: addUp([...figures.values()]), own, partners: figures.size }), application,
+    event: adminView(event, places, { programme: (await programmesOn(db, [event])).get(event.id) ?? null, figures: addUp([...figures.values()]), own, partners: figures.size }), application,
     places: places.map((place, i) => ({
       slug: place.slug, viewed: placeFigures.get(String(place.id))?.viewed ?? 0, booked: placeFigures.get(String(place.id))?.booked ?? 0,
       stays: nearby[i].map((row) => ({ ...stayView(row), signedBy: names.get(signer.get(row.property.id) ?? 0)?.name ?? null })),
@@ -873,6 +904,8 @@ adminRouter.post("/events/:key/status", limitSalesAdminWrite as any, whenReady(t
     const problem = await noRoadTo(places);
     if (problem) return res.status(409).json({ error: problem });
   }
+  const twin = to === "LIVE" ? await sameElsewhere(db, event) : null;
+  if (twin) return res.status(409).json({ error: isProgramme(twin) ? `${twin.name} is already a programme on these days. Guests must find one page, not two.` : `${twin.name} already has a normal event page on these days. Take that page off first.` });
   const changed = await db.salesEvent.updateMany({
     where: { id: event.id, status: event.status },
     data: { status: to, decisionReason: to === "LIVE" ? null : reason, updatedById: req.user!.id, ...(to === "LIVE" && !event.liveAt ? { liveAt: new Date() } : {}) },
@@ -1015,6 +1048,7 @@ adminRouter.put("/events/:key/places/:place/stays/:ref", limitSalesAdminWrite as
   if (!body.success) return res.status(400).json({ error: "Choose first, hidden or normal" });
   const event = await byKey(req.params.key);
   if (!event) return res.status(404).json({ error: "Event not found" });
+  if (isProgramme(event)) return res.status(409).json({ error: "A programme shows every place that joined it. What an owner gives sets the order." });
   const place = (await placesOf(db, [event.id])).get(event.id)!.find((p) => p.slug === req.params.place);
   const near = place ? await staysNearPlace(db, place, { withHidden: true }) : [];
   const propertyId = resolveAmong("property", req.params.ref, near.map((row) => row.property.id));

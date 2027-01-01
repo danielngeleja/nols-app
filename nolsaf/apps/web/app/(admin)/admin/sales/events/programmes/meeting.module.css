@@ -1,0 +1,21 @@
+.sheet { border-top: 1px solid #dfebe7; }
+/* From the places to the money, one leading to the next. */
+.chain { display: flex; margin: 0; padding: 20px 20px 16px; list-style: none; } .chain li { display: flex; flex: 1 1 0; align-items: center; gap: 11px; min-width: 0; } .chain li:last-child { flex: 0 0 auto; }
+.chain li:not(:last-child)::after { flex: 1 1 14px; min-width: 14px; margin-right: 11px; border-top: 2px solid #8cc4b5; content: ""; }
+.chain i { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 50%; background: #dff2ec; color: #02665e; } .chain i svg { width: 18px; height: 18px; }
+.chain p { margin: 0; color: #566b65; font-size: 13px; line-height: 1.4; white-space: nowrap; } .chain b { display: block; color: #063f3a; font-size: 17px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.notes { margin: 0; padding: 0 20px 16px; color: #8a4526; font-size: 13px; }
+
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 40px; padding: 20px; border-top: 1px solid #dfebe7; } .two h2 { margin: 0; color: #063f3a; font-size: 15px; font-weight: 600; line-height: 1.4; }
+.areas { margin: 12px 0 0; padding: 0; list-style: none; } .areas li { position: relative; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 12px; padding-bottom: 16px; } .areas li:last-child { padding-bottom: 0; } .areas li:not(:last-child)::before { position: absolute; top: 32px; bottom: 2px; left: 14px; border-left: 2px solid #cfe3dc; content: ""; }
+.areas i { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #dff2ec; color: #02665e; } .areas i svg { width: 14px; height: 14px; } .areas p { display: flex; align-items: baseline; gap: 9px; margin: 0 0 6px; color: #566b65; font-size: 13px; } .areas b { overflow: hidden; color: #063f3a; font-size: 14.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; } .areas span { flex: none; } .areas strong { flex: none; margin-left: auto; color: #063f3a; font-size: 14.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.areas u { display: block; height: 6px; overflow: hidden; border-radius: 3px; background: #e6f0ec; text-decoration: none; } .areas s { display: block; height: 100%; border-radius: 3px; background: #02665e; }
+.more { margin: 14px 0 0 42px; padding: 0; border: 0; background: none; color: #02665e; font: inherit; font-weight: 600; cursor: pointer; } .more:hover { text-decoration: underline; } .more:focus-visible { outline: 2px solid #2b7389; outline-offset: 2px; }
+
+.letter header { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .letter > div { margin-top: 12px; padding: 14px 16px; border-radius: 8px; background: #eef8f5; } .letter > div p { margin: 0; color: #263f39; font-size: 14px; line-height: 1.55; } .letter > div p + p { margin-top: 7px; } .letter > div p[data-first] { color: #063f3a; font-size: 15px; font-weight: 600; } .letter > small { display: block; margin-top: 9px; color: #566b65; font-size: 13px; }
+
+@media (max-width: 1180px) { .chain { flex-wrap: wrap; gap: 16px 22px; } .chain li, .chain li:last-child { flex: 0 0 auto; } .chain li:not(:last-child)::after { flex: none; width: 22px; min-width: 0; margin: 0 0 0 11px; } }
+@media (max-width: 760px) {
+  .chain { display: grid; gap: 0; padding: 16px 16px 14px; } .chain li { position: relative; padding-bottom: 14px; } .chain li:last-child { padding-bottom: 0; } .chain li:not(:last-child)::after { position: absolute; top: 40px; bottom: 0; left: 19px; width: 0; margin: 0; border-top: 0; border-left: 2px solid #8cc4b5; }
+  .notes { padding: 0 16px 14px; } .two { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 16px; }
+}

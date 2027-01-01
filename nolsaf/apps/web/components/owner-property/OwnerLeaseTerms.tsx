@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { CalendarRange, Check, FileText, Wallet } from "lucide-react";
 import { longStayTermsFromServer, useLongStayQuote } from "@/app/(owner)/owner/properties/add/_components/LongStayTermsCard";
+import { longStayDepositAmount, longStayDepositLabel } from "@nolsaf/shared";
 
 type LeaseTerms = {
   monthlyRent: number;
@@ -11,6 +12,7 @@ type LeaseTerms = {
   maxTermMonths: number | null;
   upfrontMonths: number;
   securityDepositMonths: number;
+  securityDepositAmount?: number | null;
   noticePeriodDays: number;
   utilities: Record<string, "INCLUDED" | "TENANT">;
   billEstimates?: Record<string, number | null> | null;
@@ -32,7 +34,7 @@ export default function OwnerLeaseTerms({ terms, furnishing }: { terms: LeaseTer
   const { quote, error, discount } = useLongStayQuote(draft, term);
   const money = (amount: number) => `${terms.currency === "TZS" ? "TSh" : terms.currency} ${amount.toLocaleString("en-US", { maximumFractionDigits: terms.currency === "TZS" ? 0 : 2 })}`;
   const upfront = Math.min(terms.upfrontMonths, term);
-  const deposit = quote ? quote.monthlyRent * terms.securityDepositMonths : 0;
+  const deposit = quote ? longStayDepositAmount(quote.monthlyRent, terms.securityDepositMonths, terms.securityDepositAmount) : 0;
   const dueAtMoveIn = quote ? quote.balanceDue + deposit : 0;
   const paymentMethods = (terms.balanceMethods ?? []).map((method) => paymentLabels[method]).filter(Boolean);
   const utilities = Object.entries(terms.utilities ?? {}).filter(([, status]) => status === "INCLUDED" || status === "TENANT");
@@ -57,7 +59,7 @@ export default function OwnerLeaseTerms({ terms, furnishing }: { terms: LeaseTer
             <div>
               <h3 className="m-0 flex items-center gap-2 text-sm font-semibold text-[#235b49]"><Wallet className="h-4 w-4" aria-hidden /> Payment breakdown</h3>
               <p className="m-0 mt-1 text-xs text-slate-600">
-                First {months(upfront)} paid upfront · {terms.securityDepositMonths > 0 ? `${months(terms.securityDepositMonths)} of rent as deposit` : "No deposit"}
+                First {months(upfront)} paid upfront · {deposit > 0 ? terms.securityDepositAmount != null ? `${money(deposit)} fixed deposit` : `${longStayDepositLabel(terms.securityDepositMonths)} of rent as deposit` : "No deposit"}
               </p>
             </div>
             {options.length > 1 && (
@@ -100,7 +102,7 @@ export default function OwnerLeaseTerms({ terms, furnishing }: { terms: LeaseTer
                     <PaymentRow label="Remaining upfront rent" value={money(quote.balanceDue)} />
                     <PaymentRow label="Security deposit" value={deposit > 0 ? money(deposit) : "None"} />
                   </dl>
-                  {deposit > 0 && <p className="m-0 mt-1.5 text-xs text-slate-500">{months(terms.securityDepositMonths)} of rent, held separately as a refundable deposit.</p>}
+                  {deposit > 0 && <p className="m-0 mt-1.5 text-xs text-slate-500">{terms.securityDepositAmount != null ? "Fixed amount" : `${longStayDepositLabel(terms.securityDepositMonths)} of rent`}, held separately as a refundable deposit.</p>}
                   {dueAtMoveIn > 0 && paymentMethods.length > 0 && <p className="m-0 mt-1 text-xs text-slate-500">{paymentMethods.join(" or ")}</p>}
                 </div>
               </div>

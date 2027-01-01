@@ -7,6 +7,8 @@ import { Prisma } from "@prisma/client";
 import { generate6, hashCode } from "../../lib/otp.js";
 import { decideRelease, formatEatDateTime, loadReleaseContext, payoutReleaseEnabled, verifiedPayoutAccounts } from "./release.js";
 import { loadPayoutSafeguards } from "./riskScoring.js";
+import { agreedAccount, type PayoutTargets, payoutTargets, readyByAccount } from "./route.js";
+import { payoutAccountRef, resolveAmong } from "../../lib/salesReference.js";
 import { openRecoveryTotal, recoveredFromClaim } from "./recovery.js";
 import { disbursementSendingEnabled } from "./senderSwitch.js";
 import { approveDisbursementAutomatically, requestDisbursement } from "./ledger.js";
@@ -56,6 +58,8 @@ export function amountWithdrawalFingerprint(input: {
   })).digest("hex");
 }
 
+type ReadyRow = { releaseId: number; invoiceId: number; bookingId: number; remaining: number; alreadyRecovered: number };
+
 export async function readyBalances(ownerId: number, now: Date) {
   const releases = await prisma.payoutRelease.findMany({
     where: { ownerId, status: "AVAILABLE" },
@@ -67,7 +71,7 @@ export async function readyBalances(ownerId: number, now: Date) {
     by: ["releaseId"], where: { releaseId: { in: releases.map((row) => row.id) }, cancelledAt: null }, _sum: { grossAmount: true },
   });
   const reservedByRelease = new Map<number, number>(reserved.map((row) => [row.releaseId, Number(row._sum.grossAmount ?? 0)]));
-  const balances: Array<{ releaseId: number; invoiceId: number; remaining: number; alreadyRecovered: number }> = [];
+  const balances: ReadyRow[] = [];
   for (const release of releases) {
     if (decideRelease(await loadReleaseContext(release, now)).next !== "AVAILABLE") continue;
     const invoice = await prisma.invoice.findUnique({
@@ -76,13 +80,13 @@ export async function readyBalances(ownerId: number, now: Date) {
     if (!invoice || invoice.ownerId !== ownerId || invoice.netPayable == null ||
       !["DRAFT", "REQUESTED", "VERIFIED", "APPROVED"].includes(invoice.status)) continue;
     const remaining = round2(Number(invoice.netPayable) - (reservedByRelease.get(release.id) ?? 0));
-    if (remaining > CENT) balances.push({ releaseId: release.id, invoiceId: release.sourceId, remaining, alreadyRecovered: await recoveredFromClaim(release.sourceId) });
+    if (remaining > CENT) balances.push({ releaseId: release.id, invoiceId: release.sourceId, bookingId: release.bookingId, remaining, alreadyRecovered: await recoveredFromClaim(release.sourceId) });
   }
   return balances;
 }
 
 export function allocateWithdrawal(
-  balances: Array<{ releaseId: number; invoiceId: number; remaining: number; alreadyRecovered: number }>,
+  balances: Array<Omit<ReadyRow, "bookingId">>,
   amount: number,
   openDebt: number,
 ): WithdrawalAllocationPlan[] {
@@ -104,22 +108,44 @@ export function allocateWithdrawal(
   return plan;
 }
 
-async function planWithdrawal(ownerId: number, amount: number, now: Date) {
-  const [balances, openDebt, allowance] = await Promise.all([
+const accountsOf = (targets: PayoutTargets) => [...(targets.usual ? [targets.usual] : []), ...[...targets.routes.values()].map((route) => route.account)];
+
+/** The account a withdrawal is for. An app that does not name one means the usual account, or the only one with money. */
+function chooseAccount(targets: PayoutTargets, ready: Map<number, ReadyRow[]>, balance: string | undefined) {
+  const accounts = accountsOf(targets), withMoney = accounts.filter((a) => ready.has(a.id));
+  if (balance !== undefined) return accounts.find((a) => a.id === resolveAmong("payout-account", balance, accounts.map((x) => x.id))) ?? null;
+  return withMoney.find((a) => a.id === targets.usual?.id) ?? withMoney[0] ?? targets.usual ?? accounts[0] ?? null;
+}
+
+async function planWithdrawal(ownerId: number, amount: number, now: Date, choose: (targets: PayoutTargets, ready: Map<number, ReadyRow[]>) => PayoutTargets["usual"]) {
+  const targets = await payoutTargets(ownerId, (await verifiedPayoutAccounts(ownerId))[0], now);
+  if (!accountsOf(targets).length) throw new WithdrawalError("NO_PAYOUT_ACCOUNT", "Add and verify a payout account first.");
+  const [all, openDebt, allowance] = await Promise.all([
     readyBalances(ownerId, now), openRecoveryTotal(ownerId), ownerWithdrawalAllowance(ownerId, now),
   ]);
   assertOwnerWithdrawalAmount(amount, allowance);
+  const ready = await readyByAccount(all, targets), account = choose(targets, ready);
+  if (!account) throw new WithdrawalError("CHANGED", "The payout account changed. Start again.");
+  const balances = ready.get(account.id) ?? [], others = [...ready].filter(([id]) => id !== account.id).flatMap(([, rows]) => rows);
   const grossAvailable = round2(balances.reduce((sum, row) => sum + row.remaining, 0));
   if (grossAvailable <= CENT) throw new WithdrawalError("NOTHING_AVAILABLE", "There is nothing ready to withdraw right now.");
-  if (amount > round2(grossAvailable - openDebt) + CENT) {
+  if (others.length && amount > grossAvailable + CENT) {
+    throw new WithdrawalError("CHANGED", `${formatTzsAmount(grossAvailable)} is ready for ${maskDestination(account.provider, account.accountNumber)}. Money for your other account is withdrawn on its own.`);
+  }
+  const elsewhere = round2(others.reduce((sum, row) => sum + row.remaining, 0));
+  if (amount > round2(grossAvailable + elsewhere - openDebt) + CENT) {
     throw new WithdrawalError("CHANGED", "This amount exceeds your ready balance after an earlier refund is recovered.");
   }
 
-  const plan = allocateWithdrawal(balances, amount, openDebt);
-  return { plan, openDebt, allowance, grossTotal: round2(amount + openDebt) };
+  // A debt is one debt, whatever account it came from: this balance pays it
+  // first, and what it cannot cover is kept back from the owner's other one.
+  const here = round2(Math.min(openDebt, grossAvailable - amount)), rest = round2(openDebt - here);
+  const plan = [...allocateWithdrawal(balances, amount, here), ...(rest > CENT ? allocateWithdrawal(others, 0, rest) : [])];
+  return { plan, account, openDebt, allowance, grossTotal: round2(amount + openDebt) };
 }
 
-export async function startAmountWithdrawal(ownerId: number, amount: number, now = new Date()) {
+/** `balance` names the account whose money is withdrawn (payoutAccountRef), when the owner has more than one. */
+export async function startAmountWithdrawal(ownerId: number, amount: number, now = new Date(), balance?: string) {
   if (!payoutReleaseEnabled()) throw new WithdrawalError("FEATURE_OFF", "Withdrawals are not available yet.", 404);
   if (!disbursementSendingEnabled()) throw new WithdrawalError("SENDING_PAUSED", "Withdrawals are temporarily paused.", 503);
   if (!Number.isSafeInteger(amount) || amount <= 0) {
@@ -150,9 +176,7 @@ export async function startAmountWithdrawal(ownerId: number, amount: number, now
     where: { userId: ownerId, planVersion: 2, usedAt: { not: null }, handoffStatus: { in: ["PENDING", "PROCESSING", "REVIEW_REQUIRED"] } },
   })) throw new WithdrawalError("CHANGED", "Your previous withdrawal is still being prepared. Try again once it is queued.");
 
-  const account = (await verifiedPayoutAccounts(ownerId))[0];
-  if (!account) throw new WithdrawalError("NO_PAYOUT_ACCOUNT", "Add and verify a payout account first.");
-  const { plan, openDebt, allowance, grossTotal } = await planWithdrawal(ownerId, amount, now);
+  const { plan, account, openDebt, allowance, grossTotal } = await planWithdrawal(ownerId, amount, now, (targets, ready) => chooseAccount(targets, ready, balance));
   const accountFingerprint = withdrawalAccountFingerprint(account);
   const reference = `wd_${randomBytes(18).toString("base64url")}`;
   const fingerprint = amountWithdrawalFingerprint({ ownerId, amount, plan, openDebt, accountFingerprint });
@@ -262,11 +286,10 @@ export async function confirmAmountWithdrawal(ownerId: number, challengeRef: str
   if (!validPlan(storedPlan) || !challenge.accountFingerprint || !challenge.payoutAccountId) {
     throw new WithdrawalError("CHANGED", "The withdrawal plan is incomplete. Start again.");
   }
-  const account = (await verifiedPayoutAccounts(ownerId)).find((row) => row.id === challenge.payoutAccountId);
-  if (!account || withdrawalAccountFingerprint(account) !== challenge.accountFingerprint) {
-    throw new WithdrawalError("CHANGED", "The payout account changed. Start again.");
-  }
-  const live = await planWithdrawal(ownerId, amount, now);
+  // Only an account that is a destination today, with the same number the owner confirmed.
+  const live = await planWithdrawal(ownerId, amount, now, (targets) =>
+    accountsOf(targets).find((row) => row.id === challenge.payoutAccountId && withdrawalAccountFingerprint(row) === challenge.accountFingerprint) ?? null);
+  const { account } = live, usual = (await verifiedPayoutAccounts(ownerId)).some((row) => row.id === account.id);
   const fingerprint = amountWithdrawalFingerprint({
     ownerId, amount, plan: live.plan, openDebt: live.openDebt, accountFingerprint: challenge.accountFingerprint,
   });
@@ -283,7 +306,7 @@ export async function confirmAmountWithdrawal(ownerId: number, challengeRef: str
     const liveAccount = await tx.payoutAccount.findUnique({ where: { id: account.id }, select: {
       id: true, userId: true, provider: true, accountNumber: true, destinationChangedAt: true, isActive: true, isVerified: true,
     } });
-    if (!liveAccount || liveAccount.userId !== ownerId || !liveAccount.isActive || !liveAccount.isVerified ||
+    if (!liveAccount || liveAccount.userId !== ownerId || (usual && !liveAccount.isActive) || !liveAccount.isVerified ||
       withdrawalAccountFingerprint(liveAccount) !== challenge.accountFingerprint) {
       throw new WithdrawalError("CHANGED", "The payout account changed. Start again.");
     }
@@ -439,7 +462,7 @@ export async function processAmountWithdrawalHandoffs(now = new Date(), limit = 
     });
     if (claimed.count !== 1) continue;
     try {
-      const account = (await verifiedPayoutAccounts(challenge.userId)).find((row) => row.id === challenge.payoutAccountId);
+      const account = (await verifiedPayoutAccounts(challenge.userId)).find((row) => row.id === challenge.payoutAccountId) ?? (await agreedAccount(challenge.userId, challenge.payoutAccountId));
       if (!account || !challenge.accountFingerprint || withdrawalAccountFingerprint(account) !== challenge.accountFingerprint) {
         throw new Error("The confirmed payout account changed or is no longer verified");
       }
@@ -508,8 +531,11 @@ export async function processAmountWithdrawalHandoffs(now = new Date(), limit = 
       } });
       if (review) {
         result.review++;
+        const owner = await prisma.user.findUnique({ where: { id: challenge.userId }, select: { fullName: true, name: true } }).catch(() => null);
         await notifyAdmins("owner_payout_withdrawal_review", {
-          challengeId: challenge.id, ownerId: challenge.userId, reason: String(error?.message ?? error).slice(0, 300),
+          challengeId: challenge.id, ownerId: challenge.userId, ownerName: owner?.fullName || owner?.name || null,
+          reason: String(error?.message ?? error).slice(0, 300),
+          href: "/admin/disbursements/owner-payouts",
         }).catch(() => {});
         await notifyOwner(challenge.userId, "owner_payout_withdrawal_review", { challengeId: challenge.id }).catch(() => {});
       } else result.retried++;
@@ -555,12 +581,14 @@ export async function resolveAmountWithdrawalHandoff(input: {
         where: { challengeId: challenge.id, cancelledAt: null }, data: { cancelledAt: now },
       });
     }
-    await tx.payoutWithdrawalChallenge.update({ where: { id: challenge.id }, data: {
+    // Claimed on the state that was reviewed, so two admins deciding at once cannot both win.
+    const taken = await tx.payoutWithdrawalChallenge.updateMany({ where: { id: challenge.id, handoffStatus: "REVIEW_REQUIRED" }, data: {
       handoffStatus: input.action === "RETRY" ? "PENDING" : "CANCELLED",
       handoffAttempts: input.action === "RETRY" ? 0 : undefined,
       handoffLeaseUntil: null,
       handoffNextAttemptAt: input.action === "RETRY" ? now : null,
     } });
+    if (taken.count !== 1) throw new WithdrawalError("CHANGED", "Another admin already dealt with this withdrawal.");
     await tx.auditLog.create({ data: {
       actorId: input.adminId, actorRole: "ADMIN", action: `OWNER_AMOUNT_WITHDRAWAL_HANDOFF_${input.action}`,
       entity: "PayoutWithdrawalChallenge", entityId: challenge.id,

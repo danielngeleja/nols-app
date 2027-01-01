@@ -1,0 +1,13 @@
+/* Stops on one line: across on a computer, down on a phone. */
+.road { position: relative; display: grid; grid-template-columns: repeat(var(--stops), minmax(0, 1fr)); margin: 0; padding: 14px 20px 16px; list-style: none; }
+.road li { --ink: #6f837d; --edge: #cfe2dc; --fill: #fff; position: relative; min-width: 0; padding: 0 5px; color: #566b65; font-size: 12px; line-height: 1.35; text-align: center; }
+.road li + li::before { position: absolute; top: 17px; right: calc(50% + 18px); left: calc(-50% + 18px); height: 2px; background: #dfebe7; content: ""; } .road li[data-done] + li:not([data-tone=""])::before { background: #7fbfae; }
+.road i { display: grid; width: 36px; height: 36px; place-items: center; margin: 0 auto 6px; border: 2px solid var(--edge); border-radius: 50%; background: var(--fill); color: var(--ink); } .road i svg { width: 17px; height: 17px; }
+.road b { display: block; color: var(--ink); font-size: 14px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; } .road span { display: block; overflow-wrap: anywhere; }
+.road li[data-tone="good"] { --ink: #02665e; --edge: #2f8573; --fill: #e6f4ef; } .road li[data-tone="strong"] { --edge: #02665e; --fill: #02665e; --ink: #02665e; } .road li[data-tone="strong"] i { color: #fff; }
+.road li[data-tone="plain"] { --ink: #063f3a; --edge: #9ac5b8; } .road li[data-tone="plain"] i { color: #02665e; }
+.road li[data-tone="held"] { --ink: #8a4526; --edge: #dba486; --fill: #fdf5ee; } .road li[data-tone="bad"] { --ink: #a03a26; --edge: #dd9c8d; --fill: #fdf0ed; }
+@media (max-width: 640px) {
+  .road { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px; } .road li { display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; align-items: center; padding: 0; text-align: left; }
+  .road li + li::before { top: -13px; right: auto; bottom: auto; left: 17px; width: 2px; height: 14px; } .road i { grid-row: 1 / span 2; margin: 0; } .road b { align-self: end; } .road span { align-self: start; } .road b:last-child { align-self: center; grid-row: 1 / span 2; }
+}

@@ -28,6 +28,12 @@ describe("booking sticker", () => {
     expect(stickerPlace({ district: null, city: null, regionName: null })).toBeNull();
   });
 
+  it("says both ways once a nightly place also rents by the month", async () => {
+    const mode = async (addonStatus: string) => (await buildBookingSticker({ ...approved, rentalMode: "NIGHTLY", longStayListing: { kind: "ADDON", addonStatus } } as any, "https://www.nolsaf.com")).rentalMode;
+    expect(await mode("APPROVED")).toBe("BOTH");
+    expect(await mode("PENDING")).toBe("NIGHTLY");
+  });
+
   it("uses long-stay wording mode for long-stay homes", async () => {
     const sticker = await buildBookingSticker({ ...approved, rentalMode: "LONG_STAY" }, "https://www.nolsaf.com");
     expect(sticker.rentalMode).toBe("LONG_STAY");

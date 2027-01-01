@@ -9,6 +9,9 @@ import { readRecentStays } from "@/lib/recentStays";
 import TwigaWelcome, { TwigaHeadline } from "@/components/twiga/TwigaWelcome";
 import TwigaNudge, { TwigaLive } from "@/components/twiga/TwigaNudge";
 import BrandMark from "@/components/BrandMark";
+import HomeRequestCard from "@/components/near/HomeRequestCard";
+import HomeSteps from "@/components/near/HomeSteps";
+import { OPEN_TWIGA, holdHome, homeIsHeld, homeRequestLine, isJoining, readHomeRequest } from "@/lib/homeRequest";
 import "@/components/twiga/twiga.css";
 import {
   ArrowDown, ArrowUpRight, AtSign, Bell, Building2, Check, CheckCheck, ChevronDown, Clock3, Copy, Globe, Headphones, LogIn, MapPin, Maximize2, UserPlus,
@@ -316,6 +319,18 @@ export default function FloatingChatWidget({
   const [language, setLanguage] = useState<SupportedLanguage>("en");
   const [languageOpen, setLanguageOpen] = useState(false);
   const [status, setStatus] = useState<ConversationStatus>("BOT");
+  /** The team is looking for a home for this visitor; Twiga answers everything else meanwhile. */
+  const [waitingForHome, setWaitingForHome] = useState(false);
+  /** A home request that waits for the visitor to have an account. */
+  const [homeHeld, setHomeHeld] = useState(false);
+  /** It has just gone to our team: said once, in a card they can close. */
+  const [homeSent, setHomeSent] = useState(false);
+  const sentHome = homeSent && waitingForHome ? messages.map(({ role, content }) => (role === "user" ? readHomeRequest(content) : null)).filter((ask) => ask !== null).pop() : undefined;
+  /** True from the first page on: a request still held then may belong to someone who has just signed in. */
+  const wasJoiningRef = useRef(true);
+  const withPerson = isWithHuman(status) && !waitingForHome;
+  /** While a message is on its way the poll holds still, so nothing is shown twice. */
+  const sendingRef = useRef(false);
   const [unreadCount, setUnreadCount] = useState(0);
   /** Wide mode: a long itinerary or policy answer is unreadable in a 392px column. */
   const [isExpanded, setIsExpanded] = useState(false);
@@ -628,6 +643,9 @@ export default function FloatingChatWidget({
         localStorage.setItem("chatbot_session_id", resolved);
       }
       if (data?.conversation?.status) setStatus(data.conversation.status);
+      setWaitingForHome(Boolean(data?.conversation?.waitingForHome));
+      setHomeHeld(Boolean(data?.conversation?.homeHeld));
+      holdHome(Boolean(data?.conversation?.homeHeld) || (homeIsHeld() && String(resolved ?? "").startsWith("user_")));
       if (data?.conversation?.language) setLanguage(data.conversation.language);
       if (typeof data?.agentOnline === "boolean") setAgentOnline(data.agentOnline);
 
@@ -672,15 +690,50 @@ export default function FloatingChatWidget({
     }
   }, [isOpen, loadHistory]);
 
+  // "Find one for me" was sent, or an email about it was opened: show the chat.
+  const showChat = useCallback(async () => {
+    initialisedRef.current = true;
+    setIsOpen(true);
+    setIsMinimized(false);
+    await loadHistory();
+  }, [loadHistory]);
+
+  useEffect(() => {
+    const open = () => { setHomeSent(true); void showChat(); };
+    window.addEventListener(OPEN_TWIGA, open);
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("twiga") === "open") {
+      url.searchParams.delete("twiga");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      void showChat().then(() => {
+        // Opened from the email in a browser that is not signed in: the answer waits behind the sign-in.
+        let signedOut = false;
+        try { signedOut = !localStorage.getItem("chatbot_session_id")?.startsWith("user_"); } catch { /* Storage can be unavailable. */ }
+        if (!signedOut) return;
+        const next = encodeURIComponent(`${url.pathname}${url.search ? `${url.search}&` : "?"}twiga=open`);
+        setMessages((prev) => [...prev, {
+          id: "local-sign-in-to-read", role: "assistant", content: "Sign in to read what our team wrote to you.", timestamp: new Date(),
+          links: [{ label: "Sign in", href: `/login?next=${next}` }, { label: "Create free account", href: `/account/register?next=${next}` }], signInRequired: true,
+        }]);
+      });
+    }
+    return () => window.removeEventListener(OPEN_TWIGA, open);
+  }, [showChat]);
+
   // Back from signing in. The link Twiga gave carried ?twiga=handoff: move the
   // anonymous transcript into the account, hand it to the team, and reopen the
   // chat exactly where the visitor left it. The marker is removed first so a
-  // refresh or a shared link never repeats the hand-off.
+  // refresh or a shared link never repeats the hand-off. A home request this
+  // browser is keeping is sent too when they signed in some other way.
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (url.searchParams.get("twiga") !== "handoff") return;
-    url.searchParams.delete("twiga");
-    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    const joined = wasJoiningRef.current && !isJoining(pathname), sentBack = url.searchParams.get("twiga") === "handoff";
+    wasJoiningRef.current = isJoining(pathname);
+    if (isJoining(pathname) || !(sentBack || (joined && homeIsHeld()))) return;
+    if (sentBack) {
+      url.searchParams.delete("twiga");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
 
     void (async () => {
       try {
@@ -688,12 +741,13 @@ export default function FloatingChatWidget({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({ handoff: true }),
+          body: JSON.stringify(sentBack ? { handoff: true } : { home: true }),
         });
         // 401: they came back without finishing sign-in. Leave the chat as it was.
         if (!res.ok) return;
         const data = await res.json();
         if (!data?.success) return;
+        holdHome(false);
         try {
           if (data.sessionId) localStorage.setItem("chatbot_session_id", data.sessionId);
           if (data.status) localStorage.setItem("chatbot_status", data.status);
@@ -702,6 +756,7 @@ export default function FloatingChatWidget({
         }
         if (data.status) setStatus(data.status as ConversationStatus);
         initialisedRef.current = true;
+        setHomeSent(Boolean(data.handedOff));
         await loadHistory();
         setIsOpen(true);
         setIsMinimized(false);
@@ -709,7 +764,7 @@ export default function FloatingChatWidget({
         // The visitor can still open the chat and ask again.
       }
     })();
-  }, [loadHistory]);
+  }, [loadHistory, pathname]);
 
   // A visitor handed to support who navigates to another page must keep
   // receiving replies, so resume the conversation without waiting for a click.
@@ -742,6 +797,7 @@ export default function FloatingChatWidget({
     let cancelled = false;
 
     const poll = async () => {
+      if (sendingRef.current) return;
       try {
         // Only claim "seen" when the chat is actually on screen.
         const onScreen = isOpenRef.current && !isMinimizedRef.current && !document.hidden;
@@ -750,9 +806,10 @@ export default function FloatingChatWidget({
         });
         if (!res.ok) return;
         const data = await res.json();
-        if (cancelled || !data?.success) return;
+        if (cancelled || sendingRef.current || !data?.success) return;
 
         if (data.status) setStatus(data.status as ConversationStatus);
+        setWaitingForHome(Boolean(data.waitingForHome));
         if (typeof data.agentOnline === "boolean") setAgentOnline(data.agentOnline);
         if (data.agentLastReadAt) setAgentLastReadAt(new Date(data.agentLastReadAt).getTime() || 0);
         if (Array.isArray(data.messages) && data.messages.length > 0) {
@@ -863,6 +920,7 @@ export default function FloatingChatWidget({
       setInput("");
       if (inputRef.current) inputRef.current.style.height = "auto";
       setIsSending(true);
+      sendingRef.current = true;
 
       try {
         const res = await fetch(`${API_BASE_URL}/api/chatbot/message`, {
@@ -887,6 +945,7 @@ export default function FloatingChatWidget({
           localStorage.setItem("chatbot_session_id", data.sessionId);
         }
         if (data.status) setStatus(data.status as ConversationStatus);
+        setWaitingForHome(Boolean(data.waitingForHome));
         if (typeof data.agentOnline === "boolean") setAgentOnline(data.agentOnline);
 
         // Swap the optimistic copy for the stored one so it carries its real id,
@@ -903,7 +962,7 @@ export default function FloatingChatWidget({
         }
 
         const reply = data.messages?.find((m: any) => m.role === "assistant");
-        if (!reply) return;
+        if (!reply) { sendingRef.current = false; return; }
 
         // A short beat on the indicator, then the whole reply. Typing it out
         // character by character over a fixed window meant hundreds of
@@ -914,6 +973,7 @@ export default function FloatingChatWidget({
 
         revealRef.current = setTimeout(() => {
           setIsThinking(false);
+          sendingRef.current = false;
           setMessages((prev) =>
             prev.some((m) => m.id === reply.id)
               ? prev
@@ -933,6 +993,7 @@ export default function FloatingChatWidget({
           );
         }, beat);
       } catch {
+        sendingRef.current = false;
         setIsThinking(false);
         setMessages((prev) => [
           ...prev.map((m) => (m.id === localId ? { ...m, id: `local-failed-${Date.now()}` } : m)),
@@ -1163,7 +1224,7 @@ export default function FloatingChatWidget({
    * header and the actions turn amber. Earlier bubbles keep their own colour,
    * so the hand-over point is visible in the transcript as well.
    */
-  const theme = isWithHuman(status)
+  const theme = withPerson
     ? {
         header: "bg-[#4a3208]",
         ring: "ring-[#4a3208]",
@@ -1231,7 +1292,7 @@ export default function FloatingChatWidget({
             <div className="flex items-center gap-2.5">
               <div className="relative flex flex-shrink-0 items-center">
                 <TwigaLive />
-                {isWithHuman(status) && (
+                {withPerson && (
                   <span
                     className={`-ml-1.5 flex h-8 w-8 items-center justify-center rounded-md ring-2 ${theme.ring} ${
                       status === "AGENT_ACTIVE" ? "bg-amber-400 text-amber-950" : "bg-white/10 text-white/80"
@@ -1240,7 +1301,7 @@ export default function FloatingChatWidget({
                     <Headphones className="h-4 w-4" />
                   </span>
                 )}
-                {isWithHuman(status) && (
+                {withPerson && (
                   <span
                     className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ${theme.ring} ${
                       status === "AWAITING_AGENT" ? "animate-pulse bg-amber-300" : "bg-emerald-400"
@@ -1262,12 +1323,12 @@ export default function FloatingChatWidget({
                         : "Twiga replies instantly"
                   }
                 >
-                  {isWithHuman(status) ? "Support" : "Twiga"}
+                  {withPerson ? "Support" : "Twiga"}
                   <span className="mt-0.5 block truncate text-[11.5px] font-medium leading-[1.35] text-white/85">
-                    {!hasConversation && !isWithHuman(status) && !isMinimized ? <TwigaHeadline key={topicHeadline} text={topicHeadline} /> : "NoLSAF"}
+                    {!hasConversation && !withPerson && !isMinimized ? <TwigaHeadline key={topicHeadline} text={topicHeadline} /> : "NoLSAF"}
                   </span>
                 </p>
-                {status === "AWAITING_AGENT" && (
+                {status === "AWAITING_AGENT" && !waitingForHome && (
                   <span className="rounded-full bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-amber-200">
                     Queued
                   </span>
@@ -1348,15 +1409,15 @@ export default function FloatingChatWidget({
               {/* ── Queue strip ──
                   Only while waiting. Once an agent is on, the header already
                   says so and a second banner is noise. */}
-              {status === "AWAITING_AGENT" && (
+              {status === "AWAITING_AGENT" && !sentHome && (
                 <div className="flex flex-shrink-0 items-center gap-2.5 border-0 border-b border-solid border-amber-200 bg-amber-50 px-3.5 py-2">
                   <span className="relative flex h-2 w-2 flex-shrink-0">
                     <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-60" />
                     <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-400" />
                   </span>
                   <p className="m-0 min-w-0 flex-1 text-[12px] leading-snug text-amber-900">
-                    <span className="font-semibold">You are in the queue.</span>{" "}
-                    {notifyPermission === "granted" ? "We will notify you when they reply." : "We will chime when they reply."}
+                    <span className="font-semibold">{waitingForHome ? "We are looking for your home." : "You are in the queue."}</span>{" "}
+                    {notifyPermission === "granted" ? "We will notify you when they reply." : waitingForHome ? "We answer here and let you know." : "We will chime when they reply."}
                   </p>
                   {notifyPermission === "default" && (
                     <button
@@ -1369,13 +1430,13 @@ export default function FloatingChatWidget({
                       Notify me
                     </button>
                   )}
-                  <button
+                  {waitingForHome ? null : <button
                     type="button"
                     onClick={cancelHandoff}
                     className="flex-shrink-0 rounded-md border border-solid border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100"
                   >
                     Ask Twiga
-                  </button>
+                  </button>}
                 </div>
               )}
 
@@ -1396,6 +1457,7 @@ export default function FloatingChatWidget({
                   <div className="space-y-1">
                     {grouped.map(({ message, firstOfGroup, lastOfGroup }, index) => {
                       const mine = message.role === "user";
+                      const home = mine ? readHomeRequest(message.content) : null;
                       const fromAgent = message.role === "agent";
                       // Mark the moment a person joined, once, like any chat app does.
                       const agentJoined = fromAgent && index === firstAgentIndex;
@@ -1445,7 +1507,7 @@ export default function FloatingChatWidget({
                               </p>
                             )}
 
-                            <div
+                            {home ? <HomeRequestCard ask={home} /> : <div
                               className={`rounded-lg px-3.5 py-2.5 ${
                                 mine
                                   ? "rounded-br-none bg-[#02665e] text-white"
@@ -1455,7 +1517,7 @@ export default function FloatingChatWidget({
                               }`}
                             >
                               <MessageBody content={message.content} trip={message.trip} tone={mine ? "onBrand" : fromAgent ? "agent" : "twiga"} />
-                            </div>
+                            </div>}
 
                             {/* Sign-in gate: two clear actions rather than small chips,
                                 because this is the only way forward to a person. */}
@@ -1512,7 +1574,7 @@ export default function FloatingChatWidget({
                                     the old "added to the thread" message after every line:
                                     one tick saved, two ticks the support console has it,
                                     two blue ticks an agent opened the chat or replied since. */}
-                                {mine && isWithHuman(status) && (() => {
+                                {mine && withPerson && (() => {
                                   const id = message.id;
                                   if (typeof id !== "number") {
                                     return String(id).startsWith("local-user-")
@@ -1595,7 +1657,7 @@ export default function FloatingChatWidget({
                     })}
 
                     {(isThinking || isSending) && (
-                      <div className="twg-thinking" role="status" aria-label={isWithHuman(status) ? "Sending" : "Twiga is writing"}>
+                      <div className="twg-thinking" role="status" aria-label={withPerson ? "Sending" : "Twiga is writing"}>
                         <span className="twg-thinking-mark"><BrandMark size={14} /></span>
                         <span className="twg-thinking-line" aria-hidden><i /></span>
                       </div>
@@ -1624,10 +1686,12 @@ export default function FloatingChatWidget({
               )}
               </div>
 
+              {homeHeld ? <HomeSteps /> : sentHome ? <HomeSteps sent={homeRequestLine(sentHome)} onClose={() => setHomeSent(false)} /> : null}
+
               {/* ── Suggested replies ──
                   One scrolling row, so three long follow-ups cannot push the
                   composer down the panel. */}
-              {suggestions.length > 0 && (
+              {suggestions.length > 0 && !homeHeld && !sentHome && (
                 <div className="twg-chips flex flex-shrink-0 gap-1.5 overflow-x-auto bg-white px-3 pb-2 pt-1">
                   {suggestions.map((s) => (
                     <button
@@ -1748,7 +1812,7 @@ export default function FloatingChatWidget({
                     }}
                     onBlur={() => window.setTimeout(() => setMentionQuery(null), 120)}
                     aria-autocomplete="list"
-                    placeholder={isWithHuman(status) ? "Message the support team" : "Ask Twiga anything"}
+                    placeholder={withPerson ? "Message the support team" : "Ask Twiga anything"}
                     className={`mb-[5px] max-h-24 min-h-[22px] flex-1 resize-none border-0 bg-transparent p-0 font-[inherit] text-base leading-[22px] text-slate-900 outline-none ring-0 placeholder:text-slate-500 sm:text-[14px] focus:ring-0 ${theme.caret}`}
                   />
                   <button
@@ -1780,7 +1844,7 @@ export default function FloatingChatWidget({
                     <kbd className="rounded bg-slate-100 px-1 font-sans text-[10px] text-slate-600">Enter</kbd> to send ·{" "}
                     <kbd className="rounded bg-slate-100 px-1 font-sans text-[10px] text-slate-600">@</kbd> to tag a place
                   </span>
-                  {!isWithHuman(status) ? (
+                  {!withPerson ? (
                     <button
                       type="button"
                       onClick={() => void send("I would like to talk to a person")}

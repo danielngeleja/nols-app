@@ -30,8 +30,6 @@ interface PropertyVisualizationPreviewProps {
   sectionTitle?: string;
   sectionEyebrow?: string;
   sectionBadge?: React.ReactNode;
-  /** "dark" restyles the same layout for the listing builder's dark cards */
-  tone?: "light" | "dark";
 }
 
 function getOrdinal(n: number): string {
@@ -130,7 +128,6 @@ export function PropertyVisualizationPreview({
   sectionTitle,
   sectionEyebrow,
   sectionBadge,
-  tone = "light",
 }: PropertyVisualizationPreviewProps) {
   const numFloors = typeof totalFloors === "number" && totalFloors > 0 ? totalFloors : 0;
   const [currentFloor, setCurrentFloor] = useState(0);
@@ -218,13 +215,17 @@ export function PropertyVisualizationPreview({
       setPanelPos(null);
       return;
     }
-    const g = grid.getBoundingClientRect();
-    const r = row.getBoundingClientRect();
+    const box = grid.getBoundingClientRect();
+    // The step can still be easing in when this runs, so undo any scale first.
+    const scale = box.width / (grid.offsetWidth || box.width) || 1;
+    const real = (e: Element) => { const b = e.getBoundingClientRect(); return { left: b.left / scale, right: b.right / scale, top: b.top / scale, height: b.height / scale }; };
+    const g = real(grid);
+    const r = real(row);
     const h = panel.offsetHeight;
     const top = Math.max(0, (g.height - h) / 2);
     const sx = r.right - g.left;
     const sy = r.top - g.top + r.height / 2;
-    const ex = panel.parentElement ? panel.parentElement.getBoundingClientRect().left - g.left : sx + 24;
+    const ex = panel.parentElement ? real(panel.parentElement).left - g.left : sx + 24;
     // Land on the card's edge at the floor's height when possible, else the nearest safe point.
     const ey = Math.min(Math.max(sy, top + 34), top + h - 34);
     setPanelPos((prev) =>
@@ -289,7 +290,7 @@ export function PropertyVisualizationPreview({
   const floorLabel = (f: number) => (f === 0 ? "Ground floor" : `${getFloorName(f)} floor`);
 
   return (
-    <div className={`${showHeader ? "box-border overflow-hidden rounded-lg border border-solid border-slate-200 bg-white" : ""}${tone === "dark" ? " pvp-dark" : ""}`}>
+    <div className={`${showHeader ? "box-border overflow-hidden rounded-lg border border-solid border-slate-200 bg-white" : ""}`}>
       {showHeader ? (
         <div
           className={`flex items-center justify-between gap-4 px-5 py-4 ${headerVariant === "hero" ? "text-white" : "border-0 border-b border-solid border-slate-100"}`}
@@ -383,7 +384,7 @@ export function PropertyVisualizationPreview({
                 }`}
               >
                 {/* Column labels so the numbers read as room counts */}
-                <div aria-hidden className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-2 border-0 border-b border-solid border-slate-100 px-1.5 pb-1.5 text-[11px] font-semibold text-slate-400">
+                <div aria-hidden className="grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-2 border-0 border-b border-solid border-slate-100 px-1.5 pb-1.5 text-[11px] font-semibold text-slate-500">
                   <span className="text-center">Floor</span>
                   <span />
                   <span className="whitespace-nowrap pr-1 text-right">No. of rooms</span>

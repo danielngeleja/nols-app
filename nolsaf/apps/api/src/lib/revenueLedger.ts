@@ -23,7 +23,7 @@
 import { Prisma } from "@prisma/client";
 import { BASE_CURRENCY, getFxRates } from "./fx.js";
 
-export const REVENUE_STREAMS = ["ACCOMMODATION", "TOUR", "TRANSPORT", "GROUP_STAY", "SUBSCRIPTION", "LONG_STAY", "EVENT_HIRE"] as const;
+export const REVENUE_STREAMS = ["ACCOMMODATION", "TOUR", "TRANSPORT", "GROUP_STAY", "SUBSCRIPTION", "LONG_STAY", "EVENT_HIRE", "EVENT_ENTRY", "EVENT_CONTRIBUTION", "EVENT_SPONSOR"] as const;
 export type RevenueStream = (typeof REVENUE_STREAMS)[number];
 
 export const RECOGNIZED = "RECOGNIZED" as const;
@@ -221,6 +221,35 @@ export function computeReversalAmounts(original: EntryAmounts, remaining: EntryA
     commissionTzs: part("commissionTzs"),
     partnerNetTzs: part("partnerNetTzs"),
   };
+}
+
+/**
+ * The price of something already in the book was agreed anew (a guest moved to another
+ * place). Writes one correction row for the difference, so the sums over the entry equal
+ * `now`. A partner's share can go up while the commission goes down.
+ */
+export async function restateRevenue(
+  db: RevenueDb,
+  input: { original: ReverseInput["original"]; sourceType: string; sourceId: number; now: Amounts; reason: string },
+): Promise<LedgerResult> {
+  const sourceKey = revenueSourceKey(input.original.stream, input.sourceType, input.sourceId);
+  const existing = await findByKey(db, sourceKey);
+  if (existing) return { status: "existing", entry: existing };
+  const original = await findByKey(db, revenueSourceKey(input.original.stream, input.original.sourceType, input.original.sourceId));
+  if (!original) return { status: "skipped", entry: null, reason: "NOT_RECOGNIZED" };
+  if (typeof db.$queryRaw === "function") await db.$queryRaw`SELECT id FROM revenue_entry WHERE id = ${original.id} FOR UPDATE`;
+  const prior = await db.revenueEntry.findMany({ where: { reversesId: original.id }, select: { gross: true, commission: true, partnerNet: true } });
+  const fx = num(original.fxTzsPerUnit) || 1;
+  const change = (field: keyof Amounts) => round2(num(input.now[field]) - [original, ...prior].reduce((sum, row) => sum + num(row[field]), 0));
+  const by: Amounts = { gross: change("gross"), commission: change("commission"), partnerNet: change("partnerNet") };
+  if (Object.values(by).every((value) => Math.abs(value) < CENT)) return { status: "skipped", entry: null, reason: "ZERO_AMOUNT" };
+  const recognizedAt = new Date();
+  return insertOnce(db, {
+    stream: original.stream, sourceType: input.sourceType, sourceId: input.sourceId, sourceKey, currency: original.currency,
+    gross: dec(by.gross), commission: dec(by.commission), partnerNet: dec(by.partnerNet), fxTzsPerUnit: original.fxTzsPerUnit,
+    grossTzs: dec(round2(by.gross * fx)), commissionTzs: dec(round2(by.commission * fx)), partnerNetTzs: dec(round2(by.partnerNet * fx)),
+    entryType: REVERSAL, reversesId: original.id, reason: input.reason.slice(0, 300), recognizedAt, businessDate: eatBusinessDate(recognizedAt), paymentEventId: null,
+  });
 }
 
 export type ReverseInput = {

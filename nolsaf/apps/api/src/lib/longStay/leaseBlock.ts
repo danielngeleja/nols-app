@@ -75,7 +75,7 @@ export function takesMonthly(property: { rentalMode?: string | null; longStayLis
  * One unit type let by the month: how many of it may be let at once, and its
  * own rent (null = the add-on's rent). Sold on demand up to maxLeases.
  */
-export type AddonLine = { roomCode: string; maxLeases: number; monthlyRent: number | null };
+export type AddonLine = { roomCode: string; maxLeases: number; monthlyRent: number | null; maxOccupants?: number };
 
 type AddonLinesSource = { roomCode?: string | null; maxLeases?: number | null; addonRooms?: unknown } | null | undefined;
 
@@ -90,7 +90,9 @@ export function addonLines(listing: AddonLinesSource): AddonLine[] | null {
     const code = typeof r?.roomCode === "string" ? r.roomCode.trim() : "";
     if (!code || lines.some((l) => l.roomCode.toLowerCase() === code.toLowerCase())) continue;
     const rent = Number(r?.monthlyRent);
-    lines.push({ roomCode: code, maxLeases: Math.max(1, Math.trunc(Number(r?.maxLeases)) || 1), monthlyRent: Number.isFinite(rent) && rent > 0 ? rent : null });
+    const maxOccupants = Number(r?.maxOccupants);
+    lines.push({ roomCode: code, maxLeases: Math.max(1, Math.trunc(Number(r?.maxLeases)) || 1), monthlyRent: Number.isFinite(rent) && rent > 0 ? rent : null,
+      ...(Number.isSafeInteger(maxOccupants) && maxOccupants >= 1 ? { maxOccupants } : {}) });
   }
   if (lines.length) return lines;
   if (listing?.roomCode) return [{ roomCode: listing.roomCode, maxLeases: Math.max(1, Number(listing.maxLeases) || 1), monthlyRent: null }];
@@ -124,8 +126,22 @@ export function addonContext(
 }
 
 /** The terms a unit type is let on: the add-on's, with the type's own rent. */
-export function termsForLine<T extends { monthlyRent: number }>(terms: T, line: AddonLine | null | undefined): T {
-  return line?.monthlyRent ? { ...terms, monthlyRent: line.monthlyRent } : terms;
+export function termsForLine<T extends { monthlyRent: number; residencyRules?: { maxOccupants: number } | null }>(terms: T, line: AddonLine | null | undefined): T {
+  if (!line) return terms;
+  return {
+    ...terms,
+    monthlyRent: line.monthlyRent ?? terms.monthlyRent,
+    ...(line.maxOccupants && terms.residencyRules ? {
+      residencyRules: { ...terms.residencyRules, maxOccupants: line.maxOccupants },
+    } : {}),
+  };
+}
+
+/** The lowest monthly rent among the unit types let by the month, or the home's one rent. */
+export function lowestMonthlyRent(listing: AddonLinesSource & { monthlyRent?: unknown }): number | null {
+  const base = Number(listing?.monthlyRent);
+  const rents = (addonLines(listing) ?? [{ monthlyRent: null }]).map((line) => line.monthlyRent ?? base).filter((rent) => Number.isFinite(rent) && rent > 0);
+  return rents.length ? Math.min(...rents) : null;
 }
 
 /** The room type a monthly add-on lets, as the lease names it (falls back to its code). */

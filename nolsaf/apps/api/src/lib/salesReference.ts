@@ -4,6 +4,10 @@
  *   sl_…  a lead          sp_…  a sales partner (team member)
  *   pp_…  a property (the same kind admin pages use)
  *   se_…  an earning (commission row)
+ *   hr_…  a home a visitor asked us to find
+ *   pa_…  an owner's own payout account
+ *   eo_…  event entries paid in one payment
+ *   ed_…  a desk that scans event tickets
  *
  * A reference is an HMAC of the kind and id and cannot be decoded. It is
  * resolved only among the records the caller may already see (their own leads,
@@ -17,11 +21,18 @@ import {
   type CustomerRecordKind,
 } from "./customerBookingReference.js";
 
-type SalesRefKind = Extract<CustomerRecordKind, "sales-lead" | "sales-partner" | "sales-earning" | "property">;
+type SalesRefKind = Extract<CustomerRecordKind, "sales-lead" | "sales-partner" | "sales-earning" | "property" | "home-request" | "payout-account" | "event-order" | "event-desk" | "event-deal" | "event-step" | "event-gift">;
 
 export const leadRef = (id: number) => customerRecordReference("sales-lead", id);
 export const partnerRef = (id: number) => customerRecordReference("sales-partner", id);
 export const earningRef = (id: number) => customerRecordReference("sales-earning", id);
+export const homeRequestRef = (id: number) => customerRecordReference("home-request", id);
+export const payoutAccountRef = (id: number) => customerRecordReference("payout-account", id);
+export const eventOrderRef = (id: number) => customerRecordReference("event-order", id);
+export const eventDeskRef = (id: number) => customerRecordReference("event-desk", id);
+export const eventDealRef = (id: number) => customerRecordReference("event-deal", id);
+export const eventStepRef = (id: number) => customerRecordReference("event-step", id);
+export const eventGiftRef = (id: number) => customerRecordReference("event-gift", id);
 export const propertyRef = (id: number) => customerRecordReference("property", id);
 
 /** Which of the allowed ids this reference names, or null. */

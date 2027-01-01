@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { motion } from "framer-motion";
-import { ArrowRight, ArrowUpRight, Building2, CalendarCheck2, CircleCheck, FileText, MapPin, Search, ShieldCheck, Star } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Building2, CalendarCheck2, CalendarRange, CircleCheck, FileText, MapPin, Search, ShieldCheck, Star } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { rememberCollection } from "@/lib/collectionReturn";
 import TourCard, { TOUR_CARD_CSS, type Tour } from "./TourCard";
@@ -13,7 +13,7 @@ import { readSalesPortfolioToken, saveSalesPortfolioToken } from "@/lib/salesPor
 import { visitSource } from "@/lib/visitSource";
 
 type CardPrice = { kind: "NIGHT"; amount: number; currency: string } | { kind: "MONTHLY"; amount: number; currency: string; deposit: number };
-type Property = { pinned?: boolean; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; district: string | null; ward: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null; rating: { average: number; count: number } | null };
+type Property = { pinned?: boolean; slug: string; title: string; type: string; location: string; city: string | null; regionName: string | null; district: string | null; ward: string | null; primaryImage: string | null; rentalMode: string; cardPrice: CardPrice | null; /** The rent, where a nightly stay also rents by the month. */ monthly?: { amount: number; currency: string } | null; rating: { average: number; count: number } | null };
 type Portfolio = { partner: { name: string; note: string | null; verifyUrl: string | null }; properties: Property[]; total: number; pageSize: number; lines?: string[]; tours?: Tour[] };
 
 function money(value: number, currency: string): string {
@@ -147,7 +147,7 @@ export default function SalesPartnerPublicPortfolio() {
                     {p.cardPrice.deposit > 0
                       ? <span className="mt-1.5 inline-flex max-w-full items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold leading-4 text-amber-800"><ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">Refundable deposit {money(p.cardPrice.deposit, p.cardPrice.currency)}</span></span>
                       : <span className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold leading-4 text-emerald-800"><CircleCheck className="h-3 w-3 shrink-0" aria-hidden="true" />No deposit</span>}
-                  </> : p.cardPrice?.kind === "NIGHT" ? <><div className="flex items-end justify-between gap-2"><div><p className="m-0 text-[10px] font-medium text-neutral-500">Nightly rate from</p><strong className="mt-0.5 block text-[16px] font-bold tabular-nums text-emerald-800">{money(p.cardPrice.amount, p.cardPrice.currency)} <span className="text-[10px] font-normal text-neutral-500">/ night</span></strong></div><span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-800 transition group-hover:bg-emerald-100" aria-hidden="true"><ArrowUpRight className="h-4 w-4" /></span></div><p className="m-0 mt-1 text-[10px] leading-4 text-neutral-500">Choose dates for the stay total</p></> : <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800">View price and availability <ArrowRight className="h-3.5 w-3.5" /></span>}
+                  </> : p.cardPrice?.kind === "NIGHT" ? <><div className="flex items-end justify-between gap-2"><div><p className="m-0 text-[10px] font-medium text-neutral-500">Nightly rate from</p><strong className="mt-0.5 block text-[16px] font-bold tabular-nums text-emerald-800">{money(p.cardPrice.amount, p.cardPrice.currency)} <span className="text-[10px] font-normal text-neutral-500">/ night</span></strong></div><span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-emerald-50 text-emerald-800 transition group-hover:bg-emerald-100" aria-hidden="true"><ArrowUpRight className="h-4 w-4" /></span></div>{p.monthly ? <p className="m-0 mt-1 flex items-center gap-1 text-[12px] font-semibold leading-4 text-emerald-800"><CalendarRange className="h-3 w-3 shrink-0" aria-hidden="true" />or {money(p.monthly.amount, p.monthly.currency)} a month</p> : <p className="m-0 mt-1 text-[10px] leading-4 text-neutral-500">Choose dates for the stay total</p>}</> : <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800">View price and availability <ArrowRight className="h-3.5 w-3.5" /></span>}
                 </div>
               </div>
               <div className="relative m-2 ml-0 min-h-36 overflow-hidden rounded-md bg-gradient-to-br from-emerald-50 to-stone-100">{p.primaryImage ? <Image src={p.primaryImage} alt={p.title} fill sizes="(min-width: 640px) 340px, 300px" unoptimized={!p.primaryImage.includes("res.cloudinary.com")} className="object-cover transition duration-500 group-hover:scale-[1.03]" /> : <Building2 className="absolute left-1/2 top-1/2 h-7 w-7 -translate-x-1/2 -translate-y-1/2 text-emerald-800/25" />}</div>

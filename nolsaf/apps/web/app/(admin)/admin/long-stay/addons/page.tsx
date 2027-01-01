@@ -8,12 +8,15 @@
  * (needs LONG_STAY_OPEN); pausing stops new reservations and never touches
  * running leases or the nightly listing.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CheckCircle2, Eye, Inbox, KeyRound, Loader2, Pause } from "lucide-react";
+import { ArrowRight, CheckCircle2, Inbox, Pause } from "lucide-react";
 import apiClient from "@/lib/apiClient";
-import SalesAdminHeader from "@/components/admin/sales/SalesAdminHeader";
+import SalesCard, { Dot, Note, SalesLead, Waiting } from "@/components/admin/sales/SalesCard";
+import css from "@/components/admin/sales/sales-card.module.css";
+import MoneyLine from "@/components/owner-payouts/MoneyLine";
+import pay from "@/components/owner-payouts/owner-payouts.module.css";
 
 type Status = "DRAFT" | "PENDING" | "APPROVED" | "PAUSED" | "REJECTED";
 type View = "PENDING" | "APPROVED" | "PAUSED" | "ALL";
@@ -34,12 +37,8 @@ type Item = {
 };
 type Payload = { counts: Record<string, number>; items: Item[] };
 
-const STATUS: Record<Status, { label: string; tone: string }> = {
-  DRAFT: { label: "Draft", tone: "bg-slate-100 text-slate-700" },
-  PENDING: { label: "Waiting", tone: "bg-amber-50 text-amber-900" },
-  APPROVED: { label: "On sale", tone: "bg-emerald-50 text-emerald-800" },
-  PAUSED: { label: "Paused", tone: "bg-slate-100 text-slate-700" },
-  REJECTED: { label: "Sent back", tone: "bg-red-50 text-red-700" },
+const STATUS: Record<Status, { label: string; tone?: "good" | "held" | "bad" }> = {
+  DRAFT: { label: "Draft" }, PENDING: { label: "Waiting", tone: "held" }, APPROVED: { label: "On sale", tone: "good" }, PAUSED: { label: "Paused" }, REJECTED: { label: "Rejected", tone: "bad" },
 };
 
 function money(value: number, currency: string) {
@@ -70,6 +69,7 @@ export default function LongStayAddonsPage() {
   const [view, setView] = useState<View>(target ? "ALL" : "PENDING");
   const [version, setVersion] = useState(0);
   const [data, setData] = useState<Payload | null>(null);
+  const looked = useRef(Boolean(target));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -89,85 +89,63 @@ export default function LongStayAddonsPage() {
     if (href) router.replace(href);
   }, [target, data, router]);
 
-  const pending = data?.counts?.PENDING ?? 0;
+  const count = (key: Status) => data?.counts?.[key] ?? 0;
+  const pending = count("PENDING"), selling = count("APPROVED"), paused = count("PAUSED");
   const rows = data?.items ?? [];
+  // Nothing waits: open on everything instead of an empty list.
+  useEffect(() => {
+    if (!data || looked.current) return;
+    looked.current = true;
+    if (!pending && Object.values(data.counts ?? {}).some((n) => n > 0)) setView("ALL");
+  }, [data, pending]);
+  const next = rows.find((r) => r.status === "PENDING" && reviewHref(r));
 
   return (
-    <div id="ls-addons" className="w-full">
-      <style>{`#ls-addons, #ls-addons * { box-sizing: border-box; }`}</style>
-      <SalesAdminHeader<View>
-        kicker="Long stays"
-        title="Monthly add-ons"
-        description="Live nightly listings that also rent a room or the whole place by the month. Open one to review it on its property."
-        metrics={[
-          { label: "Waiting for a decision", value: data ? pending : "-", tone: pending ? "warn" : "default" },
-          { label: "On sale", value: data ? data.counts?.APPROVED ?? 0 : "-" },
-        ]}
-        onRefresh={() => setVersion((v) => v + 1)}
-        loading={loading}
-        tabs={[
-          { key: "PENDING", label: "Waiting", Icon: Inbox, count: pending || undefined },
-          { key: "APPROVED", label: "On sale", Icon: CheckCircle2 },
-          { key: "PAUSED", label: "Paused", Icon: Pause },
-          { key: "ALL", label: "All", Icon: KeyRound },
-        ]}
-        activeTab={view}
-        onTab={(next) => { if (next !== view) setView(next); }}
-      />
+    <div className="w-full min-w-0">
+      <SalesCard title="Monthly add-ons" says="Nightly listings that also rent a room or the whole place by the month." onRefresh={() => setVersion((v) => v + 1)} loading={loading}>
+        <Note text={error} bad onClose={() => setError("")} />
+        <SalesLead label="Waiting for a decision" big={!data ? "Counting" : pending ? `${pending} to decide` : "Nothing waits"}
+          says={!data ? "One moment." : `${selling} on sale${paused ? `, ${paused} paused` : ""}.`}>
+          {next ? <Link href={reviewHref(next) as string} className={pay.go}>Review {pending > 1 ? "the next one" : "it"}<ArrowRight aria-hidden /></Link> : null}
+        </SalesLead>
+        <MoneyLine<View> label="Where every add-on stands" open={view === "ALL" || !count(view) ? null : view} onOpen={(key) => setView(key ?? "ALL")} stops={[
+          { key: "PENDING", label: "Waiting", Icon: Inbox, amount: pending, count: pending, held: true },
+          { key: "APPROVED", label: "On sale", Icon: CheckCircle2, amount: selling, count: selling, strong: true },
+          { key: "PAUSED", label: "Paused", Icon: Pause, amount: paused, count: paused, tone: "idle" },
+        ]} />
 
-      <section aria-busy={loading} className="mt-3 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white">
-        {loading && !data ? (
-          <p role="status" className="m-0 flex min-h-32 items-center justify-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 animate-spin" aria-hidden />Loading add-ons</p>
-        ) : error ? (
-          <p role="alert" className="m-0 px-4 py-6 text-sm text-red-700">{error}</p>
-        ) : rows.length === 0 ? (
-          <p className="m-0 px-4 py-10 text-center text-sm text-slate-500">{view === "PENDING" ? "No add-ons waiting." : "Nothing here yet."}</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] border-collapse text-left text-sm">
-              <thead>
-                <tr className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  <th className="px-4 py-2.5 font-semibold">Listing</th>
-                  <th className="px-4 py-2.5 font-semibold">Owner</th>
-                  <th className="px-4 py-2.5 font-semibold">Let by the month</th>
-                  <th className="px-4 py-2.5 font-semibold">Rent</th>
-                  <th className="px-4 py-2.5 font-semibold">Leases</th>
-                  <th className="px-4 py-2.5 font-semibold">Status</th>
-                  <th className="px-4 py-2.5 font-semibold">Since</th>
-                  <th className="w-14 px-4 py-2.5"><span className="sr-only">Review</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => {
-                  const href = reviewHref(r);
-                  return (
-                    <tr key={r.ref} className="border-0 border-t border-solid border-slate-100 align-middle hover:bg-slate-50/70">
-                      <td className="max-w-[240px] px-4 py-3">
-                        <p className="m-0 truncate font-semibold text-slate-900">{r.title || "Listing"}</p>
-                        <p className="m-0 truncate text-xs text-slate-500">{[readable(r.type), r.area].filter(Boolean).join(" · ")}</p>
-                      </td>
-                      <td className="px-4 py-3 text-slate-800">{r.owner || "Owner"}</td>
-                      <td className="max-w-[200px] truncate px-4 py-3 text-slate-700">{roomLabel(r)}</td>
-                      <td className="whitespace-nowrap px-4 py-3 font-semibold tabular-nums text-slate-900">{r.terms ? money(r.terms.monthlyRent, r.terms.currency) : "-"}</td>
-                      <td className="px-4 py-3 tabular-nums text-slate-700">{r.runningLeases}</td>
-                      <td className="px-4 py-3"><span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${STATUS[r.status].tone}`}>{STATUS[r.status].label}</span></td>
-                      <td className={`whitespace-nowrap px-4 py-3 tabular-nums ${r.status === "PENDING" ? "font-semibold text-amber-800" : "text-slate-500"}`}>{since(r.updatedAt)}</td>
-                      <td className="px-4 py-3 text-right">
-                        {href ? (
-                          <Link href={href} aria-label={`Review the add-on for ${r.title || "this listing"}`} title="Review on the property"
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-solid border-slate-200 bg-white text-slate-500 no-underline hover:border-[#02665e]/40 hover:bg-[#02665e]/5 hover:text-[#02665e]">
-                            <Eye className="size-4" aria-hidden />
-                          </Link>
-                        ) : null}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        <section className={pay.part} aria-label="Add-ons" aria-busy={loading}>
+          <div className={css.bar}>
+            <h2>{view === "ALL" ? "Every add-on" : STATUS[view].label}</h2><span>{rows.length}</span>
+            {view !== "ALL" ? <button type="button" onClick={() => setView("ALL")}>Show every add-on</button> : null}
           </div>
-        )}
-      </section>
+          {loading && !rows.length ? <Waiting label="Loading add-ons" /> : !rows.length ? (
+            <p className={css.empty}><b>{view === "PENDING" ? "No add-ons waiting" : "Nothing here yet"}</b>An add-on shows here once an owner sends it to NoLSAF.</p>
+          ) : (
+            <div className={css.scroll} data-sheet>
+              <table>
+                <thead><tr><th>Listing</th><th>Owner</th><th>Let by the month</th><th data-num>Rent a month</th><th data-num>Leases</th><th>Status</th><th>Since</th></tr></thead>
+                <tbody>
+                  {rows.map((r) => {
+                    const href = reviewHref(r);
+                    return (
+                      <tr key={r.ref} data-open-row={href ? "" : undefined} onClick={href ? () => router.push(href) : undefined}>
+                        <td data-wide>{href ? <Link href={href} onClick={(e) => e.stopPropagation()}>{r.title || "Listing"}</Link> : <b>{r.title || "Listing"}</b>}<small>{[readable(r.type), r.area].filter(Boolean).join(", ")}</small></td>
+                        <td data-name="Owner">{r.owner || "Owner"}</td>
+                        <td data-name="Let by the month">{roomLabel(r)}</td>
+                        <td data-num data-name="Rent a month"><b>{r.terms ? money(r.terms.monthlyRent, r.terms.currency) : "Not set"}</b></td>
+                        <td data-num data-name="Leases">{r.runningLeases}</td>
+                        <td data-name="Status"><Dot tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Dot></td>
+                        <td data-name="Since">{since(r.updatedAt)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </SalesCard>
     </div>
   );
 }

@@ -1,0 +1,24 @@
+/* The owner's phone dock: one flat green bar, the same green, mint and orange as
+   the top bar and side menu. */
+.dock { position: fixed; right: 0; bottom: 0; left: 0; z-index: 50; padding: 0 12px calc(8px + env(safe-area-inset-bottom)); pointer-events: none; }
+.dock > div { display: flex; align-items: center; height: 48px; padding: 0 4px; border: 1px solid #1d5b53; border-radius: 10px; background: #063f3a; box-shadow: 0 6px 16px rgba(4, 34, 30, 0.22); pointer-events: auto; }
+.dock a { position: relative; display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; height: 40px; border-radius: 7px; color: #a9cfc6; font-size: 10.5px; line-height: 1; text-decoration: none; white-space: nowrap; -webkit-tap-highlight-color: transparent; transition: color 0.15s, transform 0.15s, background-color 0.15s; }
+.dock a:active { transform: scale(0.94); }
+.dock a:focus-visible { outline: 2px solid #bdf3e3; outline-offset: 1px; }
+.dock svg { flex: none; width: 18px; height: 18px; }
+
+.dock a[aria-current] { color: #fff; font-weight: 600; }
+.dock a[aria-current] svg { color: #bdf3e3; }
+.dock a[aria-current]:not([data-main])::before { content: ""; position: absolute; top: -3px; width: 18px; height: 2px; border-radius: 0 0 2px 2px; background: #bdf3e3; animation: grow 0.25s ease-out; }
+
+.dock a[data-main] { margin: 0 4px; background: #bdf3e3; color: #063f3a; font-weight: 600; }
+.dock a[data-main] svg { color: #063f3a; }
+.dock a[data-main][aria-current] { background: #fff; }
+
+.dock b { position: absolute; top: 0; left: calc(50% + 6px); min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: #ffb072; box-shadow: 0 0 0 2px #063f3a; color: #4a1b0c; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; }
+
+@keyframes grow { from { transform: scaleX(0); } }
+
+@media (min-width: 768px) { .dock { display: none; } }
+@media (max-width: 339px) { .dock a { font-size: 9.5px; } }
+@media (prefers-reduced-motion: reduce) { .dock a, .dock a::before { animation: none !important; transition: none !important; } }

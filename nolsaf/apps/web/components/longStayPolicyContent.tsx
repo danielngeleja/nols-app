@@ -40,7 +40,7 @@ export const LONG_STAY_POLICY_SECTIONS = numberPolicy([
         ["Rent", "The monthly rent is entered in Tanzanian shillings (TZS)."],
         ["Lease length", "The shortest lease you accept is 3, 6 or 12 months. No lease is longer than 24 months."],
         ["Rent paid up front", "You may ask for at least 1 month and never more than your shortest lease."],
-        ["Security deposit", "You may ask for no deposit, or for a deposit of 1 or 2 months of rent."],
+        ["Security deposit", "You may ask for no deposit, half a month, 1 or 2 months of rent, or a fixed amount in TZS. The amount is shown before a tenant reserves."],
         ["Notice period", "The notice period is between 14 and 90 days."],
         ["Longer-lease discounts", "You may offer a discount of 1% to 30% on leases of 6 months or more and of 12 months or more."]],
       ["Bills", "You must state which bills are included in the rent and which the tenant pays: water, electricity, internet, security and service charge. Any estimate you give is a guide for the tenant and must be realistic."],

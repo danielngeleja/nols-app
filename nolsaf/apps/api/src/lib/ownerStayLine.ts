@@ -51,6 +51,8 @@ export function buildStayLine(input: {
   bookings: LineBooking[];
   blocks: LineBlock[];
   defaultCommissionPercent: number;
+  /** Stays NoLSAF moved here, with the payout agreed then. */
+  agreed?: Map<number, { ownerNet: number }>;
 }) {
   const { start } = lineWindow(input.todayStart);
   const dayOf = (at: Date) => Math.floor((at.getTime() - start.getTime()) / DAY);
@@ -75,7 +77,7 @@ export function buildStayLine(input: {
       const own = Number((b.property?.services as { commissionPercent?: unknown } | null)?.commissionPercent ?? NaN);
       const percent = Number.isFinite(own) && own >= 0 ? Math.min(100, own) : input.defaultCommissionPercent;
       const gross = Math.max(0, Number(b.totalAmount ?? 0) - Number(b.transportFare ?? 0));
-      earned[from] += extractOwnerPayoutFromAccommodationGross(gross, percent).ownerPayout;
+      earned[from] += input.agreed?.get(b.id)?.ownerNet ?? extractOwnerPayoutFromAccommodationGross(gross, percent).ownerPayout;
     }
   }
   for (const b of input.blocks) {

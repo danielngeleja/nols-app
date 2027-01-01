@@ -1,0 +1,21 @@
+.steps, .steps * { box-sizing: border-box; }
+.steps { position: relative; flex: none; padding: 13px 14px 9px; border-top: 1px solid #c6ddd5; background: #f1f9f6; }
+.steps ol { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0 0 12px; padding: 0; list-style: none; }
+.steps li { position: relative; display: grid; justify-items: center; gap: 5px; font-size: 12px; font-weight: 600; line-height: 1.25; text-align: center; color: #566b65; }
+.steps li + li::before { content: ""; position: absolute; top: 13px; right: calc(50% + 17px); left: calc(-50% + 17px); height: 2px; background: #c6ddd5; } .steps li[aria-current]::before { background: #02665e; }
+.steps i { display: grid; place-items: center; width: 28px; height: 28px; border: 2px solid #b4d8cd; border-radius: 50%; background: #fff; color: #5fa294; } .steps i svg { width: 14px; height: 14px; }
+.steps [data-done] { color: #063f3a; } .steps [data-done] i { border-color: #02665e; background: #02665e; color: #fff; }
+.steps [aria-current] { color: #8a4526; } .steps [aria-current] i { border-color: #f4b740; background: #f4b740; color: #063f3a; animation: call 2s ease-in-out infinite; }
+.steps .join { width: 100%; height: 42px; border: 0; border-radius: 6px; background: #02665e; font-family: inherit; font-size: 14px; font-weight: 650; color: #fff; cursor: pointer; } .steps .join:hover { background: #01534c; }
+.steps p { margin: 7px 0 0; font-size: 12.5px; text-align: center; color: #40564f; } .steps p button { padding: 3px 4px; border: 0; background: none; font: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 2px; color: #02665e; cursor: pointer; }
+.steps button:focus-visible { outline: 2px solid #063f3a; outline-offset: 2px; }
+/* It went through: the steps turn green one after the other, and the search goes on. */
+.steps[data-sent] { background: #e3f4ee; border-top: 2px solid #02665e; padding-bottom: 13px; animation: arrive .4s ease-out; } .steps[data-sent] li::before { background: #02665e; }
+.steps[data-sent] li i { animation: pop .45s cubic-bezier(.2, 1.6, .5, 1) backwards; } .steps[data-sent] li:nth-child(2) i { animation-delay: .25s; } .steps[data-sent] li:nth-child(3) i { animation-delay: .5s; }
+.close { position: absolute; z-index: 1; top: 5px; right: 5px; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 5px; background: none; color: #40564f; cursor: pointer; } .close:hover { background: #c9e8df; } .close svg { width: 15px; height: 15px; }
+.working { display: flex; align-items: center; gap: 12px; } .looking { flex: none; width: 92px; height: 69px; } .working > div { min-width: 0; } .working b { display: block; font-size: 15px; font-weight: 700; line-height: 1.3; color: #063f3a; } .working span { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; color: #40564f; } .working b + span:not(:last-child) { font-weight: 600; color: #02665e; }
+.glass { animation: look 9s 1s ease-in-out infinite; }
+@keyframes look { 0%, 18% { transform: none; } 25%, 43% { transform: translate(33px, -2px); } 50%, 68% { transform: translate(65px, 33px); } 75%, 93% { transform: translate(33px, 35px); } }
+@keyframes pop { from { opacity: 0; transform: scale(.3); } } @keyframes arrive { from { opacity: 0; transform: translateY(12px); } }
+@keyframes call { 50% { box-shadow: 0 0 0 5px rgb(244 183 64 / .28); } }
+@media (prefers-reduced-motion: reduce) { .steps, .steps i, .glass { animation: none !important; } }

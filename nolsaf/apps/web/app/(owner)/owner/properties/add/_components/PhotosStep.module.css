@@ -1,0 +1,103 @@
+/* Photos step: the wall on the left, what the photos should show on the right. */
+/* Clip, not hidden: hidden would stop the room bar from staying in reach on phones */
+.card.card { overflow: clip; }
+.body, .body *, .one, .one * { box-sizing: border-box; }
+.body { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 18rem; color: #063f3a; font-size: 13px; }
+.body :is(p, ol) { margin: 0; padding: 0; list-style: none; }
+.main { min-width: 0; padding: 16px 20px 20px; }
+
+/* Rooms to choose from; the chosen one is given to every photo tapped */
+.bar { margin-bottom: 14px; }
+.bar > div:first-child { display: flex; min-height: 38px; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.bar p { display: flex; align-items: center; flex-wrap: wrap; gap: 0 5px; font-size: 14px; font-weight: 600; }
+.bar p b { color: #02665e; }
+.bar p svg { width: 16px; height: 16px; margin-right: 3px; color: #02665e; }
+.areas { display: flex; flex-wrap: wrap; gap: 8px; }
+.areas b { min-width: 20px; padding: 0 6px; border-radius: 10px; background: #e3f3ed; color: #02665e; font-size: 12px; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+.areas [aria-pressed="true"] b { background: #02665e; color: #fff; }
+.areas small { color: #8a4526; font-size: 12px; font-weight: 600; }
+.areas [data-needed]:not([aria-pressed="true"]) { border-color: #c2703d; background: #fdf2ea; }
+.areas [data-needed]:not([aria-pressed="true"]) svg { color: #8a4526; }
+.more { min-height: 38px; margin: 0; padding: 0 8px; border: 0; background: none; color: #02665e; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.body .left { margin-bottom: 14px; padding: 9px 12px; border-radius: 8px; background: #fdf2ea; color: #8a4526; }
+
+/* The wall: the cover four times as large */
+.wall { display: grid; grid-auto-flow: dense; grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr)); gap: 10px; }
+.photo, .slot { position: relative; display: block; width: 100%; aspect-ratio: 4 / 3; margin: 0; overflow: hidden; padding: 0; border: 1px solid #9ab7ac; border-radius: 9px; background: #eef4f1; color: #063f3a; font: inherit; cursor: pointer; }
+.photo[data-cover], .slot[data-cover] { grid-row: span 2; grid-column: span 2; aspect-ratio: auto; }
+.photo img { position: absolute; width: 100%; height: 100%; inset: 0; object-fit: cover; transition: transform .25s; }
+.photo:hover:not(:disabled) img { transform: scale(1.03); }
+.photo:focus-visible, .slot:focus-visible { outline: 3px solid #02665e !important; outline-offset: 2px; }
+.room { position: absolute; right: 0; bottom: 0; left: 0; display: flex; align-items: center; gap: 7px; padding: 22px 11px 9px; background: linear-gradient(transparent, rgb(3 32 29 / .82)); color: #fff; font-size: 13px; font-weight: 600; text-align: left; }
+.room svg { width: 15px; height: 15px; flex: none; }
+.room[data-none] { padding-top: 9px; background: #a4521f; }
+.cover { position: absolute; top: 10px; left: 10px; display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 7px; background: #fff; color: #063f3a; font-size: 12.5px; font-weight: 700; }
+.cover svg { width: 14px; height: 14px; fill: #02665e; color: #02665e; }
+.busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: rgb(3 32 29 / .62); color: #fff; font-weight: 600; }
+.busy svg { width: 17px; height: 17px; }
+.mark { position: absolute; top: 9px; right: 9px; display: grid; width: 32px; height: 32px; place-items: center; border: 2px solid #fff; border-radius: 50%; background: rgb(3 32 29 / .6); color: #fff; }
+.mark svg { width: 17px; height: 17px; }
+.photo[data-on] { border-color: #02665e; box-shadow: 0 0 0 3px #02665e; }
+.photo[data-on] .mark { background: #02665e; }
+.slot { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 10px; border-style: dashed; background: #f7fbf9; text-align: center; }
+.slot:hover { border-color: #02665e; background: #eef6f3; }
+.slot svg { width: 22px; height: 22px; margin-bottom: 4px; color: #02665e; }
+.slot strong { font-size: 13.5px; font-weight: 600; }
+.slot small { color: #566b65; font-size: 12px; }
+.slot[data-cover] { min-height: 15rem; border-color: #02665e; background: #eef6f3; }
+
+.wall[data-empty] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.wall[data-empty] [data-cover] { grid-row: span 3; }
+
+/* What is shown and what is still missing */
+.side { display: flex; flex-direction: column; gap: 14px; padding: 14px 20px 20px; border-left: 1px solid #dde8e4; }
+.side > p { color: #566b65; font-size: 12px; }
+.side .add { justify-content: center; }
+.stops li { position: relative; display: flex; min-height: 44px; align-items: center; gap: 11px; }
+.stops li + li::before { position: absolute; bottom: calc(50% + 14px); left: 13px; width: 2px; height: calc(100% - 28px); background: #c9d9d3; content: ""; }
+.stops li[data-done] + li[data-done]::before { background: #02665e; }
+.stops span { display: grid; width: 28px; height: 28px; flex: none; place-items: center; border: 2px solid #9ab7ac; border-radius: 50%; background: #fff; color: #566b65; }
+.stops [data-done] span { border-color: #02665e; background: #02665e; color: #fff; }
+.stops span svg, .stops button svg { width: 14px; height: 14px; }
+.stops b { flex: 1; font-weight: 600; }
+.stops small { color: #02665e; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stops small[data-need] { color: #8a4526; font-size: 12px; font-weight: 600; }
+.stops button { display: inline-flex; min-height: 32px; align-items: center; gap: 4px; margin: 0 -8px 0 0; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: #02665e; font: inherit; font-weight: 600; cursor: pointer; }
+.stops button:hover { background: #e3f3ed; }
+.veil { position: absolute; z-index: 2; inset: 8px; display: flex; align-items: center; justify-content: center; gap: 10px; border: 2px dashed #02665e; border-radius: 10px; background: rgb(227 243 237 / .92); font-size: 16px; font-weight: 700; pointer-events: none; }
+
+/* One photo in the popup */
+.one { display: grid; gap: 14px; color: #063f3a; font-size: 13px; }
+.one b { font-weight: 600; }
+.ask { color: #8a4526; font-weight: 600; }
+.big { position: relative; height: clamp(170px, 36dvh, 300px); overflow: hidden; border-radius: 9px; background: #0d2b28; }
+.big img { position: absolute; width: 100%; height: 100%; inset: 0; object-fit: contain; }
+.big button { position: absolute; top: calc(50% - 19px); left: 9px; display: grid; width: 38px; height: 38px; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #fff; color: #063f3a; cursor: pointer; }
+.big button:last-child { right: 9px; left: auto; }
+.big button:disabled { display: none; }
+.big svg { width: 18px; height: 18px; }
+.place { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.place b { margin-right: auto; }
+.place button:disabled:not([aria-pressed="true"]) { opacity: .45; cursor: default; }
+.rooms { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.rooms > button { padding-inline: 10px; line-height: 1.25; text-align: left; }
+.drop { margin-right: auto; }
+
+@media (max-width: 1023px) {
+  .body { grid-template-columns: minmax(0, 1fr); }
+  .side { border-top: 1px solid #dde8e4; border-left: 0; }
+}
+@media (max-width: 640px) {
+  .main { padding: 14px 16px 16px; }
+  .side { padding: 12px 16px 16px; }
+  .wall { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .wall[data-empty] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .photo[data-cover], .wall .slot[data-cover] { grid-row: auto; min-height: 0; aspect-ratio: 3 / 2; }
+  .rooms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .place b { width: 100%; }
+  .place > button { flex: 1; justify-content: center; padding-inline: 8px; }
+  /* The rooms stay in reach while the photos scroll by */
+  .bar[data-on] { position: sticky; z-index: 3; top: 0; margin-inline: -16px; padding: 10px 16px; border-bottom: 1px solid #c9d9d3; background: #fff; }
+  .areas { flex-wrap: nowrap; overflow-x: auto; margin-inline: -16px; padding: 2px 16px 6px; scrollbar-width: none; }
+  .areas > button { flex: none; white-space: nowrap; }
+}

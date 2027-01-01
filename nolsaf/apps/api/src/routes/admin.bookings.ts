@@ -1,7 +1,8 @@
 // apps/api/src/routes/admin.bookings.ts
 import { Router } from "express";
 import { prisma } from "@nolsaf/prisma";
-import { requireAuth, requireRole } from "../middleware/auth";
+import { requireAuth, requireRole, blockImpersonated } from "../middleware/auth";
+import { requireAdminFinanceGrant } from "../middleware/financeGrant.js";
 import type { RequestHandler } from 'express';
 import { generateReadableCode, hashCode } from "../lib/codes";
 import { audit } from "../lib/audit";
@@ -24,6 +25,7 @@ import { classifyBookingAttempt } from "../lib/bookingAttemptState.js";
 import { bookingsInNeed, doorsFor, ownerCodeHabit } from "../lib/bookingDoor.js";
 import { bookingPulse, MOMENTS, momentWhere } from "../lib/bookingPulse.js";
 import { plainCell } from "../lib/csv.js";
+import { registerRelocation, caseHistory, ridesTo } from "../lib/bookingRelocation.js";
 
 export const router = Router();
 router.use(requireAuth as unknown as RequestHandler, requireRole("ADMIN") as unknown as RequestHandler);
@@ -44,6 +46,8 @@ router.param("id", (async (req, res, next, value) => {
     next(err);
   }
 }) as any);
+
+registerRelocation(router, blockImpersonated as RequestHandler, requireAdminFinanceGrant as RequestHandler);
 
 /* ----------------------------- Utilities ------------------------------ */
 
@@ -481,6 +485,7 @@ router.get("/:id", async (req, res) => {
   const b = await prisma.booking.findUnique({
     where: { id },
     include: {
+        nrmsReservation: { select: { adults: true, children: true } },
         property: { 
           select: {
             id: true,
@@ -567,8 +572,12 @@ router.get("/:id", async (req, res) => {
     const ownerId = (b as any).property?.owner?.id;
     const [doors, codeHabit] = await Promise.all([doorsFor(prisma, [b]), ownerId ? ownerCodeHabit(prisma, ownerId) : null]);
     
+    const relocationCases = await caseHistory(prisma, id);
     const response: any = {
       ...b,
+      relocationCases,
+      // Paid rides that still go to the place the guest is leaving, or already left.
+      rides: await ridesTo(prisma, b, relocationCases.find((row) => row.status === "RELOCATED")?.fromPropertyId ?? b.propertyId),
       door: doors.get(b.id),
       codeHabit,
       attemptState: attempt?.state ?? null,

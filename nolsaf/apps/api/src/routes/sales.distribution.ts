@@ -34,6 +34,8 @@ import { rateLimitWithRedis } from "../lib/redisRateLimitStore.js";
 import { CONTRACT_EARNING_STATUSES } from "../lib/salesPartner.js";
 import { buildPropertySlug, nightlyPriceOptions, toPublicCard } from "../lib/publicPropertyDto.js";
 import { currentLongStayRates, publicLongStayPrice, publicLongStayView } from "../lib/longStay/listing.js";
+import { longStayOpen } from "../lib/longStay/fees.js";
+import { addonLines, addonOnSale, termsForLine } from "../lib/longStay/leaseBlock.js";
 import { extractPublicKeyFromSlug } from "../lib/publicPropertyKey.js";
 import {
   bookingOutcome, checkCollectionNote, eatDayKeys, eatPeriodStart, isLikelyBot, MAX_PINNED, newDistributionCode, newPortfolioToken, publicNote,
@@ -174,7 +176,11 @@ publicRouter.get("/:code", publicLimit, asyncHandler(async (req, res) => {
     const commission = Number.isFinite(configuredCommission) && configuredCommission >= 0 && configuredCommission <= 100
       ? configuredCommission : systemCommission;
     const safeCommission = Number.isFinite(commission) ? Math.max(0, Math.min(100, commission)) : 0;
-    return { ...card, cardPrice: ownerRate && card.currency ? { kind: "NIGHT", currency: card.currency, amount: Math.round(ownerRate * (1 + safeCommission / 100) * 100) / 100 } : null };
+    // A nightly place that also rents by the month says both prices.
+    const addon = addonOnSale(property.longStayListing) && property.longStayListing.currency === "TZS" && longStayOpen() ? publicLongStayView(property.longStayListing, []) : null;
+    const rents = addon ? (addonLines(property.longStayListing) ?? [null]).map((line) => publicLongStayPrice(termsForLine(addon, line), longStayRates)?.monthlyRent ?? 0).filter((rent) => rent > 0) : [];
+    const monthly = rents.length ? { currency: "TZS", amount: Math.min(...rents) } : null;
+    return { ...card, monthly, cardPrice: ownerRate && card.currency ? { kind: "NIGHT", currency: card.currency, amount: Math.round(ownerRate * (1 + safeCommission / 100) * 100) / 100 } : null };
   });
   return res.json({
     partner: {
@@ -310,7 +316,7 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
   const [properties, { pinned, hidden }, contract, referral] = await Promise.all([
     db.property.findMany({
       where: collectionProperty(partnerId, pickIds, lines), orderBy: { id: "desc" },
-      select: { id: true, title: true, rentalMode: true, nrmsBookingKey: true, city: true, regionName: true,
+      select: { id: true, title: true, rentalMode: true, nrmsBookingKey: true, city: true, regionName: true, longStayListing: { select: { kind: true, addonStatus: true } },
         salesAttributions: { where: { salesPartnerId: partnerId, status: { in: ["VERIFIED", "ACTIVE"] } }, select: { status: true } },
       },
     }),
@@ -435,6 +441,8 @@ partnerRouter.get("/distribution", asyncHandler(async (req: SalesAuthedRequest, 
       slug: buildPropertySlug(String(p.title || ""), String(p.nrmsBookingKey || "")),
       pinned: pinnedSet.has(p.id) && !hiddenSet.has(p.id), hidden: hiddenSet.has(p.id),
       rentalMode: p.rentalMode === "LONG_STAY" ? "LONG_STAY" : "NIGHTLY",
+      // Also let by the month, now or in this period: its reservations count beside its bookings.
+      monthly: p.rentalMode !== "LONG_STAY" && (addonOnSale(p.longStayListing) || allTenanciesByProperty.has(p.id) || tenancyByProperty.has(p.id)),
       pick: pickSet.has(p.id) && !p.salesAttributions.length,
       earningStatus: p.salesAttributions.some((a: any) => a.status === "ACTIVE") ? "ACTIVE" : p.salesAttributions.length ? "VERIFIED" : "PICK",
       opens: Number(opensByProperty.get(p.id)?._count.id || 0),
@@ -574,7 +582,7 @@ partnerRouter.get("/distribution/picks", settingsLimit, asyncHandler(async (req:
     },
     orderBy: { id: "desc" },
     take: 40,
-    select: { id: true, title: true, type: true, rentalMode: true, city: true, regionName: true, district: true, nrmsBookingKey: true, photos: true },
+    select: { id: true, title: true, type: true, rentalMode: true, city: true, regionName: true, district: true, nrmsBookingKey: true, photos: true, longStayListing: { select: { kind: true, addonStatus: true } } },
   });
   const [low, blocked] = await Promise.all([lowRatedAmong(db, rows.map((r: any) => r.id)), blockedPickIds(db, rows.map((r: any) => r.id))]);
   const photo = (p: any) => (Array.isArray(p.photos) && typeof p.photos[0] === "string" ? p.photos[0] : null);
@@ -584,7 +592,7 @@ partnerRouter.get("/distribution/picks", settingsLimit, asyncHandler(async (req:
     maxPicks: MAX_PICKS,
     results: rows.filter((r: any) => !low.has(r.id) && !blocked.has(r.id)).slice(0, 20).map((r: any) => ({
       slug: buildPropertySlug(String(r.title || ""), String(r.nrmsBookingKey || "")),
-      title: r.title, type: r.type, rentalMode: r.rentalMode === "LONG_STAY" ? "LONG_STAY" : "NIGHTLY", place: [r.district, r.city || r.regionName].filter(Boolean).join(", ") || null, photo: photo(r),
+      title: r.title, type: r.type, rentalMode: r.rentalMode === "LONG_STAY" ? "LONG_STAY" : "NIGHTLY", monthly: r.rentalMode !== "LONG_STAY" && addonOnSale(r.longStayListing), place: [r.district, r.city || r.regionName].filter(Boolean).join(", ") || null, photo: photo(r),
     })),
   });
 }));

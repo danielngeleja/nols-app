@@ -1,6 +1,7 @@
 import { moneyJobDone, moneyJobFailed } from "../lib/moneyJobs.js";
 import { alertOverdueOwnerClaims } from "../lib/ownerClaimTime.js";
 import { reconcileStalePayouts } from "../services/payouts/reconciliation.js";
+import { tellOwnersOfDelayedPayouts } from "../services/payouts/ownerPayoutNotices.js";
 
 const DEFAULT_INTERVAL_MS = 5 * 60_000; // 5 minutes — reconciliation is a fallback, not the primary path (callbacks are)
 
@@ -28,6 +29,13 @@ export function startDisbursementReconciliationWorker({ intervalMs = DEFAULT_INT
     } catch (error) {
       console.error("[disbursement-reconciliation] worker failed", error);
       await moneyJobFailed("payout-reconciliation", error);
+    }
+    // After the check above, so a transfer it just confirmed is not called late.
+    try {
+      const told = await tellOwnersOfDelayedPayouts();
+      if (told) console.log(`[owner-payouts] delayed payouts told to their owners: ${told}`);
+    } catch (error) {
+      console.error("[owner-payouts] delay notice failed", error);
     } finally {
       running = false;
     }

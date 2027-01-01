@@ -1,5 +1,5 @@
 /** The listed events a group can ask stays for. The server checks the choice again. */
-import { addDays, isLong, type EventBasics, type Nights } from "./eventStays";
+import { addDays, isLong, type EventBasics, type Nights, type ProgrammeShort } from "./eventStays";
 
 export type GroupEventOption = { key: string; slug: string; city: string; name: string; region: string; venue: string | null; radiusKm: number; startsOn: string; endsOn: string; nights: Nights };
 
@@ -7,10 +7,10 @@ export type GroupEventOption = { key: string; slug: string; city: string; name: 
 const OPEN_DAYS = 365;
 export const eventKey = (slug: string, city: string) => `${slug}/${city}`;
 
-/** One choice for each city where NoLSAF books stays, soonest first. */
-export function groupEventOptions(events: EventBasics[], today: string): GroupEventOption[] {
-  return events.flatMap(({ slug, name, startsOn, endsOn, places }) => {
-    if (!startsOn || !endsOn || endsOn < today || addDays(startsOn, -OPEN_DAYS) > today) return [];
+/** One choice for each city where NoLSAF books stays, soonest first. A programme takes no group requests: offers come from every owner near the venue. */
+export function groupEventOptions(events: Array<EventBasics & { programme?: ProgrammeShort | null }>, today: string): GroupEventOption[] {
+  return events.flatMap(({ slug, name, startsOn, endsOn, places, programme }) => {
+    if (programme || !startsOn || !endsOn || endsOn < today || addDays(startsOn, -OPEN_DAYS) > today) return [];
     return places.filter((p) => p.open).map((p) => {
       // As the event page opens: the night before and the night after, around the next day something happens there.
       const next = p.days.find((d) => d.on >= today)?.on;

@@ -134,7 +134,7 @@ export default function LegalModal() {
             onCopy={isConfidential ? (e) => e.preventDefault() : undefined}
             onCut={isConfidential ? (e) => e.preventDefault() : undefined}
           >
-            <div className={isConfidential ? "" : "bg-white border border-slate-200 rounded-xl p-4 sm:p-6"}>
+            <div>
               {blockedForPrint && isConfidential ? (
                 <div className="text-sm text-slate-700">Confidential document. Printing is disabled.</div>
               ) : isPolicyType && doc ? (

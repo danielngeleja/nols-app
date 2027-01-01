@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Check, Copy, Download, ExternalLink, MessageCircle, Share2 } from "lucide-react";
 import QRCode from "@/components/QRCode";
-import { eventDays, type EventBasics } from "@/lib/eventStays";
+import { eventDays, type EventBasics, type ProgrammeShort } from "@/lib/eventStays";
 import { downloadPoster } from "@/lib/eventPoster";
 import { linkFor, shareWords, type Tongue } from "@/lib/partnerEvent";
 import css from "./partner-events.module.css";
@@ -11,19 +11,19 @@ import css from "./partner-events.module.css";
 type City = { slug: string; region: string };
 
 /** The partner's own link with a message ready to send: pick a city, pick a language, send. */
-export default function ShareCard({ who, event, url, cities, city, onCity, off }: { who: "guests" | "owners"; event: EventBasics; url: string; cities: City[]; city: string; onCity: (slug: string) => void; off: boolean }) {
+export default function ShareCard({ who, event, programme, url, cities, city, onCity, off }: { programme?: ProgrammeShort | null; who: "guests" | "owners"; event: EventBasics; url: string; cities: City[]; city: string; onCity: (slug: string) => void; off: boolean }) {
   const [tongue, setTongue] = useState<Tongue>("sw");
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
   const guests = who === "guests", region = cities.find((c) => c.slug === city)?.region ?? null;
   // Only a guest's link is counted by where it was shared.
   const link = (channel: string) => linkFor(url, city, guests ? channel : undefined);
-  const words = shareWords(who, tongue, event, region ?? (cities.length === 1 ? cities[0].region : null));
+  const words = shareWords(who, tongue, event, region ?? (cities.length === 1 ? cities[0].region : null), programme);
   const copy = async () => {
     try { await navigator.clipboard.writeText(`${words}: ${link("copy")}`); setCopied(true); setTimeout(() => setCopied(false), 2200); } catch { setError("It was not copied. Open the page and copy its address."); }
   };
   const share = async () => { try { await navigator.share({ text: words, url: link("other") }); } catch { /* Closed. */ } };
-  const poster = () => downloadPoster({ event: event.name, days: eventDays(event), region: region ?? "", link: link("qr"), guests }).catch(() => setError("The poster was not made. Try again."));
+  const poster = () => downloadPoster({ event: event.name, days: eventDays(event), region: region ?? "", link: link("qr"), guests, programme }).catch(() => setError("The poster was not made. Try again."));
   return (
     <section className={css.share} aria-label={guests ? "Your link for guests" : "Your link for owners"} data-off={off || undefined}>
       <button type="button" className={css.qr} disabled={off} onClick={() => void poster()} aria-label="Download a poster with this code"><QRCode value={link("qr")} size={208} /><span><Download aria-hidden />Poster</span></button>

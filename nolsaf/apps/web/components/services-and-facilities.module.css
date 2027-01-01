@@ -1,0 +1,22 @@
+/* What the property offers, sorted by what it is for. */
+.card { box-sizing: border-box; min-width: 0; overflow: hidden; border: 1px solid #d3e4de; border-radius: 8px; background: #fff; color: #10221f; font-size: 13px; line-height: 1.45; }
+.card * { box-sizing: border-box; }
+.head { padding: 16px 20px; border-bottom: 1px solid #dfebe7; }
+.head h2 { margin: 0; color: #063f3a; font-size: 16px; font-weight: 600; }
+.head p { margin: 2px 0 0; color: #566b65; }
+.groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 20px 32px; padding: 16px 20px 20px; }
+.groups h3 { margin: 0 0 12px; padding-bottom: 7px; border-bottom: 2px solid #a9cfc3; color: #02665e; font-size: 13px; font-weight: 600; }
+.groups ul { display: grid; gap: 11px; margin: 0; padding: 0; list-style: none; }
+.groups li { display: flex; min-width: 0; align-items: center; gap: 11px; }
+.groups i { display: grid; width: 36px; height: 36px; flex: none; place-items: center; border: 2px solid #9ac5b8; border-radius: 50%; background: #eef6f3; color: #02665e; }
+.groups svg { width: 17px; height: 17px; }
+.groups b { display: block; color: #063f3a; font-weight: 600; overflow-wrap: anywhere; }
+.groups small { display: block; color: #566b65; font-size: 12px; overflow-wrap: anywhere; }
+.groups [data-none] i { border-color: #cfdad6; border-style: dashed; background: #fff; color: #7b8d87; }
+.groups [data-none] b { color: #566b65; }
+@media (max-width: 640px) {
+  .head { padding-inline: 14px; }
+  .groups { grid-template-columns: 1fr 1fr; gap: 20px 14px; padding: 14px 14px 18px; }
+  .groups li { gap: 9px; }
+  .groups i { width: 32px; height: 32px; }
+}

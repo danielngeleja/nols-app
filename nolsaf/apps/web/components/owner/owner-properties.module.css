@@ -36,6 +36,7 @@
 .facts .rate svg { color: #c4703f; }
 .facts .rooms svg { color: #2b7389; }
 .facts .wild svg { color: #5b7f45; }
+.homes .facts .hosting { min-width: 0; max-width: 100%; } .facts .hosting a { display: flex; min-width: 0; align-items: center; gap: 6px; color: #02665e; font-weight: 600; text-decoration: none; }
 .rate a { display: inline-flex; align-items: center; gap: 6px; color: #8a4526; text-decoration: none; }
 .rate a:hover { text-decoration: underline; }
 .rate a svg { fill: #c4703f; }

@@ -631,7 +631,8 @@ export const PropertyLocationMap = memo(function PropertyLocationMap({
                 )
               : null}
 
-            {/* One compact line: where the pin is and how sure we are */}
+            {/* One block: where the pin is, how sure we are, and the ways to move it */}
+            <div className="ap-pin-block">
             <div className={`ap-pin-row${hasCoords ? "" : " is-empty"}`}>
               <span className="ap-pin-row-ico" aria-hidden>
                 <MapPin className="h-4 w-4" />
@@ -657,64 +658,64 @@ export const PropertyLocationMap = memo(function PropertyLocationMap({
                   </>
                 )}
               </span>
+              <div className="ap-card-actions">
+                <button
+                  type="button"
+                  onClick={detectLocation}
+                  disabled={isDetectingLocation}
+                  className={`ap-btn${hasCoords || locationDenied ? "" : " is-primary"}`}
+                >
+                  {isDetectingLocation ? (
+                    <>
+                      <LocateFixed className="h-4 w-4 animate-pulse" /> Locating
+                    </>
+                  ) : locationDenied ? (
+                    <>
+                      <LocateOff className="h-4 w-4" /> Allow location
+                    </>
+                  ) : hasCoords ? (
+                    <>
+                      <LocateFixed className="h-4 w-4" /> Re-detect
+                    </>
+                  ) : (
+                    <>
+                      <LocateFixed className="h-4 w-4" /> Use my location
+                    </>
+                  )}
+                </button>
+
+                <button type="button" onClick={openMap} className="ap-btn">
+                  <MapIcon className="h-4 w-4" />
+                  Open map
+                </button>
+
+                {hasCoords && onClear ? (
+                  <button type="button" onClick={onClear} className="ap-btn-text">
+                    Clear
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            {footer}
             </div>
 
             {locationDetected && locationDetected.accuracy !== null && locationDetected.accuracy !== undefined && locationDetected.accuracy > 100 ? (
-              <p className="m-0 flex items-start gap-2 text-[12.5px] leading-5 text-white/80">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-white" />
+              <p className="m-0 flex items-start gap-2 text-[12.5px] leading-5 text-[#304d46]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#b4622a]" />
                 <span>
-                  <span className="font-semibold text-white">Weak GPS signal.</span> Step outside or adjust the pin on the map.
+                  <span className="font-semibold text-[#063f3a]">Weak GPS signal.</span> Step outside or adjust the pin on the map.
                 </span>
               </p>
             ) : null}
 
             {/* Soft hints stay visible with a pin, errors only without one */}
             {locationError && (errorTone === "info" || !hasCoords) ? (
-              <p className={`m-0 flex items-start gap-2 text-[12.5px] leading-5 ${errorTone === "info" ? "text-white/75" : "text-red-300"}`}>
-                {errorTone === "info" ? <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-white/70" /> : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />}
+              <p className={`m-0 flex items-start gap-2 text-[12.5px] leading-5 ${errorTone === "info" ? "text-[#304d46]" : "text-[#9d4031]"}`}>
+                {errorTone === "info" ? <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#566b65]" /> : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />}
                 <span>{locationError}</span>
               </p>
             ) : null}
 
-            {footer}
-
-            <div className="ap-card-actions">
-              <button
-                type="button"
-                onClick={detectLocation}
-                disabled={isDetectingLocation}
-                className={`ap-btn${hasCoords || locationDenied ? "" : " is-primary"}`}
-              >
-                {isDetectingLocation ? (
-                  <>
-                    <LocateFixed className="h-4 w-4 animate-pulse" /> Locating
-                  </>
-                ) : locationDenied ? (
-                  <>
-                    <LocateOff className="h-4 w-4" /> Allow location
-                  </>
-                ) : hasCoords ? (
-                  <>
-                    <LocateFixed className="h-4 w-4" /> Re-detect
-                  </>
-                ) : (
-                  <>
-                    <LocateFixed className="h-4 w-4" /> Use my location
-                  </>
-                )}
-              </button>
-
-              <button type="button" onClick={openMap} className="ap-btn">
-                <MapIcon className="h-4 w-4" />
-                Open map
-              </button>
-
-              {hasCoords && onClear ? (
-                <button type="button" onClick={onClear} className="ap-btn-text">
-                  Clear
-                </button>
-              ) : null}
-            </div>
           </div>
         </div>
       )}
@@ -744,7 +745,7 @@ export const PropertyLocationMap = memo(function PropertyLocationMap({
           <div className="relative overflow-hidden">
             <div
               ref={containerRef}
-              className="w-full bg-[#151b1e]"
+              className="w-full bg-[#eef6f3]"
               style={{ height: 380, minHeight: 320, maxHeight: 460 }}
             />
 
@@ -843,9 +844,9 @@ export const PropertyLocationMap = memo(function PropertyLocationMap({
             ) : null}
 
             {mapInitError ? (
-              <div className="absolute inset-0 z-[11] flex flex-col items-center justify-center gap-2 bg-[#151b1e]/90 px-6 text-center">
-                <AlertCircle className="h-6 w-6 text-red-300" />
-                <p className="text-xs text-white/75">{mapInitError}</p>
+              <div className="absolute inset-0 z-[11] flex flex-col items-center justify-center gap-2 bg-[#f7fbf9] px-6 text-center">
+                <AlertCircle className="h-6 w-6 text-[#9d4031]" />
+                <p className="text-xs text-[#304d46]">{mapInitError}</p>
               </div>
             ) : null}
           </div>
@@ -855,7 +856,7 @@ export const PropertyLocationMap = memo(function PropertyLocationMap({
       {/* Below-map messages (map panel only) */}
       <div className="mt-2 space-y-1">
         {hasInitialized && tokenResolved && !mapToken ? (
-          <div className="flex items-center gap-1 text-xs text-white/70">
+          <div className="flex items-center gap-1 text-xs text-[#566b65]">
             <AlertCircle className="h-3.5 w-3.5" />
             <span>Map token is not configured, so live pinning is unavailable right now.</span>
           </div>

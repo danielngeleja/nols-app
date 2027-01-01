@@ -1,0 +1,22 @@
+/* Same gutter as the page above it, so both edges line up */
+.wrap { box-sizing: border-box; padding: 0 12px 10px; container-type: inline-size; }
+.spaced { flex: none; padding-top: 8px; }
+.bar { box-sizing: border-box; display: flex; min-height: 44px; align-items: center; gap: 10px; padding: 0 8px; border: 1px solid #c9d9d3; border-radius: 8px; background: #fff; font-size: 13px; }
+.policies { display: none; flex: 1; justify-content: center; border-inline: 1px solid #dde8e4; }
+.policies a, .link { box-sizing: border-box; display: inline-flex; min-height: 34px; align-items: center; gap: 7px; margin: 0; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: #46635b; font: inherit; font-size: 13px; font-weight: 500; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.link { color: #02665e; font-weight: 600; }
+.link svg { width: 16px; height: 16px; }
+.link svg:last-child:not(:first-child) { width: 13px; height: 13px; }
+:is(.policies a, .link):hover { background: #eef6f3; color: #02665e; text-decoration: none; }
+:is(.policies a, .link, .list a)[aria-current] { background: #e3f3ed; color: #02665e; font-weight: 600; }
+:is(.policies a, .link, .list a):focus-visible { outline: 2px solid #02665e !important; outline-offset: -2px; }
+.folded { position: relative; margin-inline: auto; }
+.list { position: absolute; z-index: 50; bottom: calc(100% + 12px); left: 50%; box-sizing: border-box; width: 15rem; padding: 6px; border: 1px solid #c9d9d3; border-radius: 10px; background: #fff; box-shadow: 0 18px 40px -18px rgb(6 63 58 / .45); transform: translateX(-50%); outline: none; }
+.list a { display: flex; min-height: 40px; box-sizing: border-box; align-items: center; padding: 0 12px; border-radius: 7px; color: #063f3a; font-size: 13.5px; font-weight: 500; text-decoration: none; }
+.list a:hover { background: #eef6f3; color: #02665e; text-decoration: none; }
+.help { display: flex; gap: 2px; margin-left: auto; }
+
+@container (min-width: 66rem) {
+  .policies { display: flex; }
+  .folded { display: none; }
+}

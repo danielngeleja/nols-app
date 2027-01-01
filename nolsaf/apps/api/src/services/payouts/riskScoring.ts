@@ -26,6 +26,7 @@
 
 import { prisma } from "@nolsaf/prisma";
 import { lastStaffSignInReset } from "./securityWait.js";
+import { agreedAccounts } from "./routeAccounts.js";
 import type { Disbursement, PayoutAccount } from "@prisma/client";
 import { getFxRates } from "../../lib/fx.js";
 
@@ -35,6 +36,7 @@ export type RiskFlag =
   | "RECENT_ACCOUNT_CHANGE"
   | "RECENT_SIGN_IN_RESET"
   | "PAYEE_HAS_PRIOR_PAYOUT_ELSEWHERE"
+  | "AGREED_EVENT_ACCOUNT"
   | "FIRST_PAYOUT_TO_BENEFICIARY"
   | "AMOUNT_ABOVE_NORMAL_RANGE"
   | "ACCOUNT_SHARED_ACROSS_PARTNERS"
@@ -179,6 +181,18 @@ export function isAfterHours(date: Date, timeZone = businessTimeZone()): boolean
   return hour >= AFTER_HOURS_START_HOUR || hour < AFTER_HOURS_END_HOUR;
 }
 
+/** True when this account, or every other account the payee was paid into, was agreed in an event's terms. */
+async function secondAccountAgreed(userId: number, accountId: number, disbursementId: number): Promise<boolean> {
+  const agreed = await agreedAccounts(userId);
+  if (!agreed.size) return false;
+  if (agreed.has(accountId)) return true;
+  const others = await prisma.disbursement.findMany({
+    where: { status: "PAID", id: { not: disbursementId }, payoutAccountId: { not: accountId }, payoutAccount: { is: { userId } } },
+    select: { payoutAccountId: true }, distinct: ["payoutAccountId"],
+  });
+  return others.length > 0 && others.every((row) => agreed.has(row.payoutAccountId));
+}
+
 /**
  * Assesses one already-approved disbursement. Reads only — never mutates.
  * Callers persist `riskLevel`/`riskFlags` themselves at batch-formation time.
@@ -219,7 +233,13 @@ export async function assessDisbursementRisk(
       payoutAccount: { is: { userId: payoutAccount.userId } },
     },
   });
-  if (priorPaidElsewhere > 0) flags.push("PAYEE_HAS_PRIOR_PAYOUT_ELSEWHERE");
+  if (priorPaidElsewhere > 0) {
+    // An owner hosting a sponsored event has two accounts on purpose. That
+    // explains a second destination only when they accepted it with a code, and
+    // never while either account is newly changed: the takeover rule stands.
+    const explained = !flags.includes("RECENT_ACCOUNT_CHANGE") && (await secondAccountAgreed(payoutAccount.userId, disbursement.payoutAccountId, disbursement.id));
+    flags.push(explained ? "AGREED_EVENT_ACCOUNT" : "PAYEE_HAS_PRIOR_PAYOUT_ELSEWHERE");
+  }
 
   // First payout ever paid to this exact destination. On its own this is
   // just onboarding; it earns its weight only alongside the flag above.
@@ -310,7 +330,7 @@ export async function assessDisbursementRisk(
  * destination they have used before is excluded elsewhere, and the hour a
  * system approval happens says nothing about takeover.
  */
-const AUTO_LANE_HARMLESS_FLAGS: ReadonlySet<RiskFlag> = new Set(["FIRST_PAYOUT_TO_BENEFICIARY", "AFTER_HOURS_APPROVAL"]);
+const AUTO_LANE_HARMLESS_FLAGS: ReadonlySet<RiskFlag> = new Set(["FIRST_PAYOUT_TO_BENEFICIARY", "AFTER_HOURS_APPROVAL", "AGREED_EVENT_ACCOUNT"]);
 
 /** LOW, or MEDIUM where every flag is harmless. Anything else needs a person. */
 export function isAutoLaneRisk(assessment: RiskAssessment): boolean {
@@ -333,6 +353,7 @@ const FLAG_WEIGHTS: Record<RiskFlag, number> = {
   RECENT_SIGN_IN_RESET: 6,
   AMOUNT_ABOVE_NORMAL_RANGE: 2,
   PAYEE_HAS_PRIOR_PAYOUT_ELSEWHERE: 1,
+  AGREED_EVENT_ACCOUNT: 0,
   FIRST_PAYOUT_TO_BENEFICIARY: 1,
   AFTER_HOURS_APPROVAL: 1,
 };

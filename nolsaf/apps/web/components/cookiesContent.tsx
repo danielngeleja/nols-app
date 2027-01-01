@@ -1,5 +1,3 @@
-"use client";
-
 import Link from "@/components/PolicyLink";
 import { TermsSection } from "./Terms";
 

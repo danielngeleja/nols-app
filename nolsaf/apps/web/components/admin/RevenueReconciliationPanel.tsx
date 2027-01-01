@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, RefreshCw, Scale } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 
-type Stream = "ACCOMMODATION" | "TOUR" | "TRANSPORT" | "GROUP_STAY" | "SUBSCRIPTION" | "LONG_STAY" | "EVENT_HIRE";
+type Stream = "ACCOMMODATION" | "TOUR" | "TRANSPORT" | "GROUP_STAY" | "SUBSCRIPTION" | "LONG_STAY" | "EVENT_HIRE" | "EVENT_ENTRY" | "EVENT_CONTRIBUTION" | "EVENT_SPONSOR";
 type Kind = "MISSING" | "OTHER_PERIOD" | "LEDGER_ONLY" | "AMOUNT";
 
 type StreamRow = {

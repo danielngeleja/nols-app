@@ -1,5 +1,7 @@
 import { REGIONS } from "./tzRegions";
 
+const FURNISHINGS: Record<string, string> = { FURNISHED: "Furnished", SEMI: "Semi-furnished", UNFURNISHED: "Unfurnished" };
+
 /*
  * What Google and the browser tab call each view of the browse page.
  *
@@ -40,12 +42,13 @@ const REGION_NAMES = new Map([...REGIONS.map((region) => region.name), "ZANZIBAR
 /** A region we know, however it was written; null for anything else. */
 export const regionName = (value: string | null | undefined) => (value ? REGION_NAMES.get(keyOf(value)) ?? null : null);
 
-export function browsePath({ kind = "stays", region = null, type = null }: { kind?: Kind; region?: string | null; type?: string | null }): string {
+export function browsePath({ kind = "stays", region = null, type = null, furnishing = null }: { kind?: Kind; region?: string | null; type?: string | null; furnishing?: string | null }): string {
   const params = new URLSearchParams();
   if (kind === "monthly") params.set("rental", "long-stay");
   if (kind === "events") params.set("rental", "events");
   if (region && kind !== "events") params.set("region", keyOf(region));
   if (type) params.set("types", type);
+  if (furnishing && kind === "monthly") params.set("furnishing", furnishing);
   const query = params.toString();
   return `/public/properties${query ? `?${query}` : ""}`;
 }
@@ -61,15 +64,17 @@ export function browseSeo(params: Params, total = 0): BrowseSeo {
   const at = region ?? "Tanzania";
   const label = type ? TYPES[type] : null;
   const many = (noun: string) => (total >= 5 ? `Choose from ${total} ${noun} in ${at}.` : `Find ${noun} in ${at}.`);
-  const path = browsePath({ kind, region, type });
-  const list = new URLSearchParams({ page: "1", pageSize: "20", ...(kind === "monthly" ? { rental: "long-stay" } : {}), ...(region ? { region: keyOf(region) } : {}), ...(type ? { types: type } : {}) });
+  const furnishing = kind === "monthly" && FURNISHINGS[one("furnishing")] ? one("furnishing") : null;
+  const path = browsePath({ kind, region, type, furnishing });
+  const list = new URLSearchParams({ page: "1", pageSize: "20", ...(kind === "monthly" ? { rental: "long-stay" } : {}), ...(region ? { region: keyOf(region) } : {}), ...(type ? { types: type } : {}), ...(furnishing ? { furnishing } : {}) });
   const base = { path, api: kind === "events" ? "/api/public/properties/event-venues" : `/api/public/properties?${list}`, search: Boolean(q) };
 
+  const homes = furnishing ? `${FURNISHINGS[furnishing]} ${(label ?? "Homes").toLowerCase()}` : label ?? "Homes";
   if (kind === "monthly") return {
     ...base,
-    title: `NoLSAF | ${label ?? "Homes"} for Rent by the Month${region ? `, ${region}` : ""}`,
-    description: `${many(label ? `${label.toLowerCase()} to rent` : "homes to rent")} No broker fee, and we hold your first month until you move in. Nyumba za kupanga kwa mwezi.`,
-    heading: `${label ?? "Homes"} to rent by the month${region ? ` in ${region}` : ""}`,
+    title: `NoLSAF | ${furnishing ? `${FURNISHINGS[furnishing]} ${label ?? "Homes"}` : homes} for Rent by the Month${region ? `, ${region}` : ""}`,
+    description: `${many(`${homes.toLowerCase()} to rent`)} No broker fee, and we hold your first month until you move in. Nyumba za kupanga kwa mwezi.`,
+    heading: `${homes} to rent by the month${region ? ` in ${region}` : ""}`,
   };
   if (kind === "events") return {
     ...base,

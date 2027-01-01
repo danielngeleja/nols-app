@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@nolsaf/prisma", () => ({ prisma: {} }));
+const db = vi.hoisted(() => ({ prisma: {} as any }));
+vi.mock("@nolsaf/prisma", () => db);
 
-import { allocateWithdrawal, amountWithdrawalFingerprint } from "./partialWithdrawal.js";
+import { allocateWithdrawal, amountWithdrawalFingerprint, resolveAmountWithdrawalHandoff } from "./partialWithdrawal.js";
 
 describe("booking portions in one owner withdrawal", () => {
   it("leaves the rest of a large booking for another day", () => {
@@ -37,5 +38,20 @@ describe("booking portions in one owner withdrawal", () => {
     expect(() => allocateWithdrawal([
       { releaseId: 1, invoiceId: 10, remaining: 8_000_000, alreadyRecovered: 0 },
     ], 10_000_000, 0)).toThrow(/ready booking balance changed/);
+  });
+});
+
+describe("two admins deciding on one stopped withdrawal", () => {
+  it("refuses the second decision, so a returned balance is never also paid", async () => {
+    const audit = vi.fn(), taken = vi.fn().mockResolvedValue({ count: 0 });
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 5 }]),
+      payoutWithdrawalChallenge: { findUnique: vi.fn().mockResolvedValue({ id: 9, userId: 5, planVersion: 2, handoffStatus: "REVIEW_REQUIRED" }), updateMany: taken },
+      auditLog: { create: audit },
+    };
+    db.prisma.$transaction = async (run: any) => run(tx);
+    await expect(resolveAmountWithdrawalHandoff({ challengeId: 9, action: "RETRY", adminId: 8, note: "Checked with the provider first." })).rejects.toMatchObject({ code: "CHANGED" });
+    expect(taken).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 9, handoffStatus: "REVIEW_REQUIRED" } }));
+    expect(audit).not.toHaveBeenCalled();
   });
 });

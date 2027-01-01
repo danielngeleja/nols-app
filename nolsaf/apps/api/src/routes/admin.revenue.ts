@@ -1,4 +1,5 @@
 // apps/api/src/routes/admin.revenue.ts
+import { settleOrder } from "../lib/eventEntries.js";
 import { claimsWithTransfer } from "../lib/paymentDesk.js";
 import { Router } from "express";
 import { prisma } from "@nolsaf/prisma";
@@ -1164,6 +1165,7 @@ router.post("/invoices/:id/mark-paid", async (req, res) => {
         },
         include: { booking: true },
       });
+      await settleOrder(tx, id);
       await recognizeInvoiceRevenue(tx, id, { priorStatus: inv.status });
       return paid;
     }, REVENUE_TX_OPTIONS);

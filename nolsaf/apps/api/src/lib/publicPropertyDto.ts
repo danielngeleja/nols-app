@@ -1,5 +1,6 @@
+import type { FurnishingCard } from "./longStay/furnishing.js";
 import type { PropertyImage } from "@prisma/client";
-import { APPROX_LOCATION_RADIUS_M, approximateCoordinates, hasPublicExactLocation } from "./propertyLocationPrivacy.js";
+import { APPROX_LOCATION_RADIUS_M, approximateCoordinates, hasPublicExactLocation, publicServices } from "./propertyLocationPrivacy.js";
 import { discountedNightlyNet, roomDiscountPercent } from "./roomDiscount.js";
 import { isPhotoArea } from "./photoAreas.js";
 import { homeSizes } from "./homeSizes.js";
@@ -15,6 +16,8 @@ export type PublicPropertyCard = {
   regionName: string | null;
   district: string | null;
   ward: string | null;
+  /** Only where the exact address is public (hotels, lodges); null for private homes. */
+  street: string | null;
   city: string | null;
   country: string | null;
   parkPlacement: "INSIDE" | "NEARBY" | null;
@@ -23,9 +26,9 @@ export type PublicPropertyCard = {
   basePrice: number | null;
   currency: string | null;
   rentalMode: "NIGHTLY" | "LONG_STAY";
-  monthly?: { monthlyRent: number; currency: string; inspected: boolean };
+  monthly?: { monthlyRent: number; currency: string; inspected: boolean; furnishing: FurnishingCard | null };
   stayView?: "month" | "night";
-  longStay: { monthlyRent: number; currency: string; inspected: boolean } | null;
+  longStay: { monthlyRent: number; currency: string; inspected: boolean; furnishing: FurnishingCard | null } | null;
   maxGuests: number | null;
   totalBedrooms: number | null;
   totalBathrooms: number | null;
@@ -353,7 +356,7 @@ export function toBrowseCard(row: any, terms: any, inspected: boolean, monthlySe
   if (monthlySearch && row.rentalMode !== "LONG_STAY" && !dual) return null;
   const card = toPublicCard({ ...row, longStayListing: terms, longStayInspected: inspected });
   if (!dual) return card;
-  return { ...card, monthly: { monthlyRent: Number(terms.monthlyRent), currency: terms.currency, inspected },
+  return { ...card, monthly: { monthlyRent: Number(terms.monthlyRent), currency: terms.currency, inspected, furnishing: terms.furnishing ?? null },
     stayView: monthlySearch ? "month" : "night" };
 }
 
@@ -363,7 +366,7 @@ export function toPublicCard(p: any): PublicPropertyCard {
   const rentalMode = p.rentalMode === "LONG_STAY" ? "LONG_STAY" : "NIGHTLY";
   const monthlyRent = Number(p.longStayListing?.monthlyRent);
   const longStay = rentalMode === "LONG_STAY" && Number.isFinite(monthlyRent) && monthlyRent > 0
-    ? { monthlyRent, currency: p.longStayListing.currency ?? "TZS", inspected: p.longStayInspected === true }
+    ? { monthlyRent, currency: p.longStayListing.currency ?? "TZS", inspected: p.longStayInspected === true, furnishing: p.longStayListing.furnishing ?? null }
     : null;
   // If primaryImage is pre-extracted (e.g. from a raw SQL query using JSON_EXTRACT or
   // batchResolvePrimaryImages), use it directly — but still validate it's a renderable URL
@@ -397,11 +400,12 @@ export function toPublicCard(p: any): PublicPropertyCard {
     regionName: p.regionName ?? null,
     district: p.district ?? null,
     ward: p.ward ?? null,
+    street: hasPublicExactLocation(p.type) ? p.street ?? null : null,
     city: p.city ?? null,
     country: p.country ?? null,
     parkPlacement: p.parkPlacement === "INSIDE" || p.parkPlacement === "NEARBY" ? p.parkPlacement : null,
     primaryImage,
-    services: p.services ?? null, // Preserve full services object (may contain commissionPercent, discountRules)
+    services: publicServices(p.type, p.services) as any, // Preserve full services object (may contain commissionPercent, discountRules)
     basePrice: rentalMode === "NIGHTLY" ? extractEffectiveBasePrice(p) : null,
     currency: p.currency ?? null,
     rentalMode,
@@ -489,7 +493,7 @@ export function toPublicDetail(p: any): PublicPropertyDetail {
     maxGuests: typeof p.maxGuests === "number" ? p.maxGuests : (p.maxGuests != null ? Number(p.maxGuests) : null),
     totalBedrooms: typeof p.totalBedrooms === "number" ? p.totalBedrooms : (p.totalBedrooms != null ? Number(p.totalBedrooms) : null),
     totalBathrooms: typeof p.totalBathrooms === "number" ? p.totalBathrooms : (p.totalBathrooms != null ? Number(p.totalBathrooms) : null),
-    services: p.services ?? null, // Preserve full services object (may contain commissionPercent, discountRules)
+    services: publicServices(p.type, p.services) as any, // Preserve full services object (may contain commissionPercent, discountRules)
     roomsSpec: Array.isArray(p.roomsSpec) ? p.roomsSpec : [],
     physicalVerification: buildPhysicalVerification(p),
     ownerId: p.ownerId ? Number(p.ownerId) : undefined, // Include ownerId to check ownership

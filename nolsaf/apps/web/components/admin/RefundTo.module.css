@@ -1,0 +1,9 @@
+.to { box-sizing: border-box; display: flex; align-items: flex-start; gap: 11px; padding: 12px 14px; border: 1px solid #cfe2dc; border-radius: 9px; background: #fff; color: #40564f; font-size: 13.5px; line-height: 1.45; }
+.to svg { flex: none; width: 19px; height: 19px; margin-top: 2px; color: #02665e; }
+.to span { min-width: 0; overflow-wrap: anywhere; }
+.to b { display: block; color: #10221f; font-size: 16px; font-weight: 650; }
+.to small { display: block; color: #566b65; font-size: 12.5px; }
+.to[data-need] { border-color: #f1dccc; background: #fdf6f0; color: #a8400f; } .to[data-need] svg { color: #a8400f; }
+.to button { padding: 0; border: 0; background: none; color: #a8400f; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.spin { animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }

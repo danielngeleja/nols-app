@@ -17,6 +17,10 @@ test("generic or unverified destinations never become shortcuts", () => {
   assert.equal(notificationDestination({ actionUrl: "https://example.com" }), null);
 });
 
+test("an invitation to host opens the page where the owner answers", () => {
+  assert.deepEqual(notificationDestination({ kind: "event_programme_invited" }), { href: "/owner/programmes", label: "Answer now" });
+});
+
 test("known record destinations use their identifiers", () => {
   const reference = "bk_0123456789abcdefghijkl";
   assert.equal(notificationDestination({ kind: "invoice_paid", bookingId: 25, bookingReference: reference })?.href, `/owner/bookings/checked-in/${reference}`);
@@ -50,4 +54,15 @@ test("Hired Events bookings and Long Stay updates open the relevant workspace", 
   assert.equal(notificationDestination({ notificationKind: "event_hire_booking", reference: ref })?.href, `/owner/properties/events?tab=bookings&eventBooking=${ref}`);
   assert.equal(notificationDestination({ notificationKind: "event_hire_booking", reference: "../settings" })?.href, "/owner/properties/events?tab=bookings");
   assert.equal(notificationDestination({ notificationKind: "long_stay_lease_signed_owner" })?.href, "/owner/long-stays");
+});
+
+test("payout messages open the payout they talk about", () => {
+  const to = (kind, source) => notificationDestination({ notificationKind: kind, source })?.href;
+  assert.equal(to("owner_payout_withdrawal_paid"), "/owner/payouts/history");
+  assert.equal(to("owner_payout_delayed", "OWNER_WITHDRAWAL"), "/owner/payouts/in-progress");
+  assert.equal(to("owner_payout_not_sent", "OWNER_INVOICE"), "/owner/payouts/account");
+  assert.equal(to("owner_payout_withdrawal_failed"), "/owner/payouts");
+  assert.equal(to("owner_payout_event_paid"), "/owner/properties/events?tab=payments");
+  assert.equal(to("owner_payout_delayed", "EVENT_HIRE"), "/owner/properties/events?tab=payments");
+  assert.equal(to("owner_payout_delayed", "TENANCY"), "/owner/long-stays");
 });

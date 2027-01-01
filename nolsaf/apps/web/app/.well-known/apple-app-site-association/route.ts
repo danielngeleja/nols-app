@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 
 /**
- * Apple App Site Association (AASA) for passkeys in the native apps.
+ * Apple App Site Association (AASA) for passkeys in the native apps, and for
+ * the links of this website the traveller app opens itself.
  *
  * iOS grants an app access to passkeys for this domain only when the app's
  * `webcredentials:<domain>` Associated Domains entitlement is matched by this
@@ -14,6 +15,16 @@ import { NextResponse } from "next/server";
  *
  * Returns 404 until both are set so Apple's CDN never caches a placeholder.
  */
+/** The same links the Android app declares in apps/mobile/app.json. The first match counts, so what stays on the website comes first. */
+const TRAVELLER_APP = "com.nolsaf.app";
+const TRAVELLER_LINKS = [
+  { "/": "/public/events/*/*", exclude: true, comment: "Pages for owners and pictures" },
+  { "/": "/public/events*" },
+  { "/": "/public/entries/*" },
+  { "/": "/register*" },
+  { "/": "/verify/property*" },
+];
+
 export async function GET() {
   const teamId = (process.env.APPLE_TEAM_ID || "").trim();
   const bundleIds = (process.env.APPLE_PASSKEY_BUNDLE_IDS || "")
@@ -30,6 +41,7 @@ export async function GET() {
       webcredentials: {
         apps: bundleIds.map((id) => `${teamId}.${id}`),
       },
+      ...(bundleIds.includes(TRAVELLER_APP) ? { applinks: { details: [{ appIDs: [`${teamId}.${TRAVELLER_APP}`], components: TRAVELLER_LINKS }] } } : {}),
     },
     {
       headers: {

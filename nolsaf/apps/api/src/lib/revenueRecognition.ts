@@ -10,6 +10,7 @@
 // The amount rules mirror lib/financeOverview.ts on purpose, so the ledger can
 // be reconciled against today's recomputed figures before anything reads it.
 
+import { paidOrder, reverseContribution } from "./eventEntries.js";
 import { isOwnerSubmittedInvoice } from "./accommodationPayout.js";
 import { moneyStageOf } from "./invoiceMoneyStage.js";
 import { recognizeRevenue, reverseRevenue, type LedgerResult } from "./revenueLedger.js";
@@ -63,7 +64,7 @@ export async function recognizeInvoiceRevenue(
 ): Promise<LedgerResult> {
   const inv = await db.invoice.findUnique({
     where: { id: invoiceId },
-    select: { id: true, invoiceNumber: true, status: true, total: true, commissionAmount: true, netPayable: true, paidAt: true, issuedAt: true },
+    select: { id: true, bookingId: true, invoiceNumber: true, status: true, total: true, commissionAmount: true, netPayable: true, paidAt: true, issuedAt: true },
   });
   if (!inv) return skipped("NOT_FOUND");
   if (isOwnerSubmittedInvoice(inv.invoiceNumber)) return skipped("OWNER_CLAIM");
@@ -72,16 +73,28 @@ export async function recognizeInvoiceRevenue(
   }
   if (!opts.assumeGuestPaid && !GUEST_PAID_STAGES.has(moneyStageOf(inv, []).stage)) return skipped("NOT_PAID");
 
+  const recognizedAt = opts.recognizedAt ?? inv.paidAt ?? inv.issuedAt ?? new Date(), paymentEventId = await eventIdFor(db, opts, { invoiceId: inv.id });
+  // A stay booked for a sponsored event: the owner's contribution and the entries are
+  // written on their own lines, so stay + contribution + entries = what the guest paid.
+  const order = await paidOrder(db, inv.bookingId);
+  if (order) {
+    const line = async (stream: "EVENT_ENTRY" | "EVENT_CONTRIBUTION", gross: number, ours: boolean) => {
+      if (gross > 0) await recognizeRevenue(db, { stream, sourceType: "EVENT_ORDER", sourceId: order.id, currency: "TZS", gross, commission: ours ? gross : 0, partnerNet: ours ? 0 : gross, recognizedAt, paymentEventId: null });
+    };
+    await line("EVENT_ENTRY", n(order.entryAmount), order.organiserKind === "NOLSAF");
+    await line("EVENT_CONTRIBUTION", n(order.contribution), order.contributionTo === "NOLSAF");
+  }
+
   return recognizeRevenue(db, {
     stream: "ACCOMMODATION",
     sourceType: "INVOICE",
     sourceId: inv.id,
     currency: "TZS",
-    gross: n(inv.total),
+    gross: n(inv.total) - n(order?.contribution),
     commission: n(inv.commissionAmount),
     partnerNet: n(inv.netPayable),
-    recognizedAt: opts.recognizedAt ?? inv.paidAt ?? inv.issuedAt ?? new Date(),
-    paymentEventId: await eventIdFor(db, opts, { invoiceId: inv.id }),
+    recognizedAt,
+    paymentEventId,
   });
 }
 
@@ -118,7 +131,7 @@ export async function reverseAccommodationRefund(db: any, cancellationRequestId:
     original: { stream: "ACCOMMODATION", sourceType: "INVOICE", sourceId: invoiceId },
     sourceType: "CANCELLATION_REFUND",
     sourceId: request.id,
-    gross: returned,
+    gross: await reverseContribution(db, { bookingId: request.bookingId, invoiceId, returned, sourceType: "CANCELLATION_REFUND", sourceId: request.id, reason: `Refund on cancellation request ${request.id}`, at: request.refundedAt ?? new Date() }),
     reason: `Refund on cancellation request ${request.id}`,
     recognizedAt: request.refundedAt ?? new Date(),
   });
@@ -137,7 +150,7 @@ export async function reverseAccommodationChargeback(
     original: { stream: "ACCOMMODATION", sourceType: "INVOICE", sourceId: invoiceId },
     sourceType: "CHARGEBACK",
     sourceId: recovery.id,
-    gross: amount,
+    gross: await reverseContribution(db, { bookingId: recovery.bookingId, invoiceId, returned: amount, sourceType: "CHARGEBACK", sourceId: recovery.id, reason: `Card chargeback (recovery ${recovery.id})`, at: recovery.createdAt ?? new Date() }),
     reason: `Card chargeback (recovery ${recovery.id})`,
     recognizedAt: recovery.createdAt ?? new Date(),
   });

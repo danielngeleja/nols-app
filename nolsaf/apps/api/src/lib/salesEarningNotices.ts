@@ -31,6 +31,7 @@ const LABELS: Record<string, string> = {
   LONG_STAY_INSPECTION: "Long stay inspection",
   LONG_STAY_TENANCY: "Long stay tenancy",
   REGIONAL_OVERRIDE: "Regional override",
+  EVENT_HOST_BONUS: "Event host bonus",
   PERFORMANCE_BONUS: "Performance bonus",
 };
 

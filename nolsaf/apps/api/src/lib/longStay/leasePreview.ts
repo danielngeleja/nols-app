@@ -12,7 +12,7 @@ export const SAMPLE_TENANT_NAME = "[The tenant's name, from their verified ID]";
 
 export async function sampleLeaseText(
   db: any,
-  input: { terms: any; houseRules: unknown; landlordName: string; homeTitle: string; homeArea?: string | null; roomLet?: string | null; today: string },
+  input: { terms: any; houseRules: unknown; landlordName: string; homeTitle: string; homeArea?: string | null; roomLet?: string | null; supplied?: string[]; brings?: string[]; today: string },
 ): Promise<{ text: string; moveInDate: string; termMonths: number }> {
   const terms = input.terms;
   const termMonths = terms.minTermMonths;
@@ -37,8 +37,11 @@ export async function sampleLeaseText(
     tenantFee: quote.tenantFee,
     balanceDue: quote.balanceDue,
     securityDepositMonths: terms.securityDepositMonths,
+    securityDepositAmount: terms.securityDepositAmount ?? null,
     noticePeriodDays: terms.noticePeriodDays,
     furnished: terms.furnished,
+    ...(input.supplied ? { supplied: input.supplied } : {}),
+    ...(input.brings?.length ? { brings: input.brings } : {}),
     utilities: terms.utilities,
     balanceMethods: terms.balanceMethods,
     petsAllowed: terms.residencyRules?.petsAllowed ?? null,

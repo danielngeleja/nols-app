@@ -7,6 +7,8 @@ import { BadgeCheck, Ban, Hourglass, Loader2, MessageCircleQuestion, ScanSearch,
 import api from "@/lib/apiClient";
 import { useNameThisRecord } from "@/lib/adminRecordName";
 import { useAdminHref } from "@/lib/adminRecordRefs";
+import { useFinanceRetry } from "@/lib/useFinanceRetry";
+import RefundTo from "@/components/admin/RefundTo";
 import AdminRecordGate from "@/components/admin/AdminRecordGate";
 import PageProblem from "@/components/ui/PageProblem";
 import { cash, day, plain, reason, time, type Charges, type Payment, type Step } from "../model";
@@ -22,7 +24,7 @@ type Data = {
     booking: { checkIn: string; checkOut: string; totalAmount: number | string; status: string; guestName: string | null; guestPhone: string | null; property: { id: number; title: string; regionName: string | null; city: string | null; district: string | null }; code: { status: string } | null };
     messages: Array<{ id: number; senderRole: string; body: string; createdAt: string }>;
   };
-  payment: Payment; refund: number; charges: Charges; checks: { payment: boolean; code: boolean; guest: boolean; policy: boolean }; next: Move[];
+  payment: Payment; refund: number; charges: Charges; checks: { payment: boolean; code: boolean; guest: boolean; policy: boolean; unused?: boolean }; next: Move[];
 };
 const STEP: Record<string, Step> = { SUBMITTED: "asked", REVIEWING: "review", NEED_INFO: "guest", APPROVED: "refund", REFUND_PENDING: "refund", REFUNDED: "refunded", REJECTED: "refused" };
 const MOVES: Record<Move, Omit<Choice, "key" | "stop"> & { title: string; tells: string; action: string }> = {
@@ -49,6 +51,7 @@ function Cancellation({ id }: { id: number }) {
   const [message, setMessage] = useState("");
   const [note, setNote] = useState(""), [provider, setProvider] = useState(""), [bank, setBank] = useState(""), [reference, setReference] = useState("");
   const recordHref = useAdminHref();
+  const { keep, drop } = useFinanceRetry();
   useNameThisRecord(data?.item.booking.property.title);
 
   const load = useCallback(async () => {
@@ -56,10 +59,10 @@ function Cancellation({ id }: { id: number }) {
     try { setData((await api.get<Data>(`/api/admin/cancellations/${id}`)).data); setFailed(null); } catch (error) { setFailed(error); } finally { setBusy(false); }
   }, [id]);
   useEffect(() => { void load(); }, [load]);
-  const work = async (job: () => Promise<unknown>) => {
+  const work = async (job: () => Promise<unknown>): Promise<boolean> => {
     setBusy(true);
     setWrong(null);
-    try { await job(); setChosen(null); await load(); return true; } catch (error) { setWrong(reason(error)); setBusy(false); return false; }
+    try { await job(); setChosen(null); await load(); return true; } catch (error) { setWrong(keep(error, () => void work(job)) ? "Enter your finance code to go on." : reason(error)); setBusy(false); return false; }
   };
   const move = (status: Move) => work(() => api.patch(`/api/admin/cancellations/${id}`, { status, decisionNote: note.trim(), refundProvider: provider.trim(), refundReference: reference.trim(), actualBankCharges: Number(bank) || undefined }));
 
@@ -67,10 +70,10 @@ function Cancellation({ id }: { id: number }) {
   const { item, payment, checks, refund } = data, { booking } = item, step = STEP[item.status] ?? "closed", percent = item.policyRefundPercent ?? 0, over = data.next.length === 0;
   const choose = (key: string) => {
     if (key === "REVIEWING") return void move("REVIEWING");
-    setNote(""); setBank(""); setReference(""); setProvider(item.refundProvider || payment.method || ""); setWrong(null);
+    setNote(""); setBank(""); setReference(""); setProvider(payment.method || item.refundProvider || ""); setWrong(null);
     setChosen(key as Move);
   };
-  const stops: Partial<Record<Move, string | null>> = { APPROVED: !payment.proved ? "The payment is not proved yet" : !item.policyEligible ? "The policy gives nothing back here" : refund <= 0 ? "There is nothing to give back" : null };
+  const stops: Partial<Record<Move, string | null>> = { APPROVED: checks.unused === false ? "The guest checked in, so the stay was used" : !payment.proved ? "The payment is not proved yet" : !item.policyEligible ? "The policy gives nothing back here" : refund <= 0 ? "There is nothing to give back" : null };
   // The two decisions people take most come first; refusing stays last.
   const choices = [...data.next].sort((a, b) => Number(Boolean(MOVES[b].main)) - Number(Boolean(MOVES[a].main))).map((key): Choice => ({ key, ...MOVES[key], ...(key === "REVIEWING" && step === "guest" ? { label: "Take it back to review", says: "Without waiting for the guest" } : {}), stop: stops[key] }));
   const ask = chosen && MOVES[chosen], ready = !chosen ? false : NOTED.includes(chosen) ? Boolean(note.trim()) : chosen === "REFUND_PENDING" ? Boolean(provider.trim()) : reference.trim().length >= 3;
@@ -93,6 +96,7 @@ function Cancellation({ id }: { id: number }) {
             <Ticks items={[
               { ok: checks.payment, yes: "Payment proved", no: "Payment not proved" }, { ok: checks.code, yes: "Code is this booking's", no: "Code does not match the booking" },
               { ok: checks.guest, yes: "Asked by the one who booked", no: "Asked from another account" }, { ok: checks.policy, yes: "Inside the policy", no: "Outside the policy" },
+              { ok: checks.unused !== false, yes: "Stay not used", no: "The guest checked in" },
             ]} />
             <dl className={css.facts}>
               <div><dt>Stay</dt><dd>{day(booking.checkIn)} to {day(booking.checkOut)}, {nights} {nights === 1 ? "night" : "nights"}</dd></div>
@@ -125,11 +129,11 @@ function Cancellation({ id }: { id: number }) {
       </div>
 
       {chosen && ask && (
-        <Popup key={chosen} Icon={ask.Icon} title={ask.title} says={ask.tells} action={ask.action} hot={ask.hot} busy={busy} off={!ready} wrong={wrong} onClose={() => setChosen(null)} onSend={() => void move(chosen)}>
+        <Popup key={chosen} Icon={ask.Icon} title={ask.title} says={ask.tells} action={ask.action} hot={ask.hot} busy={busy} off={!ready} wrong={wrong} onClose={() => { drop(); setChosen(null); }} onSend={() => void move(chosen)}>
           {chosen === "APPROVED" && <p className={css.sum}><b>{cash(refund)}</b>{percent}% of {cash(payment.paid)}</p>}
           {NOTED.includes(chosen) && <label><span>{chosen === "NEED_INFO" ? "What do you need?" : chosen === "REJECTED" ? "Why is it refused?" : "Note for the guest"}</span><textarea autoFocus rows={3} maxLength={4000} value={note} onChange={(event) => setNote(event.target.value)} /></label>}
-          {chosen === "REFUND_PENDING" && <><label><span>Goes back by</span><input autoFocus value={provider} maxLength={80} onChange={(event) => setProvider(event.target.value)} placeholder="Bank, card or mobile money" /></label><label><span>Bank charge, if any (TSh)</span><input inputMode="decimal" value={bank} onChange={(event) => setBank(event.target.value.replace(/[^\d.]/g, ""))} /></label></>}
-          {chosen === "REFUNDED" && <><p className={css.sum}><b>{cash(data.charges.netRefundAmount ?? refund)}</b>by {item.refundProvider}</p><label><span>Provider reference</span><input autoFocus value={reference} maxLength={160} onChange={(event) => setReference(event.target.value)} /></label></>}
+          {chosen === "REFUND_PENDING" && <><label><span>Goes back by</span><input autoFocus={!payment.method} readOnly={Boolean(payment.method)} value={provider} maxLength={80} onChange={(event) => setProvider(event.target.value)} placeholder="Bank, card or mobile money" /></label><label><span>Bank charge, if any (TSh)</span><input inputMode="decimal" value={bank} onChange={(event) => setBank(event.target.value.replace(/[^\d.]/g, ""))} /></label></>}
+          {chosen === "REFUNDED" && <><p className={css.sum}><b>{cash(data.charges.netRefundAmount ?? refund)}</b>by {item.refundProvider}</p><RefundTo url={`/api/admin/cancellations/${id}/refund-to`} /><label><span>Provider reference</span><input autoFocus value={reference} maxLength={160} onChange={(event) => setReference(event.target.value)} /></label></>}
         </Popup>
       )}
     </div>

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  Banknote,
   BedDouble,
   Bath,
   Building2,
@@ -23,15 +24,16 @@ import {
   PartyPopper,
   ShieldCheck,
   Sparkles,
-  Star,
   Users,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { BATHROOM_ICONS, OTHER_AMENITIES_ICONS } from "@/lib/amenityIcons";
 import { ownerPropertyRefOrId, useOwnerPropertyHref } from "@/lib/ownerPropertyRefs";
 import { getPropertyCommission } from "@/lib/priceUtils";
 import LongStayInspectionReport, { inspectionScore, type PublicInspectionReport } from "@/app/public/properties/[slug]/LongStayInspectionReport";
+import top from "./owner-property-header.module.css";
 import OwnerLeaseTerms from "./OwnerLeaseTerms";
 import { longStayHomeFeatures, OwnerLongStayAmenities, OwnerLongStayNearby } from "./OwnerLongStayAmenities";
 import { OwnerPriceBreakdown } from "./OwnerPriceBreakdown";
@@ -166,12 +168,12 @@ function actionLabel(action: string): string {
   return ACTION_LABELS[action] ?? action.toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 
-const STATUS_META: Record<string, { label: string; tone: string; note: string }> = {
-  APPROVED: { label: "Live", tone: "bg-[#5eead4]/15 text-[#5eead4] ring-[#5eead4]/30", note: "Guests can find and book this property." },
-  PENDING: { label: "Awaiting approval", tone: "bg-amber-400/15 text-amber-200 ring-amber-300/30", note: "NoLSAF is reviewing it." },
-  DRAFT: { label: "Draft", tone: "bg-white/10 text-white/70 ring-white/15", note: "Only you can see it." },
-  REJECTED: { label: "Needs changes", tone: "bg-rose-400/15 text-rose-200 ring-rose-300/30", note: "Fix the points raised, then submit again." },
-  SUSPENDED: { label: "Suspended", tone: "bg-rose-400/15 text-rose-200 ring-rose-300/30", note: "Hidden from guests. Contact NoLSAF." },
+const STATUS_META: Record<string, { label: string; note: string }> = {
+  APPROVED: { label: "Live", note: "Guests can find and book this property." },
+  PENDING: { label: "Awaiting approval", note: "NoLSAF is reviewing it." },
+  DRAFT: { label: "Draft", note: "Only you can see it." },
+  REJECTED: { label: "Needs changes", note: "Fix the points raised, then submit again." },
+  SUSPENDED: { label: "Suspended", note: "Hidden from guests. Contact NoLSAF." },
 };
 
 export default function OwnerPropertyView({ propertyId, slug, onBack, onUpdated }: { propertyId: number; slug?: string | null; onBack: () => void; onUpdated?: () => void }) {
@@ -278,14 +280,14 @@ export default function OwnerPropertyView({ propertyId, slug, onBack, onUpdated 
   if (!property) {
     return (
       <div className="w-full min-w-0 space-y-4 px-3 pb-12 sm:px-5 lg:px-6" aria-busy="true" aria-label="Loading property">
-        <div className="h-36 rounded-lg bg-[#012a26]" />
+        <div className="h-[118px] rounded-lg border border-solid border-[#c9d9d3] bg-white" />
         <div className="grid gap-2 sm:grid-cols-[2fr_1fr]"><div className="h-80 rounded-lg bg-slate-100" /><div className="grid gap-2"><div className="rounded-lg bg-slate-100" /><div className="rounded-lg bg-slate-100" /></div></div>
       </div>
     );
   }
 
   const status = String(property.status || "").toUpperCase();
-  const statusMeta = STATUS_META[status] ?? { label: status.toLowerCase(), tone: "bg-white/10 text-white/70 ring-white/15", note: "" };
+  const statusMeta = STATUS_META[status] ?? { label: status.toLowerCase(), note: "" };
   const isLongStay = property.rentalMode === "LONG_STAY";
   const hasApprovedEventHire = !isLongStay && status === "APPROVED"
     && eventHire?.propertyId === propertyId && eventHire?.status === "APPROVED";
@@ -407,74 +409,58 @@ export default function OwnerPropertyView({ propertyId, slug, onBack, onUpdated 
     else router.push(editHref);
   };
 
+  /** The strip under the name. A value of null reads "Not set" in amber. */
+  const facts: Array<{ Icon: LucideIcon; value: string | number | null; label: string; to?: string }> = isLongStay ? [
+    { Icon: Banknote, value: monthlyRent > 0 ? money(monthlyRent, currency) : null, label: "A month, whole home" },
+    { Icon: Clock3, value: terms?.minTermMonths ? months(terms.minTermMonths) : null, label: "Minimum lease" },
+    { Icon: BedDouble, value: property.totalBedrooms ?? null, label: "Bedrooms" },
+    { Icon: Bath, value: property.totalBathrooms ?? null, label: "Bathrooms" },
+    { Icon: CalendarDays, value: moveIn === "Not set" ? null : moveIn, label: "Move in" },
+    { Icon: ShieldCheck, value: score === null ? "See inspection" : `${score}/100`, label: inspection?.visitedOn && inspection.inspector ? `Inspected by ${inspection.inspector.name || inspection.inspector.code}` : "Home inspection", to: "#long-stay-inspection" },
+  ] : [
+    { Icon: Banknote, value: fromPrice > 0 ? money(fromPrice, currency) : null, label: "From, per night" },
+    { Icon: Users, value: property.maxGuests ?? null, label: "Guests at most" },
+    { Icon: BedDouble, value: totalRooms || property.totalBedrooms || null, label: rooms.length ? `Rooms, ${rooms.length} type${rooms.length === 1 ? "" : "s"}` : "Rooms" },
+    { Icon: Bath, value: property.totalBathrooms ?? null, label: "Bathrooms" },
+    { Icon: ShieldCheck, value: `${healthScore}%`, label: "Listing health", to: "#listing-health" },
+  ];
+
   const card = "rounded-lg border border-solid border-slate-200 bg-white";
 
   return (
     <div id="owner-property-view" className="w-full min-w-0 space-y-5 px-3 pb-12 sm:px-5 lg:px-6">
       <style>{`:where(#owner-property-view, #owner-property-view *) { box-sizing: border-box; }`}</style>
 
-      {/* Owner band */}
-      <header className="overflow-hidden rounded-lg bg-[#012a26] text-white">
-        <div className="px-5 pb-5 pt-5 sm:px-7">
-          <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 border-0 bg-transparent p-0 text-sm font-semibold text-white/60 transition hover:text-white">
-            <ArrowLeft className="h-4 w-4" aria-hidden /> My properties
-          </button>
-          <div className="mt-3 flex flex-wrap items-end justify-between gap-4">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${statusMeta.tone}`}>{isLongStay && status === "APPROVED" ? "Approved" : statusMeta.label}</span>
-                <span className="rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white">{isLongStay ? "Long stay · Whole home" : "Nightly stay"}</span>
-                <span className="rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white/75">{typeLabel(property.type)}</span>
-                {hasApprovedEventHire ? <Link href={href(property.id, "/events")} title="View approved event hire details" className="inline-flex items-center gap-1.5 rounded-md border border-solid border-amber-200/30 bg-amber-200/15 px-2 py-0.5 text-[11px] font-semibold text-amber-100 no-underline transition hover:bg-amber-200/25"><PartyPopper className="h-3 w-3" aria-hidden />Stays &amp; events<ExternalLink className="h-3 w-3" aria-hidden /></Link> : null}
-                {property.hotelStar ? <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-amber-200"><Star className="h-3 w-3 fill-current" aria-hidden />{typeLabel(property.hotelStar)}</span> : null}
-              </div>
-              <h1 className="m-0 mt-2 text-[26px] font-bold leading-tight tracking-tight text-white sm:text-[32px]" title={property.title}>{titleCase(property.title)}</h1>
-              <p className="m-0 mt-1 flex items-center gap-1.5 text-sm text-white/60"><MapPin className="h-4 w-4 shrink-0" aria-hidden />{location || "Location not set"}</p>
+      <header className={top.card}>
+        <div className={top.top}>
+          <button type="button" className={top.back} onClick={onBack} aria-label="Back to My properties" title="My properties"><ArrowLeft aria-hidden /></button>
+          <div className={top.who}>
+            <div className={top.name}>
+              <h1 title={property.title}>{titleCase(property.title)}</h1>
+              <span className={top.state} data-state={status} title={statusMeta.note || undefined}>{isLongStay && status === "APPROVED" ? "Approved" : statusMeta.label}</span>
             </div>
-            <div className="flex flex-wrap gap-2">
-              {slug && status === "APPROVED" ? (
-                <a href={`/public/properties/${encodeURIComponent(slug)}`} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center gap-1.5 rounded-md border border-solid border-white/15 bg-white/[0.06] px-3.5 text-sm font-semibold text-white no-underline transition hover:bg-white/[0.12]">
-                  <Eye className="h-4 w-4" aria-hidden /> {isLongStay ? "View public listing" : "View as guest"} <ExternalLink className="h-3.5 w-3.5 opacity-60" aria-hidden />
-                </a>
-              ) : null}
-              <Link href={isLongStay ? "/owner/long-stays" : href(property.id, "/availability")} className="inline-flex h-10 items-center gap-1.5 rounded-md border border-solid border-white/15 bg-white/[0.06] px-3.5 text-sm font-semibold text-white no-underline transition hover:bg-white/[0.12]">
-                <CalendarDays className="h-4 w-4" aria-hidden /> {isLongStay ? "Manage long stays" : "Availability"}
-              </Link>
-              {!isLongStay && status === "APPROVED" ? <Link href={hasApprovedEventHire ? `/owner/properties/events?venue=${encodeURIComponent(ownerPropertyRefOrId(property.id))}&tab=overview` : href(property.id, "/events")} className="inline-flex h-10 items-center gap-1.5 rounded-md border border-solid border-amber-200/30 bg-amber-200/10 px-3.5 text-sm font-semibold text-amber-100 no-underline transition hover:bg-amber-200/20"><PartyPopper className="h-4 w-4" aria-hidden />{hasApprovedEventHire ? "Manage event hire" : "Hire for events"}</Link> : null}
-              <button type="button" onClick={openEditor} className="inline-flex h-10 items-center gap-1.5 rounded-md border-0 bg-[#5eead4] px-4 text-sm font-bold text-[#012a26] transition hover:bg-[#8ff3e1]">
-                <Pencil className="h-4 w-4" aria-hidden /> Edit property
-              </button>
-            </div>
+            <p className={top.about}>
+              <span>{isLongStay ? "Long stay" : "Nightly stay"}</span>
+              <span>{typeLabel(property.type)}</span>
+              {isLongStay && furnishing !== "Not set" ? <span>{furnishing}</span> : null}
+              {property.hotelStar ? <span>{typeLabel(property.hotelStar)}</span> : null}
+              {hasApprovedEventHire ? <span><Link href={href(property.id, "/events")} title="View approved event hire details">Stays and events</Link></span> : null}
+              <span className={top.place} title={location || undefined}>{location || "Location not set"}</span>
+            </p>
+          </div>
+          <div className={top.actions}>
+            {slug && status === "APPROVED" ? <a href={`/public/properties/${encodeURIComponent(slug)}`} target="_blank" rel="noreferrer"><Eye aria-hidden />{isLongStay ? "Public listing" : "View as guest"}</a> : null}
+            <Link href={isLongStay ? "/owner/long-stays" : href(property.id, "/availability")}><CalendarDays aria-hidden />{isLongStay ? "Long stays" : "Availability"}</Link>
+            {!isLongStay && status === "APPROVED" ? <Link href={hasApprovedEventHire ? `/owner/properties/events?venue=${encodeURIComponent(ownerPropertyRefOrId(property.id))}&tab=overview` : href(property.id, "/events")}><PartyPopper aria-hidden />{hasApprovedEventHire ? "Event hire" : "Hire for events"}</Link> : null}
+            <button type="button" className={top.edit} onClick={openEditor}><Pencil aria-hidden />Edit</button>
           </div>
         </div>
-        <dl className="m-0 grid grid-cols-2 gap-px border-0 border-t border-solid border-white/10 bg-white/10 sm:grid-cols-5">
-          {(isLongStay ? [
-            { label: "Monthly rent", value: monthlyRent > 0 ? money(monthlyRent, currency) : "Not set", hint: "whole home" },
-            { label: "Minimum lease", value: months(terms?.minTermMonths), hint: "lease length" },
-            { label: "Bedrooms", value: property.totalBedrooms ?? "Not set", hint: furnishing },
-            { label: "Bathrooms", value: property.totalBathrooms ?? "Not set", hint: "in total" },
-            { label: "Move-in", value: moveIn, hint: "tenancy availability" },
-          ] : [
-            { label: "From", value: fromPrice > 0 ? `${money(fromPrice, currency)}` : "Not set", hint: "per night" },
-            { label: "Guests", value: property.maxGuests ?? "0", hint: "maximum" },
-            { label: "Rooms", value: totalRooms || property.totalBedrooms || 0, hint: `${rooms.length} room type${rooms.length === 1 ? "" : "s"}` },
-            { label: "Bathrooms", value: property.totalBathrooms ?? 0, hint: "in total" },
-            { label: "Listing health", value: `${healthScore}%`, hint: healthScore === 100 ? "complete" : "see checklist" },
-          ]).map((fact) => (
-            <div key={fact.label} className="bg-[#012a26] px-5 py-3.5 sm:px-6">
-              <dt className="text-[12px] font-medium text-white/55">{fact.label}</dt>
-              <dd className="m-0 mt-1 text-lg font-extrabold tabular-nums text-white">{fact.value}</dd>
-              <p className="m-0 text-[11px] text-white/45">{fact.hint}</p>
-            </div>
-          ))}
-        </dl>
-        {isLongStay && (
-          <a href="#long-stay-inspection" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-0 border-t border-solid border-white/15 px-5 py-3 text-sm text-white no-underline hover:bg-white/10 sm:px-6">
-            <ShieldCheck className="h-4 w-4 text-[#5eead4]" aria-hidden />
-            <span className="font-semibold">{score === null ? "View home inspection" : `Inspection score ${score}/100`}</span>
-            {inspection?.visitedOn && inspection.inspector && <span className="text-white/65">Inspected by {inspection.inspector.name || inspection.inspector.code}</span>}
-          </a>
-        )}
+        <ul className={top.facts}>
+          {facts.map(({ Icon, value, label, to }) => {
+            const body = <><Icon aria-hidden /><span><b>{value ?? "Not set"}</b><small>{label}</small></span></>;
+            return <li key={label}>{to ? <a className={top.fact} href={to}>{body}</a> : <div className={top.fact} data-empty={value == null || undefined}>{body}</div>}</li>;
+          })}
+        </ul>
       </header>
 
       {/* Gallery, as guests see it */}
@@ -765,7 +751,7 @@ export default function OwnerPropertyView({ propertyId, slug, onBack, onUpdated 
         <aside className="min-w-0 space-y-4 lg:sticky lg:top-24">
           <section className={`${card} p-5`}>
             <div className="flex items-center justify-between gap-2">
-              <h2 className="m-0 text-base font-bold text-slate-900">Listing health</h2>
+              <h2 id="listing-health" className="m-0 text-base font-bold text-slate-900 scroll-mt-28">Listing health</h2>
               <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${healthScore === 100 ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>{healthScore}%</span>
             </div>
             <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100">

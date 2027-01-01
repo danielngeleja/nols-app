@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 /**
  * Place answers read live listings and availability. These tests pin what the
@@ -65,6 +65,31 @@ beforeEach(() => {
 });
 
 describe("a tagged property", () => {
+  describe("that also rents by the month", () => {
+    const offer = { kind: "ADDON", addonStatus: "APPROVED", currency: "TZS", monthlyRent: 1200000, minTermMonths: 6, roomCode: "A", maxLeases: 1, addonRooms: [{ roomCode: "A", maxLeases: 1, monthlyRent: null }, { roomCode: "B", maxLeases: 1, monthlyRent: 800000 }] };
+    beforeEach(() => { vi.stubEnv("LONG_STAY_OPEN", "1"); db.listings = [{ ...villa, longStayListing: offer }, lodge]; });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("answers a question about renting with the rent and the monthly page", async () => {
+      const answer = await answerForPlace(property, "can I rent it monthly?", "en", NOW);
+      expect(answer?.text).toContain("TZS 800,000 a month, for 6 months or more");
+      expect(answer?.links[0].href).toBe(`/public/properties/sea-breeze-villa-${KEY}?rental=long-stay`);
+    });
+
+    it("mentions the month beside the nights, and still answers dates by the night", async () => {
+      expect((await answerForPlace(property, "tell me about it", "en", NOW))?.text).toContain("Also by the month, from TZS 800,000");
+      expect((await answerForPlace(property, "12 to 15 October, what is the rent", "en", NOW))?.text).toContain("Good news");
+    });
+
+    it("says nothing about months before approval or while long stays are closed", async () => {
+      db.listings = [{ ...villa, longStayListing: { ...offer, addonStatus: "PENDING" } }];
+      expect((await answerForPlace(property, "rent it monthly?", "en", NOW))?.text).not.toContain("a month");
+      vi.stubEnv("LONG_STAY_OPEN", "");
+      db.listings = [{ ...villa, longStayListing: offer }];
+      expect((await answerForPlace(property, "rent it monthly?", "en", NOW))?.text).not.toContain("a month");
+    });
+  });
+
   it("introduces the stay and asks for dates when none were given", async () => {
     const answer = await answerForPlace(property, "tell me about it", "en", NOW);
     expect(answer?.text).toContain("Sea Breeze Villa is a villa in Nungwi, Zanzibar.");

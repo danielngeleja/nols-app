@@ -83,6 +83,14 @@ export function sanitizePhotoAreas(input: unknown, photos: unknown): Record<stri
   return Object.keys(out).length ? out : null;
 }
 
+/** Layout photos are separate from the property's main gallery. */
+export function longStayUnitPhotoRefusal(photos: unknown, areas: unknown): string | null {
+  const urls = [...new Set(photoUrlList(photos).filter(url => /^https?:\/\//i.test(url)))];
+  const map = sanitizePhotoAreas(areas, urls) ?? {};
+  const missing = (["BEDROOM", "LIVING", "BATHROOM"] as const).filter(area => urls.filter(url => map[url] === area).length < 2);
+  return missing.length ? `Add at least two photos for each of these areas: ${missing.map(area => PHOTO_AREA_LABELS[area].toLowerCase()).join(", ")}.` : null;
+}
+
 /**
  * Long stay submit rule: every photo has an area, and the kitchen, a bedroom
  * and a bathroom are shown. Returns a human message, or null when it passes.

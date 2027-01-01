@@ -32,6 +32,9 @@ model SiteUpdate {
 //  USER MODEL - One table for admins, owners, drivers, and customers
 // =========================================================
 model User {
+  relocationSources BookingRelocation[]
+  relocationOffers BookingRelocationOffer[]
+  ownerRefusals OwnerRefusal[]
   eventHireRequests EventHireRequest[]
   id                 Int       @id @default(autoincrement())
   role               String    @default("CUSTOMER") // ADMIN, OWNER, DRIVER, CUSTOMER, AGENT
@@ -447,6 +450,9 @@ model TourismSite {
 }
 
 model Property {
+  relocationSources BookingRelocation[]
+  relocationOffers BookingRelocationOffer[]
+  ownerRefusals OwnerRefusal[]
   id      Int    @id @default(autoincrement())
   ownerId Int
   status  String @default("DRAFT") // DRAFT, PENDING, APPROVED, REJECTED, SUSPENDED
@@ -694,6 +700,7 @@ model PropertyVerification {
 //  BOOKING MODEL
 // =========================================================
 model Booking {
+  relocations BookingRelocation[]
   id         Int    @id @default(autoincrement())
   propertyId Int
   userId     Int? // Customer account (optional if walk-in)
@@ -791,6 +798,7 @@ model CheckinCode {
 //  INVOICE MODEL - Invoices / Payouts
 // =========================================================
 model Invoice {
+  relocations BookingRelocation[]
   id        Int    @id @default(autoincrement())
   ownerId   Int // Owner to be paid
   bookingId Int // Source booking
@@ -12149,6 +12157,9 @@ model SalesEvent {
   /// Opaque key for the admin and partner screens; the slug is the public address.
   publicKey           String    @unique @db.VarChar(20)
   slug                String    @unique @db.VarChar(90)
+  /// ORDINARY | PROGRAMME. A programme lists only the places that joined it. Set
+  /// when owners can first join (routes/eventProgrammes.ts), and never goes back.
+  kind                String    @default("ORDINARY") @db.VarChar(10)
   /// COMING (known, no page yet) | DROPPED (taken off that list) | PROPOSED | DRAFT | LIVE | OFF | DECLINED. "Ended" follows from endsOn.
   status              String    @default("DRAFT") @db.VarChar(16)
   name                String    @db.VarChar(120)
@@ -12272,6 +12283,304 @@ model SalesEventApplication {
   @@map("sales_event_application")
 }
 
+/// A sponsored event NoLSAF runs with one payment for stay and entry
+/// (docs/SPONSORED_EVENTS_STRATEGY.md). Phase 1 only gathers owners who want to
+/// host; it holds no money. Plain columns, no foreign keys.
+model EventProgramme {
+  id          Int       @id @default(autoincrement())
+  publicKey   String    @unique @db.VarChar(20)
+  eventId     Int       @unique
+  /// What owners and partners read. Never a sponsor's name before the contract.
+  title       String    @db.VarChar(120)
+  /// PREPARING | INVITING | JOINING | SELLING | CLOSED
+  status      String    @default("PREPARING") @db.VarChar(16)
+  /// The points a sponsor's contract settles (lib/eventProgramme.ts). Null: the starting values.
+  settings    Json?
+  /// The first time owners could answer.
+  invitedAt   DateTime?
+  /// The last day an owner can join.
+  joinBy      DateTime? @db.Date
+  joiningAt   DateTime?
+  /// Permission to hold the event. A private file, needed before tickets open.
+  permitsFile     String?   @db.VarChar(400)
+  permitsSha256   String?   @db.Char(64)
+  permitsAt       DateTime?
+  permitsById     Int?
+  /// When tickets opened.
+  sellingAt       DateTime?
+  /// Entries sold or held now. Changed only together with an order (lib/eventEntries.ts).
+  entriesTaken    Int       @default(0)
+  /// The event will not happen: every paid entry goes back in full.
+  calledOffAt     DateTime?
+  calledOffReason String?   @db.VarChar(300)
+  updatedById Int?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @default(now()) @updatedAt
+
+  @@index([status])
+  @@map("event_programme")
+}
+
+/// A sponsor NoLSAF is talking to, or has a contract with. Admins only until signedOn.
+model EventProgrammeSponsor {
+  id          Int       @id @default(autoincrement())
+  programmeId Int
+  name        String    @db.VarChar(80)
+  /// TITLE | BANK | WALLET
+  role        String    @db.VarChar(8)
+  /// Where joined owners would be paid: a bank code, or a wallet as AzamPay names it.
+  provider    String?   @db.VarChar(20)
+  signedOn    DateTime? @db.Date
+  contractEndsOn DateTime? @db.Date
+  /// Private file, never a public address.
+  contractFile   String?   @db.VarChar(400)
+  contractSha256 String?   @db.Char(64)
+  signedById     Int?
+  createdAt   DateTime  @default(now())
+
+  @@unique([programmeId, role])
+  @@map("event_programme_sponsor")
+}
+
+/// What one sponsor pays an event. A bank, wallet or main sponsor has a role and
+/// signs on EventProgrammeSponsor; any other company has none and signs here.
+/// Its rank follows from `cash` and the programme's settings (lib/eventDeals.ts).
+model EventProgrammeDeal {
+  id             Int       @id @default(autoincrement())
+  programmeId    Int
+  /// TITLE | BANK | WALLET, or null for a sponsor without duties.
+  role           String?   @db.VarChar(8)
+  name           String    @db.VarChar(80)
+  /// Without VAT.
+  cash           Decimal   @default(0) @db.Decimal(14, 2)
+  /// The agreed value of things given. Never counted as money.
+  goods          Decimal   @default(0) @db.Decimal(14, 2)
+  goodsWhat      String?   @db.VarChar(200)
+  logoUrl        String?   @db.VarChar(500)
+  signedOn       DateTime? @db.Date
+  /// Private file, never a public address.
+  contractFile   String?   @db.VarChar(400)
+  contractSha256 String?   @db.Char(64)
+  signedById     Int?
+  /// The sponsor left. What it paid stays counted, what it had not paid is no longer expected.
+  endedAt        DateTime?
+  endReason      String?   @db.VarChar(300)
+  createdById    Int
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(now()) @updatedAt
+
+  @@unique([programmeId, role])
+  @@map("event_programme_deal")
+}
+
+/// One payment a sponsor agreed to. Received only with its bank reference; a
+/// record made by mistake is voided and an open copy takes its place, so the
+/// revenue ledger keeps both lines.
+model EventDealStep {
+  id           Int       @id @default(autoincrement())
+  dealId       Int
+  programmeId  Int
+  label        String    @db.VarChar(80)
+  amount       Decimal   @db.Decimal(14, 2)
+  dueOn        DateTime  @db.Date
+  receivedOn   DateTime? @db.Date
+  reference    String?   @db.VarChar(100)
+  /// The reference in one spelling, empty once voided: one payment is counted once.
+  referenceKey String?   @unique @db.VarChar(100)
+  recordedById Int?
+  recordedAt   DateTime?
+  voidedAt     DateTime?
+  voidReason   String?   @db.VarChar(300)
+  createdAt    DateTime  @default(now())
+
+  @@index([dealId])
+  @@index([programmeId, receivedOn])
+  @@map("event_deal_step")
+}
+
+/// Money given to an organisation because of an event, with its receipt.
+model EventCommunityGift {
+  id            Int       @id @default(autoincrement())
+  programmeId   Int
+  /// SHARE: a part of NoLSAF's own income. CAUSE: what owners gave to the good cause.
+  source        String    @db.VarChar(8)
+  organisation  String    @db.VarChar(120)
+  purpose       String    @db.VarChar(160)
+  amount        Decimal   @db.Decimal(14, 2)
+  givenOn       DateTime  @db.Date
+  reference     String    @db.VarChar(100)
+  referenceKey  String?   @unique @db.VarChar(100)
+  /// Private file, never a public address.
+  receiptFile   String?   @db.VarChar(400)
+  receiptSha256 String    @db.Char(64)
+  /// The cost it was written as (SHARE only).
+  expenseId     Int?
+  recordedById  Int
+  voidedAt      DateTime?
+  voidReason    String?   @db.VarChar(300)
+  createdAt     DateTime  @default(now())
+
+  @@index([programmeId])
+  @@map("event_community_gift")
+}
+
+/// The exact terms an owner accepted for one property. Never edited.
+model EventProgrammeAgreement {
+  id          Int      @id @default(autoincrement())
+  programmeId Int
+  propertyId  Int
+  ownerId     Int
+  version     Int
+  body        String   @db.Text
+  bodySha256  String   @db.Char(64)
+  /// PASSKEY | SMS | EMAIL
+  confirmedBy String   @db.VarChar(10)
+  acceptedAt  DateTime
+
+  @@index([programmeId, propertyId])
+  @@index([ownerId])
+  @@map("event_programme_agreement")
+}
+
+/// A property in a programme: what its owner promised, and where it is paid until when.
+model EventProgrammeProperty {
+  id              Int       @id @default(autoincrement())
+  programmeId     Int
+  placeId         Int
+  propertyId      Int
+  ownerId         Int
+  /// JOINED | LEFT | REMOVED | ENDED
+  state           String    @db.VarChar(8)
+  percent         Decimal   @db.Decimal(5, 2)
+  rooms           Int
+  /// Room prices on the day the owner agreed.
+  prices          Json
+  firstNight      DateTime  @db.Date
+  lastNight       DateTime  @db.Date
+  provider        String    @db.VarChar(20)
+  payoutAccountId Int
+  routeStartsOn   DateTime  @db.Date
+  routeEndsOn     DateTime  @db.Date
+  agreementId     Int
+  joinedAt        DateTime
+  endedAt         DateTime?
+  endReason       String?   @db.VarChar(300)
+  endedById       Int?
+  updatedAt       DateTime  @default(now()) @updatedAt
+
+  @@unique([programmeId, propertyId])
+  @@index([propertyId, state])
+  @@index([ownerId])
+  @@map("event_programme_property")
+}
+
+/// One code or passkey request, bound to the exact terms shown. Used once.
+model EventProgrammeChallenge {
+  id          Int       @id @default(autoincrement())
+  reference   String    @unique @db.VarChar(40)
+  userId      Int
+  programmeId Int
+  propertyId  Int
+  choice      Json
+  bodySha256  String    @db.Char(64)
+  codeHash    String    @db.VarChar(128)
+  channel     String    @db.VarChar(10)
+  attempts    Int       @default(0)
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@map("event_programme_challenge")
+}
+
+/// What one stay bought from an event: its entries and the owner's contribution,
+/// fixed when it was booked. The entry money is only here, never in
+/// booking.totalAmount or invoice.total, so it can never reach an owner.
+model EventOrder {
+  id             Int       @id @default(autoincrement())
+  /// Opens the guest's tickets. Long and random.
+  publicKey      String    @unique @db.VarChar(40)
+  programmeId    Int
+  bookingId      Int       @unique
+  propertyId     Int
+  /// HELD | LAPSED (not paid in time, seats back on sale) | PAID | FULL (paid after
+  /// the last entry had gone or the event was called off: every entry goes back)
+  state          String    @db.VarChar(8)
+  /// How many are running. 0: a supporter, still a stay for the event.
+  entries        Int
+  entryFee       Decimal   @db.Decimal(12, 2)
+  entryAmount    Decimal   @db.Decimal(12, 2)
+  eventNights    Int
+  percent        Decimal   @db.Decimal(5, 2)
+  /// The owner's price for the whole stay, before the contribution.
+  stayNet        Decimal   @db.Decimal(12, 2)
+  contribution   Decimal   @db.Decimal(12, 2)
+  ownerNet       Decimal   @db.Decimal(12, 2)
+  contributionTo String    @db.VarChar(8)
+  organiserKind  String    @db.VarChar(8)
+  heldUntil      DateTime
+  paidAt         DateTime?
+  /// When the guest was sent the tickets.
+  toldAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([programmeId, state, heldUntil])
+  @@index([state, heldUntil])
+  @@index([propertyId])
+  @@map("event_order")
+}
+
+/// One runner. The code is on the ticket and is never the stay's check-in code.
+model EventEntry {
+  id              Int       @id @default(autoincrement())
+  code            String    @unique @db.VarChar(20)
+  orderId         Int
+  programmeId     Int
+  /// WAITING (not paid) | VALID | OWED (money goes back) | REFUNDED
+  state           String    @db.VarChar(8)
+  name            String    @db.VarChar(120)
+  phone           String    @db.VarChar(20)
+  emergencyPhone  String    @db.VarChar(20)
+  shirt           String    @db.VarChar(4)
+  fee             Decimal   @db.Decimal(12, 2)
+  nameChangedAt   DateTime?
+  /// GUEST | STAY | FULL | CALLED_OFF | CHARGEBACK
+  refundReason    String?   @db.VarChar(12)
+  refundAskedAt   DateTime?
+  refundedAt      DateTime?
+  refundReference String?   @db.VarChar(80)
+  refundedById    Int?
+  createdAt       DateTime  @default(now())
+
+  @@index([orderId])
+  @@index([programmeId, state])
+  @@map("event_entry")
+}
+
+/// One property of a programme: asked, wants to host, or does not. It binds nobody.
+model EventProgrammeInterest {
+  id          Int       @id @default(autoincrement())
+  programmeId Int
+  placeId     Int
+  propertyId  Int
+  ownerId     Int
+  /// INVITED | INTERESTED | DECLINED
+  state       String    @db.VarChar(12)
+  rooms       Int?
+  /// The part of the price the owner could give. Null: not decided.
+  percent     Decimal?  @db.Decimal(5, 2)
+  invitedAt   DateTime?
+  answeredAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @default(now()) @updatedAt
+
+  @@unique([programmeId, propertyId])
+  @@index([programmeId, state])
+  @@index([ownerId])
+  @@map("event_programme_interest")
+}
+
 /// The event a group stay request is for: owners near its venue may offer,
 /// instead of the ones in a region (lib/groupStayEvent.ts). Plain columns.
 model GroupBookingEvent {
@@ -12358,8 +12667,9 @@ model LongStayListing {
   furnished             String   @db.VarChar(12)
   /// { water, electricity, internet, security, serviceCharge }: INCLUDED | TENANT
   utilities             Json
-  /// 0, 1 or 2. Collected by the landlord, never by NoLSAF.
-  securityDepositMonths Int      @default(0)
+  /// 0, 0.5, 1 or 2. A fixed TZS amount, when set, takes precedence.
+  securityDepositMonths Float    @default(0) @db.Double
+  securityDepositAmount Int?
   noticePeriodDays      Int      @default(30)
   /// Subset of BANK, MOBILE_MONEY. Cash is not offered in v1.
   balanceMethods        Json
@@ -12896,4 +13206,192 @@ model CompanyMilestone {
 
   @@index([status])
   @@map("company_milestone")
+}
+
+enum RelocationState {
+  INVESTIGATING
+  SEARCHING
+  AWAITING_OWNER
+  AWAITING_GUEST
+  READY
+  RELOCATED
+  REFUND_REQUIRED
+  CLOSED
+}
+
+enum RelocationOfferState {
+  PENDING
+  OWNER_DECLINED
+  OWNER_ACCEPTED
+  GUEST_DECLINED
+  ACCEPTED
+  WITHDRAWN
+  CONFIRMED
+}
+
+enum RefusalFinding {
+  REPORTED
+  JUSTIFIED
+  UNJUSTIFIED
+  DISMISSED
+}
+
+model BookingRelocation {
+  id Int @id @default(autoincrement())
+  bookingId Int
+  invoiceId Int
+  fromPropertyId Int
+  fromOwnerId Int
+  fromTitle String @db.VarChar(200)
+  fromRoomCode String? @db.VarChar(60)
+  bookingVersion DateTime
+  paid Decimal @db.Decimal(12,2)
+  reason String @db.VarChar(500)
+  status RelocationState @default(INVESTIGATING)
+  /// Only the current case has a non-null slot. MySQL permits multiple historical NULLs.
+  active Boolean? @default(true)
+  revision Int @default(0)
+  openedBy Int
+  closedBy Int?
+  resolution String? @db.VarChar(500)
+  closedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  booking Booking @relation(fields:[bookingId], references:[id], onDelete:Restrict)
+  invoice Invoice @relation(fields:[invoiceId], references:[id], onDelete:Restrict)
+  source Property @relation(fields:[fromPropertyId], references:[id], onDelete:Restrict)
+  originalOwner User @relation(fields:[fromOwnerId], references:[id], onDelete:Restrict)
+  offers BookingRelocationOffer[]
+  refusal OwnerRefusal?
+  settlement RelocationSettlement?
+  @@unique([bookingId,active])
+  @@index([status,updatedAt])
+  @@index([fromOwnerId,createdAt])
+  @@map("booking_relocation")
+}
+
+model BookingRelocationOffer {
+  id Int @id @default(autoincrement())
+  relocationId Int
+  propertyId Int
+  ownerId Int
+  title String @db.VarChar(200)
+  roomCode String? @db.VarChar(60)
+  distanceKm Decimal? @db.Decimal(9,3)
+  guests Int
+  children Int
+  radius Int
+  listTotal Decimal @db.Decimal(12,2)
+  ownerNet Decimal @db.Decimal(12,2)
+  status RelocationOfferState @default(PENDING)
+  createdBy Int
+  createdAt DateTime @default(now())
+  ownerNote String? @db.VarChar(500)
+  ownerRecordedBy Int?
+  ownerRespondedAt DateTime?
+  guestNote String? @db.VarChar(500)
+  guestRecordedBy Int?
+  guestRespondedAt DateTime?
+  relocation BookingRelocation @relation(fields:[relocationId],references:[id],onDelete:Restrict)
+  property Property @relation(fields:[propertyId],references:[id],onDelete:Restrict)
+  owner User @relation(fields:[ownerId],references:[id],onDelete:Restrict)
+  settlement RelocationSettlement?
+  @@index([relocationId,status])
+  @@map("booking_relocation_offer")
+}
+
+model OwnerRefusal {
+  id Int @id @default(autoincrement())
+  relocationId Int @unique
+  ownerId Int
+  propertyId Int
+  report String @db.VarChar(500)
+  finding RefusalFinding @default(REPORTED)
+  reportedBy Int
+  createdAt DateTime @default(now())
+  reviewNote String? @db.VarChar(500)
+  reviewedBy Int?
+  reviewedAt DateTime?
+  relocation BookingRelocation @relation(fields:[relocationId],references:[id],onDelete:Restrict)
+  owner User @relation(fields:[ownerId],references:[id],onDelete:Restrict)
+  property Property @relation(fields:[propertyId],references:[id],onDelete:Restrict)
+  @@index([ownerId,finding,createdAt])
+  @@map("owner_refusal")
+}
+
+/// Records the agreement and any separately verified accounting entries. Never initiates a payment.
+model RelocationSettlement {
+  id Int @id @default(autoincrement())
+  relocationId Int @unique
+  offerId Int @unique
+  currency String @default("TZS") @db.Char(3)
+  paid Decimal @db.Decimal(12,2)
+  listTotal Decimal @db.Decimal(12,2)
+  difference Decimal @db.Decimal(12,2)
+  agreedTotal Decimal @db.Decimal(12,2)
+  estimatedOwnerNet Decimal @db.Decimal(12,2)
+  guestDue Decimal @default(0) @db.Decimal(12,2)
+  compensation Decimal @default(0) @db.Decimal(12,2)
+  recovery Decimal @default(0) @db.Decimal(12,2)
+  recordedBy Int
+  createdAt DateTime @default(now())
+  reconciliationNote String? @db.VarChar(500)
+  reconciledAt DateTime?
+  reconciledBy Int?
+  relocation BookingRelocation @relation(fields:[relocationId],references:[id],onDelete:Restrict)
+  offer BookingRelocationOffer @relation(fields:[offerId],references:[id],onDelete:Restrict)
+  @@map("relocation_settlement")
+}
+
+/// What NoLSAF noticed about a joined place: whether its sponsor account works, when its route ended, and whether its promised rooms are open.
+model EventProgrammeWatch {
+  /// The row of EventProgrammeProperty.
+  joinId         Int       @id
+  failingSince   DateTime?
+  /// Times in a row the sponsor's account stopped working. Three end the route.
+  outages        Int       @default(0)
+  /// Failures before this moment no longer count: the account is being tried again.
+  retryAt        DateTime?
+  /// Messages the owner has had about this route, as "30,7".
+  told           String?   @db.VarChar(40)
+  routeEndedAt   DateTime?
+  /// OVER | SOLD | CONTRACT | OFF | FAILING
+  routeEndReason String?   @db.VarChar(20)
+  roomsShort     Int       @default(0)
+  roomsShortAt   DateTime?
+  updatedAt      DateTime  @default(now()) @updatedAt
+
+  @@map("event_programme_watch")
+}
+
+/// One phone that scans tickets when race numbers are collected. Its link holds the key; only the hash is kept.
+model EventGate {
+  id          Int       @id @default(autoincrement())
+  programmeId Int
+  name        String    @db.VarChar(60)
+  keyHash     String    @unique @db.Char(64)
+  endsAt      DateTime
+  closedAt    DateTime?
+  lastSeenAt  DateTime?
+  /// Tickets scanned here that another scan had used already.
+  clashes     Int       @default(0)
+  createdById Int
+  createdAt   DateTime  @default(now())
+
+  @@index([programmeId])
+  @@map("event_gate")
+}
+
+/// A ticket used. One row an entry, so it can be used once only.
+model EventEntryScan {
+  id          Int      @id @default(autoincrement())
+  entryId     Int      @unique
+  programmeId Int
+  gateId      Int
+  scannedAt   DateTime
+  receivedAt  DateTime @default(now())
+
+  @@index([programmeId, scannedAt])
+  @@index([gateId])
+  @@map("event_entry_scan")
 }

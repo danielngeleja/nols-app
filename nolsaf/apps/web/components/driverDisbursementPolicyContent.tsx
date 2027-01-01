@@ -3,7 +3,7 @@
 import Link from "@/components/PolicyLink";
 import { TermsSection } from "./Terms";
 
-export const DRIVER_DISBURSEMENT_POLICY_LAST_UPDATED = "1 January 2026";
+export const DRIVER_DISBURSEMENT_POLICY_LAST_UPDATED = "1 January 2027";
 
 export const DRIVER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
   {
@@ -129,9 +129,6 @@ export const DRIVER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
         </p>
         <p>
           <strong>4.2.2 Bank Transfers:</strong> Direct bank transfers to verified bank accounts. Drivers must provide accurate bank account details including account number, bank name, branch, and account holder name matching their registered identity.
-        </p>
-        <p>
-          <strong>4.2.3 Payment Platform Accounts:</strong> PayPal, Stripe, or other supported payment platform accounts, where applicable and supported by NoLSAF.
         </p>
         <p>
           <strong>4.3 Payment Method Selection</strong><br />
@@ -280,9 +277,6 @@ export const DRIVER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
         </p>
         <p>
           <strong>5.6.2 Bank Transfers:</strong> Typically 1-5 business days after payout initiation, depending on the bank and country.
-        </p>
-        <p>
-          <strong>5.6.3 Payment Platforms:</strong> Processing times vary by platform and may take 1-7 business days.
         </p>
       </div>
     ),

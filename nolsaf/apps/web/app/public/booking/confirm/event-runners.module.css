@@ -1,0 +1,47 @@
+.box { box-sizing: border-box; color: #063f3a; container-type: inline-size; }
+.box *, .box *::before { box-sizing: border-box; }
+.box p, .box h3 { margin: 0; }
+.box header { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 11px; }
+.box header > i { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 9px; background: #dff2ec; color: #02665e; }
+.box header svg { width: 19px; height: 19px; }
+.box h3 { font-size: 18px; font-weight: 700; line-height: 1.3; }
+.box header p { overflow: hidden; font-size: 12.5px; line-height: 1.4; color: #566b65; text-overflow: ellipsis; }
+.count { display: flex; align-items: center; border: 1px solid #a9cfc3; border-radius: 8px; }
+.count button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; background: none; color: #02665e; cursor: pointer; }
+.count button:disabled { color: #b9cbc5; cursor: default; }
+.count svg { width: 17px; height: 17px; }
+.count output { min-width: 26px; font-size: 19px; font-weight: 750; text-align: center; font-variant-numeric: tabular-nums; }
+.gone { font-size: 13px; font-weight: 650; color: #8a4526; }
+.sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; margin-top: 12px !important; padding-top: 11px; border-top: 1px solid #dfebe7; }
+.sum b { font-size: 19px; font-weight: 750; color: #02665e; font-variant-numeric: tabular-nums; }
+.sum span { font-size: 13px; color: #566b65; }
+.sum em { margin-left: auto; font-size: 13px; font-style: normal; font-weight: 650; color: #8a4526; }
+/* Runners stand on one line; a finished one is filled. */
+.line { display: flex; margin: 10px 0 0; padding: 5px 0 2px; overflow-x: auto; scrollbar-width: none; }
+.line button { position: relative; flex: 1 0 74px; max-width: 120px; display: grid; justify-items: center; gap: 4px; padding: 0 4px; border: 0; background: none; color: #566b65; font: inherit; cursor: pointer; }
+.line button:only-child { max-width: 64px; }
+.line button:not(:last-child)::before { content: ""; position: absolute; top: 16px; left: calc(50% + 18px); right: calc(-50% + 18px); height: 2px; background: #cfe3dc; }
+.line button[data-done]:not(:last-child)::before { background: #02665e; }
+.line i { display: grid; place-items: center; width: 34px; height: 34px; border: 2px solid #cfe3dc; border-radius: 50%; background: #fff; color: #6d837c; }
+.line i svg { width: 17px; height: 17px; }
+.line b { max-width: 100%; overflow: hidden; font-size: 12.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.line [aria-pressed="true"] { color: #063f3a; } .line [aria-pressed="true"] i { border-color: #02665e; color: #02665e; box-shadow: 0 0 0 4px #dff2ec; }
+.line [data-done] i { border-color: #02665e; background: #02665e; color: #fff; }
+.line [data-lacks] i { border-color: #a03a26; color: #a03a26; }
+.form { display: grid; gap: 11px 14px; margin-top: 14px; animation: in .22s ease-out; }
+.form label { position: relative; display: block; min-width: 0; }
+.form label span { display: block; margin-bottom: 5px; font-size: 13px; font-weight: 600; color: #40564f; }
+.form label svg { position: absolute; bottom: 14px; left: 13px; width: 16px; height: 16px; color: #6d837c; pointer-events: none; }
+.form input { width: 100%; height: 44px; padding: 0 12px 0 38px; border: 1px solid #a9cfc3; border-radius: 8px; background: #fff; color: #063f3a; font: inherit; font-size: 16px; outline: 0; }
+.form input::placeholder { color: #8a9c96; }
+.form input:focus { border-color: #02665e; box-shadow: 0 0 0 3px #dff2ec; }
+.form [data-bad] input { border-color: #a03a26; }
+.shirts { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.shirts > svg { flex: none; width: 19px; height: 19px; margin-right: 2px; color: #02665e; }
+.shirts button { flex: 1 1 0; min-width: 0; height: 40px; padding: 0; border: 1px solid #cfe3dc; border-radius: 8px; background: #fff; color: #40564f; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
+.shirts [aria-pressed="true"] { border-color: #02665e; background: #02665e; color: #fff; }
+.quiet, .wrong { margin-top: 11px !important; font-size: 12.5px; line-height: 1.5; color: #566b65; }
+.wrong { font-weight: 650; color: #a03a26; }
+@container (min-width: 520px) { .form { grid-template-columns: 1fr 1fr; } .shirts { align-self: end; height: 44px; } }
+@keyframes in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .form { animation: none; } }

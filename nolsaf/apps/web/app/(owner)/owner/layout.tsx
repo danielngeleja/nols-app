@@ -1,20 +1,31 @@
 "use client";
 
 import "@/styles/globals.css";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, Clock3, LogOut, ShieldCheck } from "lucide-react";
 import OwnerSiteHeader from "@/components/OwnerSiteHeader";
+import WorkspaceCrossing from "@/components/WorkspaceCrossing";
 import OwnerFooter from "@/components/OwnerFooter";
 import OwnerSidebar from "@/components/OwnerSidebar";
 import MobileOwnerNav from "@/components/MobileOwnerNav";
 import apiClient, { clearAuthToken } from "@/lib/apiClient";
 import { useSocket } from "@/hooks/useSocket";
+import { useOwnerStayCounts } from "@/lib/useOwnerStayCounts";
 
+/** The crossing sits above both workspaces, so it stays on screen while one frame replaces the other. */
 export default function OwnerLayout({ children }: { children: ReactNode }) {
+  return <WorkspaceCrossing><OwnerFrame>{children}</OwnerFrame></WorkspaceCrossing>;
+}
+
+function OwnerFrame({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  // The slim menu opens over the page while the mouse rests on it.
+  const [floating, setFloating] = useState(false);
+  const restRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(restRef.current), []);
   const [unreadCount, setUnreadCount] = useState(0);
   const [supportSession, setSupportSession] = useState<{
     impersonated: boolean;
@@ -101,6 +112,7 @@ export default function OwnerLayout({ children }: { children: ReactNode }) {
     !supportSession?.impersonated || (remainingMs !== null && remainingMs <= 5 * 60_000)
   );
   const isNrmsPage = pathname.startsWith("/owner/nrms");
+  const stays = useOwnerStayCounts(!isNrmsPage);
 
   async function returnToAdmin() {
     if (!supportSession?.canReturn) {
@@ -255,13 +267,17 @@ export default function OwnerLayout({ children }: { children: ReactNode }) {
       </div>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div
-          className={`hidden shrink-0 p-3 pr-0 pt-2 transition-[width] duration-300 ease-in-out md:block ${
-            sidebarOpen ? "w-[15rem]" : "w-[4.75rem]"
-          }`}
-        >
-          <aside className="owner-sidebar-container h-full min-h-0" aria-label="Owner workspace navigation">
-            <OwnerSidebar collapsed={!sidebarOpen} unreadCount={unreadCount} />
+        <div className={`relative hidden shrink-0 transition-[width] duration-300 ease-[cubic-bezier(.2,.8,.2,1)] md:block ${sidebarOpen ? "w-[212px]" : "w-16"}`}>
+          <aside
+            aria-label="Owner workspace navigation"
+            onPointerEnter={(event) => {
+              if (sidebarOpen || event.pointerType !== "mouse") return;
+              restRef.current = window.setTimeout(() => setFloating(true), 160);
+            }}
+            onPointerLeave={() => { window.clearTimeout(restRef.current); setFloating(false); }}
+            className={`absolute bottom-3 left-3 top-2 z-30 overflow-hidden rounded-lg border border-solid border-[#1d5b53] bg-[#063f3a] text-white transition-[width,box-shadow] duration-300 ease-[cubic-bezier(.2,.8,.2,1)] ${sidebarOpen || floating ? "w-[200px]" : "w-[52px]"} ${floating && !sidebarOpen ? "shadow-[0_18px_40px_rgba(4,34,30,0.35)]" : ""}`}
+          >
+            <OwnerSidebar slim={!sidebarOpen && !floating} floating={floating && !sidebarOpen} unreadCount={unreadCount} stays={stays} />
           </aside>
         </div>
 
@@ -273,22 +289,22 @@ export default function OwnerLayout({ children }: { children: ReactNode }) {
               className="absolute inset-0 border-0 bg-black/35 backdrop-blur-sm nols-soft-overlay"
               onClick={() => setMobileSidebarOpen(false)}
             />
-            <aside className="absolute bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-0 top-16 w-[min(18rem,calc(100vw-1rem))] p-3 nols-soft-popover">
+            <aside className="absolute bottom-[calc(3.625rem+env(safe-area-inset-bottom))] left-0 top-16 w-[min(16.5rem,calc(100vw-1rem))] p-3 nols-soft-popover">
               <div
-                className="h-full min-h-0"
+                className="h-full min-h-0 overflow-hidden rounded-lg border border-solid border-[#1d5b53] bg-[#063f3a] text-white shadow-[0_14px_34px_rgba(8,47,42,0.18)]"
                 onClickCapture={(event) => {
                   const target = event.target as HTMLElement | null;
                   if (target?.closest("a[href]")) setMobileSidebarOpen(false);
                 }}
               >
-                <OwnerSidebar collapsed={false} unreadCount={unreadCount} />
+                <OwnerSidebar unreadCount={unreadCount} stays={stays} />
               </div>
             </aside>
           </div>
         )}
 
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <main className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-24 pt-3 sm:px-3 md:pb-3 md:pt-2">
+          <main className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 pb-[calc(4.625rem+env(safe-area-inset-bottom))] pt-3 sm:px-3 md:pb-3 md:pt-2">
             <div className="w-full min-w-0 max-w-none">{children}</div>
           </main>
 
@@ -298,7 +314,7 @@ export default function OwnerLayout({ children }: { children: ReactNode }) {
         </div>
       </div>
 
-      <MobileOwnerNav />
+      <MobileOwnerNav leaving={stays.leaving} />
     </div>
   );
 }

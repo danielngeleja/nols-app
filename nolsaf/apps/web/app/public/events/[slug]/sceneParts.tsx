@@ -7,7 +7,7 @@ type Moves = Record<string, string>;
 export function Ground({ land, city, sea, css = {} }: { land: Land; city: boolean; sea: boolean; css?: Moves }) {
   return (
     <>
-      {css.clouds ? <g className={css.clouds} fill="#fff"><path d="M-306 84 C-306 74 -292 70 -284 75 C-278 60 -254 60 -248 73 C-238 67 -224 73 -224 84Z" /><path d="M-96 56 C-96 48 -86 45 -80 49 C-75 38 -57 38 -53 48 C-45 44 -35 48 -35 56Z" /><path d="M-590 62 C-590 54 -580 51 -574 55 C-569 44 -551 44 -547 54 C-539 50 -529 54 -529 62Z" /></g> : null}
+      {css.clouds ? <g className={css.clouds} fill="#fff"><path d="M112 36 C112 28 122 25 128 29 C133 18 151 18 155 28 C163 24 173 28 173 36Z" /></g> : null}
       <path className={css.far} d="M-1600 208 C-1300 196 -1120 206 -900 200 C-700 194 -560 206 -400 198 C-250 190 -140 200 -20 184 C80 170 150 186 260 176 C340 168 400 180 470 172 C620 160 800 180 900 176 V240 H-1600Z" fill="#d6ece5" />
       {land === "MOUNTAIN" ? <g className={css.far}><path d="M-1600 214 C-900 196 -420 214 -180 204 C-40 196 66 150 134 100 C150 88 162 86 176 87 L216 85 C232 84 244 92 258 104 C314 152 390 190 900 204 V240 H-1600Z" fill="#a3d0c5" /><path d="M126 107 C146 90 160 86 176 87 L216 85 C232 84 244 92 258 104 L242 103 L230 114 L214 101 L198 118 L180 102 L163 116 L146 104Z" fill="#fff" /></g> : null}
       {land === "HILLS" ? <g className={css.far}><path d="M-1600 206 C-1100 176 -700 210 -360 186 C-160 172 -40 202 90 164 C190 136 270 150 350 170 C450 194 600 170 900 180 V240 H-1600Z" fill="#cfe8e1" /><path d="M-1600 216 C-1000 204 -500 214 -140 202 C40 194 130 180 240 182 C360 186 460 200 900 196 V240 H-1600Z" fill="#b5dbd1" /></g> : null}

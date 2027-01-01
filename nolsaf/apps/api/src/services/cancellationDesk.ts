@@ -1,4 +1,6 @@
+import { agreedStay } from "../lib/agreedStay.js";
 import { adminRecordReferenceOrNull as recordRef } from "../lib/adminRecordReference.js";
+import { MOVE_FAILED } from "../lib/moveGuards.js";
 import { calculateRefundChannelCharges, inferRefundChannel, REFUND_CHANNEL_POLICY_VERSION } from "../lib/refundChannelCharges.js";
 
 /** Stays and tours keep their own rules; this is the one road both walk, so one list can show them. */
@@ -18,22 +20,28 @@ export const GUEST_BILL = { OR: [{ invoiceNumber: null }, { NOT: { invoiceNumber
 export type GuestPayment = { paid: number; proved: boolean; receipt: string | null; reference: string | null; method: string | null; paidAt: Date | null };
 /** What the guest really paid for a stay, and whether a provider proves it. */
 export async function guestPayment(db: any, bookingId: number): Promise<GuestPayment> {
-  const [bills, event] = await Promise.all([
+  const [bills, event, moved] = await Promise.all([
     db.invoice.findMany({ where: { bookingId, ...GUEST_BILL }, orderBy: { createdAt: "desc" }, select: { total: true, status: true, paymentMethod: true, paymentRef: true, receiptNumber: true, paidAt: true } }),
     db.paymentEvent.findFirst({ where: { invoice: { bookingId, ...GUEST_BILL }, eventId: { not: "" }, status: { in: PAID_EVENT } }, orderBy: { createdAt: "desc" }, select: { eventId: true, provider: true, createdAt: true } }),
+    agreedStay(bookingId, db),
   ]);
   const settled = (bill: any) => PAID.has(String(bill?.status ?? "").toUpperCase()), bill = bills.find(settled) ?? bills[0] ?? null;
   return {
-    paid: Number(bill?.total ?? 0), proved: Boolean((settled(bill) && bill.paymentRef) || event?.eventId), receipt: bill?.receiptNumber ?? null,
+    // A moved guest is already owed the difference on its own. Only what is left can be refunded here.
+    paid: Math.max(0, Number(bill?.total ?? 0) - (moved?.refund ?? 0)), proved: Boolean((settled(bill) && bill.paymentRef) || event?.eventId), receipt: bill?.receiptNumber ?? null,
     reference: bill?.paymentRef ?? event?.eventId ?? null, method: bill?.paymentMethod ?? event?.provider ?? null, paidAt: bill?.paidAt ?? event?.createdAt ?? null,
   };
 }
 export const refundFor = (paid: number, percent: number | null) => Math.round(paid * Math.max(0, Math.min(100, Number(percent ?? 0)))) / 100;
 
+/** The event a stay was booked for will not happen: the whole stay goes back. */
+export const EVENT_CALLED_OFF = "EVENT_CALLED_OFF";
 /** What will be taken off the refund for the way the money goes back. */
 export function refundCharges(input: { refund: number; provider: string | null; rule: string | null; bookedAt: Date | null; bankCharges?: number }) {
   return calculateRefundChannelCharges({
     grossRefundAmount: input.refund, channel: inferRefundChannel(input.provider), eligibilityCode: input.rule, actualBankCharges: input.bankCharges ?? 0,
+    // The guest did nothing wrong, so nothing is taken off.
+    operatorCaused: input.rule === MOVE_FAILED || input.rule === EVENT_CALLED_OFF,
     chargesAcceptedAtBooking: input.bookedAt ? input.bookedAt.toISOString().slice(0, 10) >= REFUND_CHANNEL_POLICY_VERSION : false,
   });
 }

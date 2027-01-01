@@ -10,9 +10,13 @@
  * what they earn. A "yes" also says how the partner reached them.
  */
 import { Suspense, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, BadgeCheck, CheckCircle2, ExternalLink, HelpCircle, IdCard, Loader2, MapPin, ShieldAlert, ShieldCheck, Star, XCircle } from "lucide-react";
+import { AtSign, BadgeCheck, Check, CheckCircle2, CircleAlert, CircleHelp, Handshake, HeartHandshake, House, Loader2, MessageCircle, MessagesSquare, Music2, PartyPopper, Phone, ShieldAlert, ThumbsUp, Users, X, type LucideIcon } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import PageProblem from "@/components/ui/PageProblem";
+import pay from "@/components/owner-payouts/owner-payouts.module.css";
+import css from "./partner-confirmations.module.css";
 
 type PartnerCard = {
   valid: boolean;
@@ -46,23 +50,24 @@ type Confirmation = {
 
 type Answer = "CONFIRMED" | "DENIED" | "UNKNOWN_PARTNER";
 
-const ANSWER_LABEL: Record<string, { label: string; tone: string }> = {
-  CONFIRMED: { label: "You confirmed", tone: "text-emerald-700 bg-emerald-50" },
-  DENIED: { label: "You said no", tone: "text-rose-700 bg-rose-50" },
-  UNKNOWN_PARTNER: { label: "You don't know them", tone: "text-rose-700 bg-rose-50" },
+const ANSWERS: Record<Answer, { ask: string; label: string; Icon: LucideIcon }> = {
+  CONFIRMED: { ask: "Yes, they did", label: "You said yes", Icon: Check },
+  DENIED: { ask: "No, they did not", label: "You said no", Icon: X },
+  UNKNOWN_PARTNER: { ask: "I do not know them", label: "You do not know them", Icon: CircleHelp },
 };
+const CHOICES = Object.keys(ANSWERS) as Answer[];
 
 /** Same keys as OWNER_CONTACT_CHANNELS on the API. */
-const CHANNELS: Array<{ key: string; label: string; past: string }> = [
-  { key: "FACE_TO_FACE", label: "In person", past: "in person" },
-  { key: "PHONE_CALL", label: "Phone call", past: "by phone call" },
-  { key: "WHATSAPP", label: "WhatsApp", past: "on WhatsApp" },
-  { key: "INSTAGRAM", label: "Instagram", past: "on Instagram" },
-  { key: "FACEBOOK", label: "Facebook", past: "on Facebook" },
-  { key: "TIKTOK", label: "TikTok", past: "on TikTok" },
-  { key: "REFERRAL", label: "Someone referred them", past: "through a referral" },
-  { key: "EVENT", label: "At an event", past: "at an event" },
-  { key: "OTHER", label: "Another way", past: "another way" },
+const CHANNELS: Array<{ key: string; label: string; past: string; Icon: LucideIcon }> = [
+  { key: "FACE_TO_FACE", label: "In person", past: "in person", Icon: Handshake },
+  { key: "PHONE_CALL", label: "Phone call", past: "by phone", Icon: Phone },
+  { key: "WHATSAPP", label: "WhatsApp", past: "on WhatsApp", Icon: MessageCircle },
+  { key: "INSTAGRAM", label: "Instagram", past: "on Instagram", Icon: AtSign },
+  { key: "FACEBOOK", label: "Facebook", past: "on Facebook", Icon: ThumbsUp },
+  { key: "TIKTOK", label: "TikTok", past: "on TikTok", Icon: Music2 },
+  { key: "REFERRAL", label: "Someone sent them", past: "through someone", Icon: Users },
+  { key: "EVENT", label: "At an event", past: "at an event", Icon: PartyPopper },
+  { key: "OTHER", label: "Another way", past: "another way", Icon: MessagesSquare },
 ];
 const CHANNEL_PAST = Object.fromEntries(CHANNELS.map((c) => [c.key, c.past]));
 
@@ -84,63 +89,21 @@ function errorText(cause: any, fallback: string) {
   return cause?.response?.data?.error || fallback;
 }
 
-/** Who the partner is: ID card photo, code, region and whether the card holds up today. */
-function PartnerPanel({ partner }: { partner: Confirmation["partner"] }) {
-  const card = partner.card;
+function Photo({ partner }: { partner: Confirmation["partner"] }) {
+  const [lost, setLost] = useState(false);
+  const url = lost ? null : partner.card?.photoUrl;
   return (
-    <div className="mt-3 flex flex-col gap-3 rounded-lg border border-solid border-slate-200 bg-slate-50/60 p-3 sm:flex-row sm:items-center">
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        {card?.photoUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={card.photoUrl} alt={`ID card photo of ${partner.name}`} className="h-14 w-14 flex-shrink-0 rounded-lg border border-solid border-slate-200 object-cover" />
-        ) : (
-          <span className="inline-flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-lg bg-[#02665e]/10 text-base font-semibold text-[#02665e]" aria-hidden>
-            {initials(partner.name)}
-          </span>
-        )}
-        <div className="min-w-0">
-          <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-slate-900">
-            <span className="truncate">{partner.name}</span>
-            {partner.teamLead ? (
-              <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">
-                <Star className="h-3 w-3" aria-hidden /> Team lead
-              </span>
-            ) : null}
-          </p>
-          <p className="m-0 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-slate-600">
-            {partner.agentCode ? <span className="font-mono text-slate-700">{partner.agentCode}</span> : null}
-            {partner.region || partner.territory ? (
-              <span className="inline-flex items-center gap-1">
-                <MapPin className="h-3 w-3 text-slate-400" aria-hidden />
-                {[partner.territory, partner.region].filter(Boolean).join(", ")}
-              </span>
-            ) : null}
-            {partner.partnerSince ? <span>Partner since {monthYear(partner.partnerSince)}</span> : null}
-          </p>
-          {card ? (
-            <p className={`m-0 mt-1 inline-flex items-center gap-1 text-[12px] font-medium ${card.valid ? "text-emerald-700" : "text-rose-700"}`}>
-              {card.valid ? <BadgeCheck className="h-3.5 w-3.5" aria-hidden /> : <ShieldAlert className="h-3.5 w-3.5" aria-hidden />}
-              {card.valid ? `ID card ${card.cardNumber} is valid` : card.message}
-            </p>
-          ) : (
-            <p className="m-0 mt-1 inline-flex items-center gap-1 text-[12px] font-medium text-slate-500">
-              <IdCard className="h-3.5 w-3.5" aria-hidden /> No ID card issued yet
-            </p>
-          )}
-        </div>
-      </div>
-      {card ? (
-        <a
-          href={card.verifyUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex h-9 flex-shrink-0 items-center justify-center gap-1.5 rounded-lg border border-solid border-slate-300 bg-white px-3 text-[13px] font-semibold text-slate-800 no-underline transition hover:border-[#02665e] hover:text-[#02665e]"
-        >
-          <IdCard className="h-4 w-4" aria-hidden /> View ID card <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-        </a>
-      ) : null}
-    </div>
+    <span className={css.photo} data-valid={partner.card?.valid || undefined} data-bad={(partner.card && !partner.card.valid) || undefined}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {url ? <img src={url} alt={`${partner.name}, from their NoLSAF ID card`} onError={() => setLost(true)} /> : <span aria-hidden>{initials(partner.name)}</span>}
+    </span>
   );
+}
+
+/** Whether their NoLSAF ID card holds up today, with the public card check behind it. */
+function CardLink({ card }: { card: PartnerCard | null }) {
+  if (!card) return <span>No ID card yet</span>;
+  return <a href={card.verifyUrl} target="_blank" rel="noopener noreferrer" data-bad={!card.valid || undefined}>{card.valid ? <BadgeCheck aria-hidden /> : <ShieldAlert aria-hidden />}{card.valid ? "ID card is valid" : card.message}</a>;
 }
 
 function PartnerConfirmations() {
@@ -151,21 +114,24 @@ function PartnerConfirmations() {
   const [loading, setLoading] = useState(true);
   const [highlight, setHighlight] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [problem, setProblem] = useState<unknown>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  // The "yes" step: which request is open, and what the owner picked.
-  const [confirming, setConfirming] = useState<number | null>(null);
+  const [view, setView] = useState<"pending" | "answered" | null>(null);
+  // The answer picked but not sent yet: it cannot be changed once sent.
+  const [picked, setPicked] = useState<{ id: number; say: Answer } | null>(null);
   const [channel, setChannel] = useState<string | null>(null);
   const [note, setNote] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
+    setProblem(null);
     try {
       const { data } = await apiClient.get<{ pending: Confirmation[]; answered: Confirmation[] }>("/api/owner/sales-confirmations");
       setPending(data.pending ?? []);
       setAnswered(data.answered ?? []);
     } catch (cause) {
-      setError(errorText(cause, "Could not load partner confirmations."));
+      setProblem(cause || new Error("failed"));
     } finally {
       setLoading(false);
     }
@@ -180,7 +146,7 @@ function PartnerConfirmations() {
     if (!reference) return;
     apiClient
       .post<{ id: number }>("/api/owner/sales-confirmations/resolve", { reference })
-      .then(({ data }) => setHighlight(data.id))
+      .then(({ data }) => { setHighlight(data.id); setView("pending"); })
       .catch(() => setHighlight(null))
       .finally(() => {
         // Keep the reference out of history and screenshots once used.
@@ -192,16 +158,17 @@ function PartnerConfirmations() {
       });
   }, [reference]);
 
-  const openConfirm = (item: Confirmation) => {
-    setConfirming(item.id);
+  const pick = (item: Confirmation, say: Answer) => {
+    setPicked(picked?.id === item.id && picked.say === say ? null : { id: item.id, say });
     setChannel(null);
     setNote("");
     setError(null);
+    setNotice(null);
   };
 
   const answer = async (item: Confirmation, value: Answer) => {
     if (value === "CONFIRMED" && !channel) {
-      setError("Choose how this partner reached you.");
+      setError("Choose how they reached you.");
       return;
     }
     setBusy(`${item.id}-${value}`);
@@ -216,10 +183,11 @@ function PartnerConfirmations() {
       window.dispatchEvent(new Event("nols:partner-confirmations-changed"));
       setNotice(
         value === "CONFIRMED"
-          ? `Thank you. ${item.partner.name} is confirmed as the partner who helped you list ${item.property.title}.`
-          : "Thank you. NoLSAF will review this claim. Nobody will be credited for your property until it is resolved.",
+          ? `Thank you. ${item.partner.name} is confirmed for ${item.property.title}.`
+          : "Thank you. NoLSAF will look into it. Nobody is credited for your property until then.",
       );
-      setConfirming(null);
+      setPicked(null);
+      setView("answered");
       await load();
     } catch (cause) {
       setError(errorText(cause, "Your answer was not saved. Please try again."));
@@ -228,183 +196,103 @@ function PartnerConfirmations() {
     }
   };
 
+  const shown = view ?? (pending.length || loading ? "pending" : "answered");
+  if (problem) return <div className={css.page}><PageProblem what="page" title="Your partner requests did not open" cause={problem} onRetry={load} /></div>;
+
   return (
-    <div id="partner-confirmations" className="mx-auto w-full max-w-3xl space-y-5">
-      <style>{`#partner-confirmations, #partner-confirmations * { box-sizing: border-box; }`}</style>
-
-      <header className="rounded-md border border-solid border-slate-200 bg-white p-5 sm:p-6">
-        <div className="flex items-start gap-3">
-          <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-[#02665e]/10 text-[#02665e]">
-            <ShieldCheck className="h-5 w-5" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <h1 className="m-0 text-xl font-bold tracking-tight text-slate-900">Partner confirmations</h1>
-            <p className="m-0 mt-1 text-sm text-slate-600">
-              When a NoLSAF sales partner says they helped you list a property, we ask you to confirm it. Only you can answer, from your own account.
-            </p>
+    <div className={css.page}>
+      <section className={pay.card} aria-label="Confirm partner">
+        <header className={css.head}>
+          <h1>Confirm partner</h1>
+          <p>Did a NoLSAF partner help you list your property? Only you can say.</p>
+          <div className={css.tabs} role="group" aria-label="Show">
+            <button type="button" aria-pressed={shown === "pending"} onClick={() => setView("pending")}>Waiting for you<small data-warm={pending.length > 0 || undefined}>{loading ? "" : pending.length}</small></button>
+            <button type="button" aria-pressed={shown === "answered"} onClick={() => setView("answered")}>Answered<small>{loading ? "" : answered.length}</small></button>
           </div>
-        </div>
-      </header>
+        </header>
+        {error && <p className={css.note} data-bad="" role="alert"><CircleAlert aria-hidden />{error}</p>}
+        {notice && <p className={css.note} role="status"><CheckCircle2 aria-hidden />{notice}</p>}
 
-      {error && <p className="m-0 rounded-lg border border-solid border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
-      {notice && <p className="m-0 rounded-lg border border-solid border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
-
-      <section aria-labelledby="pending-heading" className="space-y-3">
-        <h2 id="pending-heading" className="m-0 text-sm font-semibold text-slate-900">
-          Waiting for your answer {pending.length ? <span className="font-normal text-slate-500">({pending.length})</span> : null}
-        </h2>
-
-        {loading ? (
-          <div className="flex items-center gap-2 rounded-md border border-solid border-slate-200 bg-white p-5 text-sm text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Loading
-          </div>
-        ) : pending.length === 0 ? (
-          <div className="rounded-md border border-solid border-slate-200 bg-white p-5 text-sm text-slate-600">
-            Nothing to answer right now.
-          </div>
-        ) : (
-          <ul className="m-0 list-none space-y-3 p-0">
-            {pending.map((item) => {
-              const open = confirming === item.id;
-              return (
-                <li
-                  key={item.id}
-                  className={`rounded-md border border-solid bg-white p-4 sm:p-5 ${highlight === item.id ? "border-[#02665e] ring-2 ring-[#02665e]/15" : "border-slate-200"}`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-                    <p className="m-0 min-w-0 text-[15px] font-semibold text-slate-900">
-                      Did {item.partner.name} help you list {item.property.title} on NoLSAF?
-                    </p>
-                    <span className="text-[12px] text-slate-500">Answer by {eat(item.expiresAt)}</span>
-                  </div>
-
-                  <PartnerPanel partner={item.partner} />
-
-                  {open ? (
-                    <div className="mt-4 rounded-lg border border-solid border-[#02665e]/30 bg-[#02665e]/[0.03] p-3 sm:p-4">
-                      <fieldset className="m-0 border-0 p-0">
-                        <legend className="p-0 text-sm font-semibold text-slate-900">How did {item.partner.name} reach you?</legend>
-                        <div className="mt-2.5 flex flex-wrap gap-2" role="radiogroup">
-                          {CHANNELS.map((c) => {
-                            const picked = channel === c.key;
-                            return (
-                              <button
-                                key={c.key}
-                                type="button"
-                                role="radio"
-                                aria-checked={picked}
-                                onClick={() => setChannel(c.key)}
-                                className={`inline-flex h-9 items-center gap-1.5 rounded-full border border-solid px-3.5 text-[13px] font-medium [font-family:inherit] transition ${picked ? "border-[#02665e] bg-[#02665e] text-white" : "border-slate-300 bg-white text-slate-700 hover:border-[#02665e] hover:text-[#02665e]"}`}
-                              >
-                                {picked ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> : null}
-                                {c.label}
-                              </button>
-                            );
-                          })}
+        {loading && !pending.length && !answered.length ? <div className={css.wait} role="status" aria-label="Opening" /> : shown === "pending" ? (
+          !pending.length ? (
+            <div className={css.empty} role="status"><i aria-hidden><Check /></i><div><b>Nothing to answer</b><p>When a partner says they helped you, they show here first.</p></div></div>
+          ) : (
+            <ul className={css.asks}>
+              {pending.map((item) => {
+                const say = picked?.id === item.id ? picked.say : null, { partner } = item, first = partner.name.split(" ")[0];
+                return (
+                  <li key={item.id} data-lit={highlight === item.id || undefined}>
+                    <div className={css.pair}>
+                      <div className={css.one}>
+                        <Photo partner={partner} />
+                        <div className={css.words}>
+                          <b>{partner.name}</b>
+                          <span>{[partner.teamLead ? "Team lead" : "Sales partner", partner.agentCode].filter(Boolean).join(", ")}</span>
+                          <span>{[partner.territory, partner.region].filter(Boolean).join(", ")}</span>
+                          {partner.partnerSince && <span>Partner since {monthYear(partner.partnerSince)}</span>}
+                          <CardLink card={partner.card} />
                         </div>
-                      </fieldset>
-                      <label className="mt-4 block text-sm font-semibold text-slate-900" htmlFor={`note-${item.id}`}>
-                        Anything to add <span className="font-normal text-slate-500">(optional)</span>
-                      </label>
-                      <textarea
-                        id={`note-${item.id}`}
-                        value={note}
-                        onChange={(e) => setNote(e.target.value.slice(0, 300))}
-                        rows={2}
-                        placeholder="For example, how they helped you set up your listing"
-                        className="mt-1.5 w-full resize-y rounded-lg border border-solid border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 [font-family:inherit] outline-none focus:border-[#02665e] focus:ring-2 focus:ring-[#02665e]/15"
-                      />
-                      <p className="m-0 mt-1 text-right text-[11px] text-slate-400">{note.length}/300</p>
-                      <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-                        <button
-                          type="button"
-                          onClick={() => setConfirming(null)}
-                          disabled={Boolean(busy)}
-                          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-solid border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 [font-family:inherit] transition hover:bg-slate-50 disabled:opacity-50"
-                        >
-                          <ArrowLeft className="h-4 w-4" aria-hidden /> Back
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void answer(item, "CONFIRMED")}
-                          disabled={Boolean(busy) || !channel}
-                          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border-0 bg-[#02665e] px-4 text-sm font-semibold text-white [font-family:inherit] transition hover:bg-[#014d47] disabled:opacity-50"
-                        >
-                          {busy === `${item.id}-CONFIRMED` ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />} Confirm {item.partner.name.split(" ")[0]}
-                        </button>
+                      </div>
+                      <div className={css.join}><i aria-hidden><HeartHandshake /></i><span>Did {first} help you list it?</span><small>Answer by {eat(item.expiresAt)}</small></div>
+                      <div className={css.one}>
+                        <span className={css.photo} aria-hidden><House /></span>
+                        <div className={css.words}><b>{item.property.title}</b><span>Your property</span></div>
                       </div>
                     </div>
-                  ) : (
-                    <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                      <button
-                        type="button"
-                        onClick={() => openConfirm(item)}
-                        disabled={Boolean(busy)}
-                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border-0 bg-[#02665e] px-3 text-sm font-semibold text-white [font-family:inherit] transition hover:bg-[#014d47] disabled:opacity-50"
-                      >
-                        <CheckCircle2 className="h-4 w-4" /> Yes, they did
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void answer(item, "DENIED")}
-                        disabled={Boolean(busy)}
-                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-solid border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 [font-family:inherit] transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
-                      >
-                        {busy === `${item.id}-DENIED` ? <Loader2 className="h-4 w-4 animate-spin" /> : <XCircle className="h-4 w-4" />} No, they didn&apos;t
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void answer(item, "UNKNOWN_PARTNER")}
-                        disabled={Boolean(busy)}
-                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-solid border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 [font-family:inherit] transition hover:bg-slate-50 disabled:opacity-50"
-                      >
-                        {busy === `${item.id}-UNKNOWN_PARTNER` ? <Loader2 className="h-4 w-4 animate-spin" /> : <HelpCircle className="h-4 w-4" />} I don&apos;t know them
-                      </button>
-                    </div>
-                  )}
-                  <p className="m-0 mt-3 text-[12px] text-slate-500">
-                    Your answer cannot be changed here once sent. NoLSAF never shows you or anyone else what a partner earns.
-                  </p>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
 
-      {answered.length > 0 && (
-        <section aria-labelledby="answered-heading" className="space-y-2">
-          <h2 id="answered-heading" className="m-0 text-sm font-semibold text-slate-900">Your answers</h2>
-          <ul className="m-0 list-none divide-y divide-slate-100 overflow-hidden rounded-md border border-solid border-slate-200 bg-white p-0">
+                    <div className={css.answers} role="group" aria-label={`Did ${partner.name} help you list ${item.property.title}?`}>
+                      {CHOICES.map((key) => { const { ask, Icon } = ANSWERS[key]; return <button key={key} type="button" data-say={key} aria-pressed={say === key} disabled={Boolean(busy)} onClick={() => pick(item, key)}><Icon aria-hidden />{ask}</button>; })}
+                    </div>
+
+                    {say && (
+                      <div className={css.step} data-say={say}>
+                        {say === "CONFIRMED" ? <>
+                          <h2 id={`how-${item.id}`}>How did {first} reach you?</h2>
+                          <div className={css.ways} role="radiogroup" aria-labelledby={`how-${item.id}`}>
+                            {CHANNELS.map(({ key, label, Icon }) => <button key={key} type="button" role="radio" aria-checked={channel === key} onClick={() => setChannel(key)}><Icon aria-hidden />{label}</button>)}
+                          </div>
+                          <label className={css.more}>Anything to add <small>if you want, {300 - note.length} letters left</small>
+                            <textarea value={note} rows={2} onChange={(e) => setNote(e.target.value.slice(0, 300))} placeholder="How they helped you" />
+                          </label>
+                        </> : <>
+                          <h2>{say === "DENIED" ? `${first} did not help you?` : `You do not know ${partner.name}?`}</h2>
+                          <p>NoLSAF will look into it. Nobody is credited for {item.property.title} until then.</p>
+                        </>}
+                        <div className={css.foot}>
+                          <span>You cannot change this once it is sent.</span>
+                          <span>
+                            <button type="button" className={pay.ghost} disabled={Boolean(busy)} onClick={() => setPicked(null)}>Back</button>
+                            <button type="button" className={say === "DENIED" ? `${pay.ghost} ${css.no}` : pay.go} disabled={Boolean(busy) || (say === "CONFIRMED" && !channel)} onClick={() => void answer(item, say)}>{busy === `${item.id}-${say}` ? <Loader2 className={css.spin} aria-hidden /> : <Check aria-hidden />}{say === "CONFIRMED" ? `Confirm ${first}` : "Send my answer"}</button>
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )
+        ) : !answered.length ? (
+          <div className={css.empty} role="status"><i aria-hidden><HeartHandshake /></i><div><b>No answers yet</b><p>The answers you give are kept here.</p></div></div>
+        ) : <>
+          <ul className={css.done}>
             {answered.map((item) => {
-              const label = ANSWER_LABEL[item.status] ?? { label: item.status, tone: "text-slate-700 bg-slate-100" };
-              const met = item.contactChannel ? CHANNEL_PAST[item.contactChannel] : null;
+              const said = ANSWERS[item.status as Answer], met = item.contactChannel ? CHANNEL_PAST[item.contactChannel] : null;
               return (
-                <li key={item.id} className="flex flex-col gap-1.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
-                    <p className="m-0 truncate text-sm font-medium text-slate-900">{item.property.title}</p>
-                    <p className="m-0 text-[12px] text-slate-500">
-                      {item.partner.name}
-                      {item.partner.agentCode ? ` · ${item.partner.agentCode}` : ""}
-                      {met ? ` · met ${met}` : ""} · {eat(item.respondedAt)}
-                    </p>
-                    {item.note ? <p className="m-0 mt-0.5 text-[12px] text-slate-600">&ldquo;{item.note}&rdquo;</p> : null}
+                <li key={item.id}>
+                  <div className={css.one}>
+                    <Photo partner={item.partner} />
+                    <div className={css.words}><b>{item.partner.name}</b><span>{item.partner.agentCode}</span><CardLink card={item.partner.card} /></div>
                   </div>
-                  <div className="flex flex-shrink-0 items-center gap-2">
-                    {item.partner.card ? (
-                      <a href={item.partner.card.verifyUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#02665e] no-underline hover:underline">
-                        <IdCard className="h-3.5 w-3.5" aria-hidden /> ID card
-                      </a>
-                    ) : null}
-                    <span className={`inline-flex w-fit items-center rounded-md px-2 py-0.5 text-[12px] font-semibold ${label.tone}`}>{label.label}</span>
-                  </div>
+                  <div className={css.words}><b>{item.property.title}</b>{met && <span>Reached you {met}</span>}{item.note && <span>{item.note}</span>}</div>
+                  <div className={css.when}><span className={css.said} data-say={item.status}>{said && <said.Icon aria-hidden />}{said?.label ?? "Closed"}</span><time dateTime={item.respondedAt ?? undefined}>{eat(item.respondedAt)}</time></div>
                 </li>
               );
             })}
           </ul>
-          <p className="m-0 text-[12px] text-slate-500">Answered by mistake? Contact NoLSAF support and we can ask you again.</p>
-        </section>
-      )}
+          <p className={css.help}>Answered by mistake? <Link href="/owner/support">Tell NoLSAF support</Link> and we can ask you again.</p>
+        </>}
+      </section>
     </div>
   );
 }

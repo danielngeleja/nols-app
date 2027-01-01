@@ -20,6 +20,8 @@ import { GROUP_CANCELLED_STATUSES, accrueAgencyGroupCommission, groupIdFromSourc
 import { TOUR_REFUNDED_STATUSES, accrueAgencyTourCommission, tourIdFromSourceKey } from "../lib/salesAgencyTours.js";
 import { accrueDistributionTour, tourIdFromDistributionKey } from "../lib/salesDistributionTours.js";
 import { accrueDistributionLongStay, distributionTenancySourceKey, tenancyIdFromDistributionKey } from "../lib/salesDistributionLongStay.js";
+import { EVENT_BONUS_TYPE, runEventHostBonuses } from "../lib/eventPartnerBonus.js";
+import { eventTablesMissing } from "../lib/salesEventCredit.js";
 import { sweepOwnerConfirmations } from "../lib/salesOwnerConfirmation.js";
 import { lapseUnadoptedNrmsClaims } from "../lib/salesNrmsAdoption.js";
 import { closeMonth, liveRankNotices, monthKey, shiftMonth } from "../lib/salesLeaderboard.js";
@@ -45,7 +47,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Agency groups and tours are found by when they were paid or completed, within this window. */
 const AGENCY_ACCRUAL_LOOKBACK_MS = 90 * DAY_MS;
 /** Commissions tied to a stay: they wait for checkout and reverse on cancellation. */
-const STAY_COMMISSION_TYPES = ["MARKETPLACE_BOOKING", "AGENCY_STAY", "DISTRIBUTION_REFERRAL"];
+const STAY_COMMISSION_TYPES = ["MARKETPLACE_BOOKING", "AGENCY_STAY", "DISTRIBUTION_REFERRAL", EVENT_BONUS_TYPE];
 /** Demand-side streams accrued in their own pass, after the supply-side pass. */
 const DEMAND_INVOICE_TYPES = ["AGENCY_STAY", "DISTRIBUTION_REFERRAL"];
 /** Commission states that still count toward a partner's balance. */
@@ -250,6 +252,11 @@ export async function runSalesCommissionLifecycle(now = new Date()): Promise<{
   const longStay = await reconcileLongStayShares(now).catch((error: any) => {
     console.error("[sales-commission] long-stay share pass failed:", error?.message || error);
     return { accrued: 0, reversed: 0 };
+  });
+
+  // Sponsored events: the partner who signed a place, after its first paid event stay.
+  await runEventHostBonuses(db, COMMISSION_TRANSACTION_OPTIONS, now).catch((error: any) => {
+    if (!eventTablesMissing(error)) console.error("[sales-commission] event bonus pass failed:", error?.message || error);
   });
 
   // Regional leads: accrue their override on region partners' commissions,

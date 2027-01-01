@@ -3,7 +3,7 @@
 import Link from "@/components/PolicyLink";
 import { TermsSection } from "./Terms";
 
-export const PROPERTY_OWNER_DISBURSEMENT_POLICY_LAST_UPDATED = "2 December 2026";
+export const PROPERTY_OWNER_DISBURSEMENT_POLICY_LAST_UPDATED = "31 December 2026";
 
 export const PROPERTY_OWNER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
   {
@@ -26,8 +26,8 @@ export const PROPERTY_OWNER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
           As outlined in section 1.3.3 of our <Link href="/terms" className="text-blue-600 hover:text-blue-800 underline">Terms of Service</Link>, all payments made by Users are directed to NoLSAF accounts first. Subsequently, NoLSAF disburses the appropriate amounts to Property Owners in accordance with established agreements and payout schedules defined in this Disbursement Policy.
         </p>
         <p>
-          <strong>1.4 Changes Planned for 28 October 2026</strong><br />
-          This version introduces payout readiness immediately after a validated check-in and the checks in section 5.1.2, withdrawal confirmed by a one-time code, automatic sending of eligible payouts, and automatic sending of unclaimed payouts after 14 days with a prior reminder (section 5), together with the related verification and hold rules in sections 3, 4 and 5.7. In line with section 12.1, these changes take effect no earlier than 28 October 2026 and only after Property Owners have received at least 21 days&apos; notice. Until the effective date, the previous payout claim process continues to apply.
+          <strong>1.4 Payout Rules in Force</strong><br />
+          A payout is ready to withdraw immediately after a validated check-in and the checks in section 5.1.2. The Property Owner confirms each withdrawal with a passkey or a one-time code. Eligible payouts are then sent automatically, and payouts left unclaimed for 14 days are sent automatically after a reminder (section 5). The related verification and hold rules are in sections 3, 4 and 5.7. These rules replace the previous payout claim process.
         </p>
       </div>
     ),
@@ -38,23 +38,23 @@ export const PROPERTY_OWNER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
       <div className="space-y-4">
         <p>
           <strong>2.1 Right to Timely Disbursement</strong><br />
-          Property Owners and Drivers have the right to receive disbursements in accordance with the payout schedules outlined in this policy. NoLSAF is committed to processing disbursements within the specified timeframes, subject to the conditions and requirements set forth in this policy.
+          Property Owners have the right to receive disbursements in accordance with the payout schedules outlined in this policy. NoLSAF is committed to processing disbursements within the specified timeframes, subject to the conditions and requirements set forth in this policy.
         </p>
         <p>
           <strong>2.2 Right to Transparent Accounting</strong><br />
-          Property Owners and Drivers have the right to access detailed records of all transactions, earnings, deductions, and disbursements through their respective dashboards on the NoLSAF platform. This includes the right to view transaction history, pending payments, and payment schedules.
+          Property Owners have the right to access detailed records of all transactions, earnings, deductions, and disbursements through their dashboards on the NoLSAF platform. This includes the right to view transaction history, pending payments, and payment schedules.
         </p>
         <p>
           <strong>2.3 Right to Dispute Resolution</strong><br />
-          Property Owners and Drivers have the right to dispute any discrepancies in their earnings, deductions, or disbursements. Disputes must be submitted through the appropriate channels as outlined in section 11 (Dispute Resolution) of this policy.
+          Property Owners have the right to dispute any discrepancies in their earnings, deductions, or disbursements. Disputes must be submitted through the appropriate channels as outlined in section 11 (Dispute Resolution) of this policy.
         </p>
         <p>
           <strong>2.4 Right to Payment Method Selection</strong><br />
-          Property Owners and Drivers have the right to select their preferred digital payment method for receiving disbursements, subject to availability and the payment methods supported by NoLSAF as outlined in section 4 (Payment Methods) of this policy.
+          Property Owners have the right to select their preferred digital payment method for receiving disbursements, subject to availability and the payment methods supported by NoLSAF as outlined in section 4 (Payment Methods) of this policy.
         </p>
         <p>
           <strong>2.5 Right to Information</strong><br />
-          Property Owners and Drivers have the right to receive clear information about payment schedules, fees, deductions, and any changes to the disbursement policy. NoLSAF will provide advance notice of any significant changes as outlined in section 12 (Amendments to Disbursement Policy).
+          Property Owners have the right to receive clear information about payment schedules, fees, deductions, and any changes to the disbursement policy. NoLSAF will provide advance notice of any significant changes as outlined in section 12 (Amendments to Disbursement Policy).
         </p>
       </div>
     ),
@@ -202,6 +202,31 @@ export const PROPERTY_OWNER_DISBURSEMENT_POLICY_SECTIONS: TermsSection[] = [
         <p>
           <strong>4.7 Failed Disbursements</strong><br />
           If a disbursement fails due to incorrect payment information, closed accounts, or other payment method issues, NoLSAF will attempt to notify the Property Owner. The Property Owner must update their payment information promptly and complete verification. Failed disbursements may incur additional processing fees as outlined in section 6 (Fees and Deductions).
+        </p>
+        <p>
+          <strong>4.8 Payouts During a Sponsored Event Programme</strong><br />
+          NoLSAF may sell stays for an event together with a bank or mobile money sponsor. A Property Owner may choose to join such a programme with one or more properties. Joining is never required, and a property that has not joined is not affected by this section.
+        </p>
+        <p>
+          <strong>4.8.1 Acceptance:</strong> A property joins only when the Property Owner reads the terms written for that property and accepts them with a one-time code or a passkey. NoLSAF staff and sales partners cannot accept for a Property Owner. The accepted terms are kept and can be read again at any time.
+        </p>
+        <p>
+          <strong>4.8.2 Where Payouts Go:</strong> From the day of joining until the date written in the terms, every payout of that property goes to the Property Owner's own verified account with the event's sponsor. Payouts of the Property Owner's other properties, and the usual payout account, do not change. A property already paid through one event's sponsor stays with that sponsor until its date, even when it hosts another event.
+        </p>
+        <p>
+          <strong>4.8.3 Same Speed and Same Checks:</strong> Joining does not keep back any earnings and does not slow a payout. The schedules in section 5 and the account checks in sections 4.5.5 to 4.5.7 apply as usual, including the 72-hour wait for a new account or one that was no longer in use.
+        </p>
+        <p>
+          <strong>4.8.4 If the Route Stops Working:</strong> If payouts to the sponsor's accounts stop working for 24 hours, NoLSAF pays the Property Owner to another verified account.
+        </p>
+        <p>
+          <strong>4.8.5 Contribution:</strong> The Property Owner gives the percentage chosen in the terms, only from the owner's price of stays booked for the event on the event nights. It is shown separately from NoLSAF's commission.
+        </p>
+        <p>
+          <strong>4.8.6 Leaving and Ending:</strong> A Property Owner may leave at any time until tickets for the event open. After that, stays already sold are honoured first. Once the event is over, the payout route stays until the date in the terms and then ends by itself. It ends earlier if the event is cancelled, the property is sold or closed, NoLSAF's contract with the sponsor ends, or the sponsor's account keeps failing.
+        </p>
+        <p>
+          <strong>4.8.7 What the Sponsor Sees:</strong> The sponsor receives totals only. NoLSAF does not give the sponsor a Property Owner's name together with their earnings, their account number, or any guest's details.
         </p>
       </div>
     ),

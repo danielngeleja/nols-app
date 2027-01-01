@@ -10,13 +10,17 @@
  *   4. Money held for tenants and fees earned, per currency.
  *   5. Who moves in next.
  */
-import { useCallback, useEffect, useState, type ComponentType, type SVGProps } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
-  AlertTriangle, ArrowRight, BadgeCheck, CalendarClock, ClipboardCheck, FileWarning, Gavel, Home, KeyRound,
-  Loader2, MessageCircleQuestion, RefreshCw, Scale, ShieldCheck, ShieldOff, Users, Wallet,
+  ArrowRight, BadgeCheck, ClipboardCheck, Clock3, FileSignature, Home, KeyRound, LogOut, MessageCircleQuestion, Users, Wallet,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import SalesCard, { Note, SalesLead, Waiting } from "@/components/admin/sales/SalesCard";
+import css from "@/components/admin/sales/sales-card.module.css";
+import MoneyLine from "@/components/owner-payouts/MoneyLine";
+import pay from "@/components/owner-payouts/owner-payouts.module.css";
 
 type Counts = Record<string, number>;
 type Overview = {
@@ -35,7 +39,6 @@ type Overview = {
   money: Array<{ currency: string; held: number; earned: number; rentUnderLease: number }>;
   moveIns: Array<{ ref: string; status: string; moveInDate: string | null; termMonths: number | null; rent: { amount: number; currency: string } | null; home: string | null; area: string; tenant: string | null }>;
 };
-type Icon = ComponentType<SVGProps<SVGSVGElement>>;
 
 const n = (c: Counts | undefined, ...keys: string[]) => keys.reduce((sum, k) => sum + (c?.[k] ?? 0), 0);
 const money = (amount: number, currency: string) => `${currency} ${Math.round(amount).toLocaleString("en-US")}`;
@@ -46,18 +49,20 @@ const daysUntil = (iso: string | null) => {
   return Math.round((new Date(`${iso}T00:00:00Z`).getTime() - today) / 86_400_000);
 };
 
-/** Pipeline stages in the order a tenancy moves through them. */
-const STAGES: Array<{ key: string; label: string; hint: string }> = [
-  { key: "OFFERED", label: "Reserved, waiting landlord", hint: "24 hours to confirm" },
-  { key: "ACCEPTED", label: "Lease out", hint: "Both sides sign" },
-  { key: "AWAITING_PAYMENT", label: "Waiting for payment", hint: "48 hours to pay" },
-  { key: "RESERVED", label: "Paid, home reserved", hint: "First month held" },
-  { key: "MOVE_IN", label: "Moving in", hint: "72-hour confirmation" },
-  { key: "ACTIVE", label: "Living there", hint: "Lease running" },
-  { key: "ENDING", label: "Notice given", hint: "Leaving soon" },
+type Stage = "OFFERED" | "ACCEPTED" | "AWAITING_PAYMENT" | "RESERVED" | "MOVE_IN" | "ACTIVE" | "ENDING";
+/** The road every tenancy takes, and the list that shows each part of it. */
+const STAGES: Array<{ key: Stage; label: string; Icon: typeof Home; view: string; strong?: boolean; tone?: "moving" | "idle" }> = [
+  { key: "OFFERED", label: "Asked", Icon: MessageCircleQuestion, view: "all", tone: "moving" },
+  { key: "ACCEPTED", label: "Signing", Icon: FileSignature, view: "all", tone: "moving" },
+  { key: "AWAITING_PAYMENT", label: "To pay", Icon: Clock3, view: "all", tone: "moving" },
+  { key: "RESERVED", label: "Paid", Icon: Wallet, view: "movein" },
+  { key: "MOVE_IN", label: "Moving in", Icon: KeyRound, view: "movein" },
+  { key: "ACTIVE", label: "Living there", Icon: Home, view: "all", strong: true },
+  { key: "ENDING", label: "Leaving", Icon: LogOut, view: "ending", tone: "idle" },
 ];
 
 export default function LongStayDashboardPage() {
+  const router = useRouter();
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -80,159 +85,55 @@ export default function LongStayDashboardPage() {
   const live = n(t, "ACTIVE", "ENDING", "MOVE_IN", "RESERVED");
   const moving14 = data?.moveIns.length ?? 0;
 
-  const queue: Array<{ label: string; hint: string; count: number; href: string; Icon: Icon; tone: "warn" | "bad" | "info" }> = data ? [
-    { label: "Long stay requests", hint: "Partners asking for an owner", count: data.accessRequests ?? 0, href: "/admin/long-stay/requests", Icon: KeyRound, tone: "warn" },
-    { label: "Tenant IDs to check", hint: "Approve before a tenant can pay", count: n(data.tenantIds, "PENDING"), href: "/admin/long-stay/tenants", Icon: ShieldCheck, tone: "warn" },
-    { label: "Homes waiting for a partner", hint: "Assign a Sales Partner to inspect", count: n(data.inspections, "REQUESTED"), href: "/admin/long-stay/inspections", Icon: ClipboardCheck, tone: "warn" },
-    { label: "Inspection reports to review", hint: "Pass, fail or send back", count: n(data.inspections, "SUBMITTED"), href: "/admin/long-stay/inspections", Icon: BadgeCheck, tone: "warn" },
-    { label: "Visits overdue", hint: "Partner missed the 5 days", count: n(data.inspections, "OVERDUE"), href: "/admin/long-stay/inspections", Icon: CalendarClock, tone: "bad" },
-    { label: "Payouts to approve", hint: "First month after move-in", count: n(data.payouts, "READY", "REVIEW"), href: "/admin/long-stay/tenancies", Icon: Wallet, tone: "warn" },
-    { label: "Disputes", hint: "Decide where the money goes", count: n(t, "DISPUTED"), href: "/admin/long-stay/tenancies", Icon: Gavel, tone: "bad" },
-    { label: "Balance mismatches", hint: "Move-in amounts disagree", count: data.mismatches, href: "/admin/long-stay/tenancies", Icon: Scale, tone: "bad" },
-    { label: "Overdue stays", hint: "Past the end, no move-out", count: n(t, "OVERDUE"), href: "/admin/long-stay/tenancies", Icon: FileWarning, tone: "bad" },
-    { label: "Refunds owed by landlords", hint: "Claims open or recovering", count: n(data.claims, "OPEN", "RECOVERING"), href: "/admin/long-stay/tenancies", Icon: AlertTriangle, tone: "warn" },
-    { label: "Ask NoLSAF", hint: "Tenant questions and visits", count: n(data.enquiries, "OPEN"), href: "/admin/long-stay/enquiries", Icon: MessageCircleQuestion, tone: "info" },
+  const queue: Array<{ label: string; hint: string; count: number; href: string; tone: "warn" | "bad" | "info" }> = data ? [
+    { label: "Long stay requests", hint: "Partners asking for an owner", count: data.accessRequests ?? 0, href: "/admin/long-stay/requests", tone: "warn" },
+    { label: "Tenant IDs to check", hint: "Approve before a tenant can pay", count: n(data.tenantIds, "PENDING"), href: "/admin/long-stay/tenants", tone: "warn" },
+    { label: "Homes waiting for a partner", hint: "Assign a Sales Partner to inspect", count: n(data.inspections, "REQUESTED"), href: "/admin/long-stay/inspections", tone: "warn" },
+    { label: "Inspection reports to review", hint: "Pass, fail or send back", count: n(data.inspections, "SUBMITTED"), href: "/admin/long-stay/inspections?view=review", tone: "warn" },
+    { label: "Visits overdue", hint: "Partner missed the 5 days", count: n(data.inspections, "OVERDUE"), href: "/admin/long-stay/inspections", tone: "bad" },
+    { label: "Payouts to approve", hint: "First month after move-in", count: n(data.payouts, "READY", "REVIEW"), href: "/admin/long-stay/tenancies?view=payouts", tone: "warn" },
+    { label: "Disputes", hint: "Decide where the money goes", count: n(t, "DISPUTED"), href: "/admin/long-stay/tenancies?view=disputes", tone: "bad" },
+    { label: "Balance mismatches", hint: "Move-in amounts disagree", count: data.mismatches, href: "/admin/long-stay/tenancies?view=all", tone: "bad" },
+    { label: "Overdue stays", hint: "Past the end, no move-out", count: n(t, "OVERDUE"), href: "/admin/long-stay/tenancies?view=ending", tone: "bad" },
+    { label: "Refunds owed by landlords", hint: "Claims open or recovering", count: n(data.claims, "OPEN", "RECOVERING"), href: "/admin/long-stay/tenancies?view=claims", tone: "warn" },
+    { label: "Ask NoLSAF", hint: "Tenant questions and visits", count: n(data.enquiries, "OPEN"), href: "/admin/long-stay/enquiries", tone: "info" },
   ] : [];
   const waiting = queue.reduce((s, q) => s + q.count, 0);
-  const stageMax = Math.max(1, ...STAGES.map((s) => n(t, s.key)));
+  const due = queue.filter((q) => q.count > 0).sort((a, b) => Number(b.tone === "bad") - Number(a.tone === "bad") || b.count - a.count);
+  const clear = queue.filter((q) => !q.count);
+  const homes = n(data?.listings, "APPROVED"), landlords = data?.landlords.on ?? 0;
 
   return (
     <div id="ls-dashboard" className="w-full min-w-0 space-y-4">
       <style>{`#ls-dashboard, #ls-dashboard * { box-sizing: border-box; }`}</style>
+      <SalesCard title="Long stays" says="Monthly rentals, from the first request to the day they leave." onRefresh={() => void load()} loading={loading}>
+        <Note text={error} bad onClose={() => setError("")} />
+        <Note text={data && !data.open ? "Long-stay bookings are closed. Landlords can prepare homes and partners can inspect them, but nobody can reserve yet." : ""} bad />
+        <SalesLead label="Waiting for you" big={!data ? (error ? "Not loaded" : "Counting") : waiting ? `${waiting} to handle` : "Nothing waits"}
+          says={data ? `${data.open ? "Open for bookings: " : ""}${live} ${live === 1 ? "tenancy" : "tenancies"} running, ${homes} live ${homes === 1 ? "home" : "homes"}, ${landlords} ${landlords === 1 ? "landlord" : "landlords"}${data.landlords.paused ? ` and ${data.landlords.paused} paused` : ""}.` : "One moment."}>
+          <Link href="/admin/long-stay/payments" className={pay.ghost}><Wallet aria-hidden />Payments</Link>
+          <Link href="/admin/long-stay/tenancies" className={pay.go}><Home aria-hidden />Tenancies</Link>
+        </SalesLead>
+        <MoneyLine<Stage> label="Where every tenancy stands" open={null} onOpen={(key) => router.push(`/admin/long-stay/tenancies?view=${STAGES.find((s) => s.key === key)?.view ?? "all"}`)}
+          stops={STAGES.map(({ key, label, Icon, strong, tone }) => ({ key, label, Icon, strong, tone, amount: n(t, key), count: n(t, key) }))} />
+        <section className={pay.part} aria-label="What needs you">
+          {!data ? (error ? null : <Waiting label="Loading long stays" />) : (
+            <>
+              <div className={css.bar}><h2>What needs you</h2><span>{due.length ? `${due.length} of ${queue.length}` : "All clear"}</span></div>
+              {due.length ? <ul className={css.queue}>{due.map((q) => <li key={q.label}><Link href={q.href} data-tone={q.tone === "bad" ? "bad" : q.tone === "info" ? "moving" : undefined}><i>{q.count}</i><span><b>{q.label}</b>{q.hint}</span><ArrowRight aria-hidden /></Link></li>)}</ul> : null}
+              {clear.length ? <p className={css.clear}><span><BadgeCheck aria-hidden />Clear</span>{clear.map((q) => <Link key={q.label} href={q.href}>{q.label}</Link>)}</p> : null}
+            </>
+          )}
+        </section>
+      </SalesCard>
 
-      {/* Program floor, in the No4P Agents style */}
-      <section className="relative overflow-hidden rounded-lg bg-[#0b2420] text-white">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(90%_120%_at_0%_100%,rgba(16,185,129,0.16)_0%,rgba(11,36,32,0)_60%)]" aria-hidden />
-        <div className="pointer-events-none absolute inset-0 opacity-[0.35]" style={{ backgroundImage: "radial-gradient(rgba(255,255,255,0.09) 1px, transparent 1px)", backgroundSize: "18px 18px" }} aria-hidden />
-        <div className="relative px-5 py-5 sm:px-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="m-0 flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-300/80">
-                <Home className="h-3.5 w-3.5" /> Long stays
-                {data ? (
-                  <span className={`inline-flex items-center gap-1.5 rounded px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal ${data.open ? "bg-emerald-400/15 text-emerald-200" : "bg-amber-400/15 text-amber-200"}`}>
-                    <span className={`h-1.5 w-1.5 rounded-full ${data.open ? "bg-emerald-400" : "bg-amber-400"}`} />{data.open ? "Open for bookings" : "Bookings closed"}
-                  </span>
-                ) : null}
-              </p>
-              <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">Long-stay program</h1>
-              <p className="m-0 mt-1 max-w-xl text-sm text-white/60">Monthly rentals from reservation to move-out: tenant checks, inspections, leases, payments and payouts.</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Link href="/admin/long-stay/payments" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-solid border-white/15 bg-white/[0.06] px-3 text-[12.5px] font-semibold text-white no-underline hover:bg-white/[0.12]"><Wallet className="h-3.5 w-3.5" />Payments</Link>
-              <Link href="/admin/long-stay/tenancies" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-solid border-white/15 bg-white/[0.06] px-3 text-[12.5px] font-semibold text-white no-underline hover:bg-white/[0.12]"><Home className="h-3.5 w-3.5" />Tenancies</Link>
-              <button type="button" onClick={() => void load()} disabled={loading} aria-label="Refresh" title="Refresh"
-                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border border-solid border-white/15 bg-white/[0.06] text-white hover:bg-white/[0.12] disabled:opacity-60">
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              </button>
-            </div>
-          </div>
-
-          <dl className="m-0 mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
-            {[
-              { label: "Waiting on you", value: waiting, hint: waiting ? "Items to act on" : "All clear", tone: waiting ? "text-amber-300" : "text-emerald-300" },
-              { label: "Live tenancies", value: live, hint: "Reserved to notice given", tone: "text-white" },
-              { label: "Moving in, 14 days", value: moving14, hint: moving14 ? "See the list below" : "None coming up", tone: "text-white" },
-              { label: "Live homes", value: data ? n(data.listings, "APPROVED") : 0, hint: data ? `${n(data.listings, "PENDING")} waiting approval` : "", tone: "text-white" },
-              { label: "Landlords on", value: data?.landlords.on ?? 0, hint: data?.landlords.paused ? `${data.landlords.paused} paused` : "None paused", tone: "text-white" },
-            ].map((m) => (
-              <div key={m.label} className="min-w-0 rounded-md bg-white/[0.04] px-3.5 py-3 ring-1 ring-inset ring-white/10">
-                <dt className="truncate text-[11px] font-semibold text-white/55">{m.label}</dt>
-                <dd className={`m-0 mt-1 text-2xl font-bold tabular-nums leading-none ${m.tone}`}>{data ? m.value : "-"}</dd>
-                <p className="m-0 mt-1.5 truncate text-[11px] text-white/40">{m.hint}</p>
-              </div>
-            ))}
-          </dl>
-        </div>
-      </section>
-
-      {error ? <p className="m-0 rounded-md bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</p> : null}
-      {data && !data.open ? (
-        <p className="m-0 flex items-start gap-2 rounded-md border border-solid border-amber-200 bg-amber-50 px-4 py-2.5 text-[13px] text-amber-900">
-          <ShieldOff className="mt-0.5 h-4 w-4 flex-none" />
-          Long-stay bookings are closed (LONG_STAY_OPEN is off). Landlords can prepare listings and partners can inspect, but no home can be approved or reserved yet.
-        </p>
-      ) : null}
-
-      {!data ? (
-        loading ? <div className="grid min-h-48 place-items-center text-slate-400"><Loader2 className="h-6 w-6 animate-spin" /></div> : null
-      ) : (
+      {data ? (
         <>
-          {/* 1. Work queues: what needs you first, every queue listed, nothing cut off */}
-          <section className="rounded-lg border border-solid border-slate-200 bg-white">
-            <header className="flex flex-wrap items-center justify-between gap-2 border-0 border-b border-solid border-slate-100 px-4 py-3">
-              <div>
-                <h2 className="m-0 text-[15px] font-bold text-slate-900">Work queues</h2>
-                <p className="m-0 text-[12px] text-slate-500">{waiting ? `${waiting} ${waiting === 1 ? "item needs" : "items need"} you; the rest are clear` : "Every queue is clear"}</p>
-              </div>
-              <span className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-[12px] font-semibold ${waiting ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800"}`}>
-                {waiting ? <AlertTriangle className="h-3.5 w-3.5" /> : <BadgeCheck className="h-3.5 w-3.5" />}{queue.filter((q) => q.count === 0).length} of {queue.length} clear
-              </span>
-            </header>
-            <ul className="m-0 grid list-none p-0 lg:grid-cols-2">
-              {[...queue].sort((a, b) => Number(b.count > 0) - Number(a.count > 0) || Number(b.tone === "bad") - Number(a.tone === "bad") || b.count - a.count).map((q) => {
-                const due = q.count > 0;
-                const iconCls = !due ? "bg-slate-100 text-slate-400" : q.tone === "bad" ? "bg-red-50 text-red-600" : q.tone === "warn" ? "bg-amber-50 text-amber-700" : "bg-sky-50 text-sky-700";
-                return (
-                  <li key={q.label} className="border-0 border-b border-solid border-slate-100 lg:odd:border-r">
-                    <Link href={q.href} className={`group flex items-center gap-3 px-4 py-3 no-underline ${due ? "hover:bg-slate-50" : "hover:bg-slate-50/60"}`}>
-                      <span className={`grid h-9 w-9 flex-none place-items-center rounded-md ${iconCls}`}><q.Icon className="h-4 w-4" /></span>
-                      <span className="min-w-0 flex-1">
-                        <span className={`block text-[13.5px] font-semibold ${due ? "text-slate-900" : "text-slate-500"}`}>{q.label}</span>
-                        <span className="block text-[12px] text-slate-500">{q.hint}</span>
-                      </span>
-                      {due ? (
-                        <>
-                          <span className={`min-w-[2.25rem] rounded-md px-2 py-1 text-center text-[15px] font-bold tabular-nums ${q.tone === "bad" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-800"}`}>{q.count}</span>
-                          <span className="inline-flex h-8 flex-none items-center gap-1 rounded-md bg-[#02665e] px-3 text-[12.5px] font-semibold text-white group-hover:bg-[#014e47]">Open<ArrowRight className="h-3.5 w-3.5" /></span>
-                        </>
-                      ) : (
-                        <span className="inline-flex flex-none items-center gap-1 text-[12px] font-medium text-emerald-700"><BadgeCheck className="h-3.5 w-3.5" />Clear</span>
-                      )}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-            {/* 2. Pipeline */}
-            <section className="rounded-lg border border-solid border-slate-200 bg-white">
-              <header className="flex flex-wrap items-baseline justify-between gap-2 border-0 border-b border-solid border-slate-100 px-4 py-3">
-                <h2 className="m-0 text-[15px] font-bold text-slate-900">Tenancy pipeline</h2>
-                <Link href="/admin/long-stay/tenancies" className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[#02665e] no-underline hover:underline">All tenancies<ArrowRight className="h-3.5 w-3.5" /></Link>
-              </header>
-              <ol className="m-0 list-none space-y-2.5 p-4">
-                {STAGES.map((s, i) => {
-                  const count = n(t, s.key);
-                  return (
-                    <li key={s.key} className="grid grid-cols-[22px_minmax(0,190px)_minmax(0,1fr)_40px] items-center gap-3">
-                      <span className={`grid h-[22px] w-[22px] place-items-center rounded-full text-[10.5px] font-bold ${count ? "bg-[#02665e] text-white" : "bg-slate-100 text-slate-400"}`}>{i + 1}</span>
-                      <span className="min-w-0">
-                        <span className="block truncate text-[13px] font-semibold text-slate-800">{s.label}</span>
-                        <span className="block text-[11px] text-slate-400">{s.hint}</span>
-                      </span>
-                      <span className="h-2 overflow-hidden rounded-full bg-slate-100">
-                        <span className="block h-full rounded-full bg-[#02665e]" style={{ width: `${(count / stageMax) * 100}%` }} />
-                      </span>
-                      <span className="text-right text-[14px] font-bold tabular-nums text-slate-900">{count}</span>
-                    </li>
-                  );
-                })}
-              </ol>
-              <div className="flex flex-wrap gap-x-5 gap-y-1 border-0 border-t border-solid border-slate-100 px-4 py-2.5 text-[12px] text-slate-500">
-                <span>Ended <b className="text-slate-800">{n(t, "ENDED")}</b></span>
-                <span>Cancelled <b className="text-slate-800">{n(t, "CANCELLED")}</b></span>
-                <span>Disputed <b className={n(t, "DISPUTED") ? "text-red-600" : "text-slate-800"}>{n(t, "DISPUTED")}</b></span>
-                <span>Overdue <b className={n(t, "OVERDUE") ? "text-red-600" : "text-slate-800"}>{n(t, "OVERDUE")}</b></span>
-              </div>
-            </section>
-
+          <div className="grid items-start gap-4 lg:grid-cols-2">
             {/* 3. Homes and inspections */}
-            <section className="rounded-lg border border-solid border-slate-200 bg-white">
-              <header className="flex flex-wrap items-baseline justify-between gap-2 border-0 border-b border-solid border-slate-100 px-4 py-3">
-                <h2 className="m-0 text-[15px] font-bold text-slate-900">Homes and inspections</h2>
+            <section className={pay.card}>
+              <header className="flex flex-wrap items-baseline justify-between gap-2 border-0 border-b border-solid border-[#dfebe7] px-5 py-3">
+                <h2 className="m-0 text-sm font-semibold text-[#063f3a]">Homes and inspections</h2>
                 <Link href="/admin/long-stay/inspections" className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[#02665e] no-underline hover:underline">Inspections<ArrowRight className="h-3.5 w-3.5" /></Link>
               </header>
               <div className="grid grid-cols-2 gap-px bg-slate-100">
@@ -265,13 +166,11 @@ export default function LongStayDashboardPage() {
                 </div>
               </div>
             </section>
-          </div>
-
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+            <div className="grid min-w-0 gap-4">
             {/* 4. Money */}
-            <section className="rounded-lg border border-solid border-slate-200 bg-white">
-              <header className="flex flex-wrap items-baseline justify-between gap-2 border-0 border-b border-solid border-slate-100 px-4 py-3">
-                <h2 className="m-0 text-[15px] font-bold text-slate-900">Money</h2>
+            <section className={pay.card}>
+              <header className="flex flex-wrap items-baseline justify-between gap-2 border-0 border-b border-solid border-[#dfebe7] px-5 py-3">
+                <h2 className="m-0 text-sm font-semibold text-[#063f3a]">Money</h2>
                 <Link href="/admin/long-stay/payments" className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[#02665e] no-underline hover:underline">All payments<ArrowRight className="h-3.5 w-3.5" /></Link>
               </header>
               {data.money.length === 0 ? (
@@ -301,9 +200,9 @@ export default function LongStayDashboardPage() {
             </section>
 
             {/* 5. Next move-ins */}
-            <section className="rounded-lg border border-solid border-slate-200 bg-white">
-              <header className="flex flex-wrap items-baseline justify-between gap-2 border-0 border-b border-solid border-slate-100 px-4 py-3">
-                <h2 className="m-0 text-[15px] font-bold text-slate-900">Moving in, next 14 days</h2>
+            <section className={pay.card}>
+              <header className="flex flex-wrap items-baseline justify-between gap-2 border-0 border-b border-solid border-[#dfebe7] px-5 py-3">
+                <h2 className="m-0 text-sm font-semibold text-[#063f3a]">Moving in, next 14 days</h2>
                 <span className="text-[12.5px] text-slate-500">{moving14} {moving14 === 1 ? "tenancy" : "tenancies"}</span>
               </header>
               {data.moveIns.length === 0 ? (
@@ -330,9 +229,10 @@ export default function LongStayDashboardPage() {
                 </ul>
               )}
             </section>
+            </div>
           </div>
         </>
-      )}
+      ) : null}
     </div>
   );
 }

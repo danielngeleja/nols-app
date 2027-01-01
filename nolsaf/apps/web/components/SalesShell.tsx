@@ -12,43 +12,14 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useRef,
+  useMemo,
   useState,
   type MouseEvent,
   type ReactNode,
 } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { usePathname } from "next/navigation";
-import {
-  BarChart3,
-  CalendarHeart,
-  ClipboardCheck,
-  Bell,
-  BookOpen,
-  Building2,
-  Check,
-  Copy,
-  ChevronLeft,
-  ChevronRight,
-  FileSignature,
-  FileText,
-  Handshake,
-  MapPinned,
-  Headphones,
-  IdCard,
-  Trophy,
-  Users,
-  LayoutDashboard,
-  LifeBuoy,
-  Loader2,
-  Menu,
-  Send,
-  Star,
-  UsersRound,
-  WalletCards,
-  X,
-} from "lucide-react";
+import { Bell, Check, Copy, FileSignature, Loader2, Menu, Star, Trophy, X } from "lucide-react";
 import { useSalesWorkspace } from "@/components/sales/SalesWorkspaceContext";
 
 /** "2026-10" as "Oct 2026". */
@@ -59,58 +30,16 @@ function monthLabel(key: string): string {
 }
 import apiClient from "@/lib/apiClient";
 import { useSocket } from "@/hooks/useSocket";
+import WorkspaceMenu from "@/components/WorkspaceMenu";
+import { useSalesAccess } from "@/hooks/useSalesAccess";
+import { pagesOf, salesMenu } from "@/lib/salesMenu";
 import WorkspaceSwitcher from "@/components/WorkspaceSwitcher";
-import SystemHealthPopover from "@/components/SystemHealthPopover";
+import WorkspaceFooter from "@/components/WorkspaceFooter";
 export type { SalesMe } from "@/components/sales/SalesWorkspaceContext";
 
-type NavGroup = "Workspace" | "Finance" | "Resources";
-type NavItem = {
-  href: string;
-  label: string;
-  Icon: typeof LayoutDashboard;
-  group: NavGroup;
-  teamLeadOnly?: boolean;
-  regionLeadOnly?: boolean;
-  agencyOnly?: boolean;
-};
-
-// Each item names its own section. Groups used to be cut by position, so
-// turning "Hired events" on pushed Statements under Resources.
-const NAV: NavItem[] = [
-  { href: "/sales", label: "Overview", Icon: LayoutDashboard, group: "Workspace" },
-  { href: "/sales/leads", label: "Leads", Icon: UsersRound, group: "Workspace" },
-  { href: "/sales/properties", label: "Properties", Icon: Building2, group: "Workspace" },
-  { href: "/sales/distribution", label: "Distribution", Icon: BarChart3, group: "Workspace" },
-  { href: "/sales/events", label: "Manage Events", Icon: CalendarHeart, group: "Workspace" },
-  { href: "/sales/inspections", label: "Inspections", Icon: ClipboardCheck, group: "Workspace" },
-  { href: "/sales/leaderboard", label: "Leaderboard", Icon: Trophy, group: "Workspace" },
-  { href: "/sales/team", label: "My team", Icon: Users, group: "Workspace", teamLeadOnly: true },
-  { href: "/sales/region", label: "My region", Icon: MapPinned, group: "Workspace", regionLeadOnly: true },
-  { href: "/sales/agency", label: "Agency Desk", Icon: Handshake, group: "Workspace", agencyOnly: true },
-  ...(process.env.NEXT_PUBLIC_EVENT_HIRE_REQUESTS_ENABLED === "true"
-    ? [{ href: "/sales/event-requests", label: "Hired events", Icon: Handshake, group: "Workspace" as const, agencyOnly: true }]
-    : []),
-  { href: "/sales/earnings", label: "Earnings", Icon: WalletCards, group: "Finance" },
-  { href: "/sales/payouts", label: "Payouts", Icon: Send, group: "Finance" },
-  { href: "/sales/statements", label: "Statements", Icon: FileText, group: "Finance" },
-  { href: "/sales/contract", label: "Contract", Icon: FileSignature, group: "Resources" },
-  { href: "/sales/id-card", label: "My ID card", Icon: IdCard, group: "Resources" },
-  { href: "/sales/materials", label: "Marketing materials", Icon: BookOpen, group: "Resources" },
-  { href: "/sales/notifications", label: "Notifications", Icon: Bell, group: "Resources" },
-  { href: "/sales/support", label: "Support", Icon: LifeBuoy, group: "Resources" },
-];
-
-const NAV_GROUPS = (["Workspace", "Finance", "Resources"] as const).map((label) => ({
-  label,
-  items: NAV.filter((item) => item.group === label),
-}));
-
-/** How often the "which sections do I have" checks run again on their own. */
-const ACCESS_RECHECK_MS = 5 * 60_000;
-/** A page change rechecks at most this often. */
-const ACCESS_MIN_GAP_MS = 30_000;
-
-type AgencyDeskAccess = { status: "ACTIVE" | "PENDING_ACCEPTANCE" };
+const HIRE = process.env.NEXT_PUBLIC_EVENT_HIRE_REQUESTS_ENABLED === "true", SLIM = "sales-sidebar-collapsed";
+/** Kept between pages, since every sales page draws its own shell. */
+let slimNow = false, unreadNow = 0;
 
 /** Status pill colours, per doc section 9.7. */
 /** Partner-facing wording for API codes: "PROPOSAL_SENT" reads "Proposal sent". */
@@ -241,106 +170,26 @@ function SalesShellContentSkeleton() {
   );
 }
 
-function SalesOperationalFooter() {
-  return (
-    <footer
-      aria-label="Sales workspace resources"
-      className="mx-3 mb-3 mt-2 min-h-[3.75rem] shrink-0 rounded-2xl border border-neutral-200 bg-white px-4 py-2 shadow-sm sm:px-5"
-    >
-      <div className="grid min-h-[2.5rem] grid-cols-3 items-center gap-2 text-xs font-bold sm:text-sm">
-        <Link
-          href="/sales/contract"
-          className="inline-flex items-center justify-self-start gap-1.5 rounded-lg px-1 py-1 text-violet-800 no-underline transition-colors hover:text-violet-950 hover:no-underline"
-        >
-          <FileSignature className="h-4 w-4" aria-hidden />
-          Contract
-        </Link>
-
-        <SystemHealthPopover className="justify-self-center" />
-
-        <Link
-          href="/sales/support"
-          className="inline-flex items-center justify-self-end gap-1.5 rounded-lg px-1 py-1 text-blue-700 no-underline transition-colors hover:text-blue-900 hover:no-underline"
-        >
-          <Headphones className="h-4 w-4" aria-hidden />
-          Help
-        </Link>
-      </div>
-    </footer>
-  );
-}
-
 export default function SalesShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { me, loading, denied } = useSalesWorkspace();
   const { socket } = useSocket(undefined, { enabled: Boolean(me), joinDriverRoom: false });
   const [navigation, setNavigation] = useState<{ href: string; label: string } | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(slimNow);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
-  // "My team" appears only for team leads; the server enforces it on every request.
-  const [isTeamLead, setIsTeamLead] = useState(false);
-  // "My region" appears only for Regional leads; the server enforces it too.
-  const [isRegionLead, setIsRegionLead] = useState(false);
-  // Last month's winning team, when it is this partner's team.
-  const [topTeamMonth, setTopTeamMonth] = useState<string | null>(null);
-  const [agencyDesk, setAgencyDesk] = useState<AgencyDeskAccess | null>(null);
-  const accessCheckedAt = useRef(0);
-  const accessAlive = useRef(true);
-
-  /**
-   * Which sections this partner has. Runs on load, on page changes, when the
-   * window regains focus and every few minutes, so access an admin grants
-   * shows up without a reload. Only a real "no" hides a section: a timeout,
-   * rate limit or server error keeps the last answer instead of hiding it.
-   */
-  const refreshAccess = useCallback(async (force = false) => {
-    const now = Date.now();
-    if (!force && now - accessCheckedAt.current < ACCESS_MIN_GAP_MS) return;
-    accessCheckedAt.current = now;
-    const [team, agency] = await Promise.allSettled([
-      apiClient.get("/api/sales/team/status"),
-      apiClient.get("/api/sales/agency/status"),
-    ]);
-    if (!accessAlive.current) return;
-    if (team.status === "fulfilled") {
-      const data = team.value.data;
-      setIsTeamLead(Boolean(data?.isTeamLead));
-      setIsRegionLead(Boolean(data?.isRegionLead));
-      setTopTeamMonth(data?.topTeam?.mine ? String(data.topTeam.month) : null);
-    }
-    if (agency.status === "fulfilled") {
-      const status = String(agency.value.data?.status || "");
-      setAgencyDesk(status === "ACTIVE" || status === "PENDING_ACCEPTANCE" ? { status } : null);
-    } else if ((agency.reason as any)?.response?.status === 404) {
-      // The server's definite answer: not granted, or revoked.
-      setAgencyDesk(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    accessAlive.current = true;
-    void refreshAccess(true);
-    const onFocus = () => void refreshAccess();
-    window.addEventListener("focus", onFocus);
-    const timer = window.setInterval(() => void refreshAccess(true), ACCESS_RECHECK_MS);
-    return () => {
-      accessAlive.current = false;
-      window.removeEventListener("focus", onFocus);
-      window.clearInterval(timer);
-    };
-  }, [refreshAccess]);
-
-  useEffect(() => {
-    void refreshAccess();
-  }, [pathname, refreshAccess]);
+  const [unreadCount, setUnreadCount] = useState(unreadNow);
+  // Sections appear only for those who have them; the server enforces it on every request.
+  const { access, refresh: refreshAccess } = useSalesAccess(me?.partner.agentCode);
+  const { isTeamLead, topTeamMonth } = access;
+  const sections = useMemo(() => salesMenu(access, unreadCount, HIRE), [access, unreadCount]);
 
   // Unread count for the Notifications badges: refreshed on every page change,
   // once a minute, and at once when the notifications page marks one read.
   const refreshUnread = useCallback(async () => {
     try {
       const response = await apiClient.get("/api/sales/notifications", { params: { tab: "unread", page: 1, pageSize: 1 } });
-      setUnreadCount(Math.max(0, Number(response.data?.totalUnread || 0)));
+      unreadNow = Math.max(0, Number(response.data?.totalUnread || 0));
+      setUnreadCount(unreadNow);
     } catch {
       // Keep the last known count; a badge is not worth an error message.
     }
@@ -358,7 +207,10 @@ export default function SalesShell({ children }: { children: ReactNode }) {
       window.dispatchEvent(new Event("sales-notification-arrived"));
     };
     const onNotification = (notice: { type?: string } | null) => {
-      if (notice?.type === "sales") refresh();
+      if (notice?.type !== "sales") return;
+      refresh();
+      // It may be a home to find, or a section just granted.
+      void refreshAccess(true);
     };
     socket.on("connect", refresh);
     socket.on("notification:new", onNotification);
@@ -366,7 +218,7 @@ export default function SalesShell({ children }: { children: ReactNode }) {
       socket.off("connect", refresh);
       socket.off("notification:new", onNotification);
     };
-  }, [socket, refreshUnread]);
+  }, [socket, refreshUnread, refreshAccess]);
 
   useEffect(() => {
     if (!me) return;
@@ -382,7 +234,8 @@ export default function SalesShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      setCollapsed(localStorage.getItem("sales-sidebar-collapsed") === "1");
+      slimNow = localStorage.getItem(SLIM) === "1";
+      setCollapsed(slimNow);
     } catch {
       // Storage is optional; expanded is the safe default.
     }
@@ -396,8 +249,9 @@ export default function SalesShell({ children }: { children: ReactNode }) {
   const toggleCollapsed = useCallback(() => {
     setCollapsed((current) => {
       const next = !current;
+      slimNow = next;
       try {
-        localStorage.setItem("sales-sidebar-collapsed", next ? "1" : "0");
+        localStorage.setItem(SLIM, next ? "1" : "0");
       } catch {
         // Keep the in-memory preference when storage is unavailable.
       }
@@ -433,17 +287,13 @@ export default function SalesShell({ children }: { children: ReactNode }) {
       const nextPath = href.split(/[?#]/, 1)[0];
       if (nextPath === pathname) return;
 
-      const destination = NAV.find((item) =>
-        item.href === "/sales"
-          ? nextPath === "/sales"
-          : nextPath.startsWith(item.href),
-      );
+      const destination = pagesOf(sections).find(({ href: page }) => nextPath === page || (page !== "/sales" && nextPath.startsWith(`${page}/`)));
       setNavigation({
         href: nextPath,
         label: destination?.label || "Sales page",
       });
     },
-    [pathname],
+    [pathname, sections],
   );
 
   if (loading) {
@@ -467,129 +317,9 @@ export default function SalesShell({ children }: { children: ReactNode }) {
   }
 
   const contract = me.contract;
-  const renderSidebar = (sidebarCollapsed: boolean) => (
-    <aside
-      className={`flex h-full min-h-0 flex-col overflow-hidden rounded-lg border border-solid border-[#12342f] bg-[#0b2420] text-white transition-[width] duration-200 ${
-        sidebarCollapsed ? "w-[4.25rem]" : "w-[15.5rem]"
-      }`}
-    >
-      <div className={`flex min-h-[4rem] shrink-0 items-center border-0 border-b border-solid border-white/10 ${sidebarCollapsed ? "justify-center px-2" : "gap-3 px-3.5"}`}>
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md bg-white">
-          <Image
-            src="/assets/NoLS2025-04.png"
-            alt="NoLSAF"
-            width={40}
-            height={40}
-            className="h-8 w-8 scale-[1.9] object-contain"
-            priority
-          />
-        </span>
-        {!sidebarCollapsed ? (
-          <>
-            <div className="min-w-0">
-              <h1 className="m-0 truncate text-[14px] font-bold leading-tight">Sales workspace</h1>
-              <p className="m-0 mt-0.5 truncate text-[11px] text-white/45">Partner growth and earnings</p>
-            </div>
-          </>
-        ) : null}
-      </div>
-
-      <nav className="min-h-0 flex-1 overflow-y-auto px-2 py-3" aria-label="Sales workspace navigation">
-        {NAV_GROUPS.map((group, groupIndex) => (
-          <div key={group.label} className="mb-3 last:mb-0">
-            {!sidebarCollapsed ? (
-              <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-white/35">
-                {group.label}
-              </p>
-            ) : groupIndex > 0 ? (
-              <div className="mx-auto mb-2 h-px w-6 bg-white/10" aria-hidden />
-            ) : null}
-            <div className="space-y-0.5">
-              {group.items
-                .filter((item) => (!item.teamLeadOnly || isTeamLead) && (!item.regionLeadOnly || isRegionLead) && (!item.agencyOnly || agencyDesk !== null))
-                .map((item) => {
-                // A newly granted desk waits for the partner to accept its terms.
-                const deskTag = item.href === "/sales/agency" && agencyDesk?.status === "PENDING_ACCEPTANCE" ? "Accept" : null;
-                const deskHint = deskTag ? "Accept the agency terms to open it" : null;
-                const active = item.href === "/sales" ? pathname === "/sales" : pathname?.startsWith(item.href);
-                const pending = navigation
-                  ? item.href === "/sales"
-                    ? navigation.href === "/sales"
-                    : navigation.href.startsWith(item.href)
-                  : false;
-                const badge = item.href === "/sales/notifications" && unreadCount > 0 ? unreadLabel : null;
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    title={deskHint ? `${item.label}: ${deskHint}` : sidebarCollapsed ? (badge ? `${item.label} (${badge} unread)` : item.label) : undefined}
-                    aria-label={badge ? `${item.label}, ${badge} unread` : undefined}
-                    aria-current={active ? "page" : undefined}
-                    className={`group relative flex h-9 items-center rounded-md text-[13px] font-medium no-underline transition-colors hover:no-underline ${
-                      sidebarCollapsed ? "justify-center px-2" : "gap-2.5 px-2.5"
-                    } ${
-                      active
-                        ? "bg-white/[0.09] text-white"
-                        : "text-white/60 hover:bg-white/[0.05] hover:text-white"
-                    }`}
-                  >
-                    {active ? <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r bg-emerald-400" aria-hidden /> : null}
-                    <span className={`flex h-5 w-5 shrink-0 items-center justify-center ${active ? "text-emerald-300" : "text-white/55 group-hover:text-white/85"}`}>
-                      {pending ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <item.Icon className="h-4 w-4" />
-                      )}
-                    </span>
-                    {!sidebarCollapsed ? <span className="flex-1 truncate">{item.label}</span> : null}
-                    {deskTag && !sidebarCollapsed ? (
-                      <span className="shrink-0 rounded bg-amber-400 px-1.5 text-[10px] font-bold leading-[18px] text-emerald-950">
-                        {deskTag}
-                      </span>
-                    ) : null}
-                    {badge ? (
-                      sidebarCollapsed ? (
-                        <span className="absolute right-1.5 top-1 grid min-w-[1.05rem] place-items-center rounded bg-amber-400 px-1 text-[10px] font-bold leading-[1.05rem] text-emerald-950 ring-2 ring-[#0b2420]" aria-hidden>
-                          {badge}
-                        </span>
-                      ) : (
-                        <span
-                          className="grid min-w-[1.35rem] shrink-0 place-items-center rounded bg-amber-400 px-1.5 text-[11px] font-bold leading-5 text-emerald-950"
-                          aria-hidden
-                        >
-                          {badge}
-                        </span>
-                      )
-                    ) : null}
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-      </nav>
-
-      <div className="shrink-0 border-0 border-t border-solid border-white/10 p-2">
-        <WorkspaceSwitcher
-          currentWorkspace="SALES"
-          variant="sales-sidebar"
-          collapsed={sidebarCollapsed}
-          onSwitchStart={(_workspace, destination) => setNavigation({ href: destination, label: "NoLSAF Dashboard" })}
-          onSwitchError={() => setNavigation(null)}
-        />
-        <button
-          type="button"
-          onClick={toggleCollapsed}
-          className={`mt-1 hidden h-8 w-full appearance-none items-center rounded-md border-0 bg-transparent text-[12px] font-medium text-white/50 [font-family:inherit] hover:bg-white/[0.05] hover:text-white lg:flex ${
-            sidebarCollapsed ? "justify-center" : "justify-between px-2.5"
-          }`}
-          aria-label={sidebarCollapsed ? "Expand Sales sidebar" : "Collapse Sales sidebar"}
-        >
-          {!sidebarCollapsed ? "Collapse sidebar" : null}
-          {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-        </button>
-      </div>
-    </aside>
+  const menu = (beside: boolean) => (
+    <WorkspaceMenu name="Sales" note="Partner workspace" root="/sales" sections={sections} waitingAt={{}} slim={beside && collapsed} onToggle={beside ? toggleCollapsed : undefined}
+      exit={<WorkspaceSwitcher currentWorkspace="SALES" variant="sales-sidebar" onSwitchStart={(_workspace, destination) => setNavigation({ href: destination, label: "NoLSAF Dashboard" })} onSwitchError={() => setNavigation(null)} />} />
   );
 
   return (
@@ -638,23 +368,23 @@ export default function SalesShell({ children }: { children: ReactNode }) {
           }
         }
       `}</style>
-      <div className="hidden shrink-0 p-3 lg:block">{renderSidebar(collapsed)}</div>
+      {menu(true)}
 
       {mobileOpen ? (
         <div className="fixed inset-0 z-[10000] lg:hidden">
           <button
             type="button"
             aria-label="Close Sales navigation"
-            className="absolute inset-0 border-0 bg-neutral-950/45 backdrop-blur-sm"
+            className="absolute inset-0 border-0 bg-neutral-950/45"
             onClick={() => setMobileOpen(false)}
           />
-          <div className="relative h-full w-[17.5rem] p-3">
-            {renderSidebar(false)}
+          <div className="relative h-full w-[17rem] max-w-[88vw] p-3">
+            {menu(false)}
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
               aria-label="Close navigation"
-              className="absolute right-6 top-6 flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-white/10 text-white"
+              className="absolute right-6 top-6 grid h-8 w-8 place-items-center rounded-md border-0 bg-white/10 p-0 text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -763,7 +493,7 @@ export default function SalesShell({ children }: { children: ReactNode }) {
             ) : null}
           </div>
         </main>
-        <SalesOperationalFooter />
+        <WorkspaceFooter label="Sales workspace resources" page={{ href: "/sales/contract", label: "Contract", Icon: FileSignature }} helpHref="/sales/support" />
       </div>
     </div>
   );

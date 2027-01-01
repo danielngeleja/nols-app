@@ -11,6 +11,7 @@ const page = (event = {}, extra = {}): EventPage => ({
   event: { slug: "hill-run-2027", name: "Hill Run", story: "A run around the town.", officialUrl: null, startsOn: "2027-02-07", endsOn: "2027-02-07", expected: null, ended: false, places: [place("moshi", "Kilimanjaro", "Moshi Stadium")], ...event },
   city: "moshi", today: "2026-12-24", roomsOpenOn: null, dates: { checkIn: "2027-02-06", checkOut: "2027-02-08" }, partner: null, tours: [], staysNear: 12, next: null, ...extra,
 } as EventPage);
+const programme = (more = {}) => ({ key: "p", title: "TEMBEA", stage: "SELLING", places: 12, fee: 35000, soldOut: false, left: null, organiser: "Sample Runners", sponsors: ["Sample Bank"], gives: "CAUSE", firstNight: "", lastNight: "", refundWords: "20 January 2027", nameWords: "31 January 2027", ...more });
 const two = [place("moshi", "Kilimanjaro"), place("arusha", "Arusha")];
 
 describe("what Google is told", () => {
@@ -39,6 +40,25 @@ describe("what Google is told", () => {
     expect(event).toMatchObject({ "@type": "Event", startDate: "2027-02-07", location: [{ name: "Moshi Stadium", address: { addressCountry: "TZ" } }] });
     expect(event).not.toHaveProperty("organizer"); expect(event).not.toHaveProperty("offers");
     expect(eventFacts(page({ startsOn: null, endsOn: null }))["@graph"]).toHaveLength(1);
+  });
+});
+
+describe("an event of a programme", () => {
+  const selling = page({}, { programme: programme() }), coming = page({}, { programme: programme({ stage: "COMING", fee: 0 }) }), done = page({}, { programme: programme({ stage: "DONE", fee: 0 }) });
+  it("is not shared as an ordinary event", () => {
+    expect(eventHead(selling).title).toBe("Entry and stay for Hill Run 2027"); expect(eventHead(selling).description).toContain("race number and a place to sleep in one payment");
+    expect(eventHead(coming).title).toBe("Stays and entries for Hill Run 2027"); expect(eventHead(coming).description).toMatch(/^Entries open soon/);
+    expect(new Set([page(), selling, coming, done].map((p) => eventHead(p).picture.url)).size).toBe(4);
+  });
+  it("offers an entry only while one can be bought, and says who organises it", () => {
+    const event = (p: EventPage) => eventFacts(p)["@graph"][1];
+    expect(event(selling)).toMatchObject({ offers: { price: 35000 }, organizer: { name: "Sample Runners" } });
+    for (const p of [coming, done]) { expect(event(p)).toHaveProperty("organizer"); expect(event(p)).not.toHaveProperty("offers"); }
+    const say = (p: EventPage) => eventAnswers(p).map((a) => a.say).join(" ");
+    expect(say(coming)).toContain("A stay booked before that day comes without an entry."); expect(say(coming)).toContain("Organised by Sample Runners, sponsored by Sample Bank.");
+    expect(say(coming)).toContain("12 places are in the event so far"); expect(say(coming)).not.toContain("NoLSAF has 12 stays");
+    expect(say(page({}, { programme: programme({ organiser: "Sample Bank" }) }))).toContain("Organised and sponsored by Sample Bank.");
+    expect(say(coming) + say(done)).not.toMatch(/TSh|From the organiser/);
   });
 });
 

@@ -59,11 +59,7 @@ export default function AgentPolicyPage() {
         })}
       </nav>
 
-      <div className="overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white">
-        <div className="p-4 sm:p-6">
-          <Terms headline={doc.headline} lastUpdated={doc.lastUpdated} sections={doc.sections} />
-        </div>
-      </div>
+      <Terms headline={doc.headline} lastUpdated={doc.lastUpdated} sections={doc.sections} />
     </div>
   );
 }

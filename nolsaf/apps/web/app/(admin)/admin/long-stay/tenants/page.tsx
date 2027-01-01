@@ -12,9 +12,13 @@ import { useSearchParams } from "next/navigation";
 import AdminNotificationTarget from "@/components/longStay/AdminNotificationTarget";
 import {
   AlertTriangle, BadgeCheck, Ban, CalendarClock, CheckCircle2, Circle, Clock3, ExternalLink, IdCard, Loader2,
-  Phone, Search, ShieldCheck, ShieldX, UserRound, XCircle,
+  Phone, ShieldCheck, ShieldX, Undo2, UserRound, XCircle,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import SalesCard, { Find, Note, SalesLead } from "@/components/admin/sales/SalesCard";
+import css from "@/components/admin/sales/sales-card.module.css";
+import MoneyLine from "@/components/owner-payouts/MoneyLine";
+import pay from "@/components/owner-payouts/owner-payouts.module.css";
 import { countryName, idDocumentLabel, useIsoCountries } from "@/lib/isoCountries";
 
 type Status = "PENDING" | "APPROVED" | "EXPIRING" | "REJECTED" | "BARRED";
@@ -42,12 +46,12 @@ type Item = {
 };
 type ListResponse = { items: Item[]; counts: Record<Status, number>; oldestPendingAt: string | null; today: string };
 
-const TABS: Array<{ key: Status; label: string; Icon: typeof Clock3 }> = [
-  { key: "PENDING", label: "To check", Icon: Clock3 },
-  { key: "APPROVED", label: "Verified", Icon: BadgeCheck },
-  { key: "EXPIRING", label: "Expiring", Icon: CalendarClock },
-  { key: "REJECTED", label: "Rejected", Icon: XCircle },
-  { key: "BARRED", label: "Barred", Icon: Ban },
+const STOPS: Array<{ key: Status; label: string; Icon: typeof Clock3; held?: boolean; strong?: boolean; tone?: "bad" | "moving" }> = [
+  { key: "PENDING", label: "To check", Icon: Clock3, held: true },
+  { key: "APPROVED", label: "Verified", Icon: BadgeCheck, strong: true },
+  { key: "EXPIRING", label: "Expiring soon", Icon: CalendarClock, held: true },
+  { key: "REJECTED", label: "Asked again", Icon: Undo2, tone: "moving" },
+  { key: "BARRED", label: "Barred", Icon: Ban, tone: "bad" },
 ];
 const SIDE_LABEL: Record<Side, string> = { front: "Front", back: "Back", selfie: "Selfie with ID" };
 const REJECT_REASONS = [
@@ -127,106 +131,23 @@ function TenantIdQueue({ target }: { target: string | null | undefined }) {
 
   const counts = data?.counts;
   const items = data?.items ?? [];
+  const pending = counts?.PENDING ?? 0, verified = counts?.APPROVED ?? 0, decided = verified + (counts?.REJECTED ?? 0) + (counts?.BARRED ?? 0);
   const current = items.find((i) => i.id === selected) ?? null;
 
   return (
     <div id="tenant-ids" className="w-full min-w-0 space-y-4">
       <style>{`#tenant-ids, #tenant-ids * { box-sizing: border-box; }`}</style>
 
-      {/* Identity desk: the same dark floor the No4P Agents dashboard uses */}
-      <section className="relative overflow-hidden rounded-lg bg-[#0b2420] text-white">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(90%_120%_at_0%_100%,rgba(16,185,129,0.16)_0%,rgba(11,36,32,0)_60%)]" aria-hidden />
-        <div className="pointer-events-none absolute inset-0 opacity-[0.35]" style={{ backgroundImage: "radial-gradient(rgba(255,255,255,0.09) 1px, transparent 1px)", backgroundSize: "18px 18px" }} aria-hidden />
-        <div className="relative px-5 py-5 sm:px-6 sm:py-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="m-0 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-300/80">
-                <IdCard className="h-3.5 w-3.5" /> Long stays
-                {counts?.PENDING ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal text-white/75">
-                    <span className="relative flex h-1.5 w-1.5"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-60" /><span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-amber-400" /></span>
-                    {counts.PENDING} waiting
-                  </span>
-                ) : null}
-              </p>
-              <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-white sm:text-2xl">Tenant IDs</h1>
-              <p className="m-0 mt-1 max-w-xl text-sm text-white/60">Every tenant is checked once before they can pay: passport, national ID or residence permit. Only the last 4 characters of the number are kept.</p>
-            </div>
-            <button type="button" onClick={() => void load()} disabled={loading} aria-label="Refresh" title="Refresh"
-              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-solid border-white/15 bg-white/[0.06] text-white hover:bg-white/[0.12] disabled:opacity-60">
-              <Loader2 className={`h-3.5 w-3.5 ${loading ? "animate-spin" : "hidden"}`} />{!loading ? <ShieldCheck className="h-3.5 w-3.5" /> : null}
-            </button>
-          </div>
-
-          {(() => {
-            const verified = counts?.APPROVED ?? 0;
-            const decided = verified + (counts?.REJECTED ?? 0) + (counts?.BARRED ?? 0);
-            const share = decided ? Math.round((verified / decided) * 100) : 0;
-            const r = 46;
-            const circ = 2 * Math.PI * r;
-            return (
-              <div className="mt-6 grid gap-6 lg:grid-cols-[13rem_minmax(0,1fr)] lg:items-center">
-                <div className="flex flex-col items-center lg:border-0 lg:border-r lg:border-solid lg:border-white/10 lg:pr-6">
-                  <svg viewBox="0 0 120 120" className="h-32 w-32" role="img" aria-label={`${share}% of decided IDs verified`}>
-                    <circle cx="60" cy="60" r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="10" />
-                    <circle cx="60" cy="60" r={r} fill="none" stroke="#34d399" strokeWidth="10" strokeLinecap="round"
-                      strokeDasharray={`${(share / 100) * circ} ${circ}`} transform="rotate(-90 60 60)" style={{ transition: "stroke-dasharray 0.7s ease-out" }} />
-                    <text x="60" y="58" textAnchor="middle" className="fill-white" style={{ fontSize: 24, fontWeight: 700 }}>{decided ? `${share}%` : "-"}</text>
-                    <text x="60" y="76" textAnchor="middle" style={{ fontSize: 9, fill: "rgba(255,255,255,0.55)" }}>verified</text>
-                  </svg>
-                  <p className="m-0 mt-1 text-center text-[11px] text-white/45">{decided ? `${verified} of ${decided} decided IDs` : "No decisions yet"}</p>
-                </div>
-                <dl className="m-0 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  {[
-                    { label: "Waiting for you", value: counts?.PENDING ?? 0, hint: counts?.PENDING ? "Check before they can pay" : "Nothing to check", tone: counts?.PENDING ? "text-amber-300" : "text-white" },
-                    { label: "Oldest waiting", value: waited(data?.oldestPendingAt ?? null), hint: "Aim for under 4 hours", tone: "text-white" },
-                    { label: "Expiring in 60 days", value: counts?.EXPIRING ?? 0, hint: "Tenant can send a newer one", tone: counts?.EXPIRING ? "text-amber-300" : "text-white" },
-                    { label: "Barred", value: counts?.BARRED ?? 0, hint: "Cannot book long stays", tone: counts?.BARRED ? "text-rose-300" : "text-white" },
-                  ].map((m) => (
-                    <div key={m.label} className="min-w-0 rounded-md bg-white/[0.04] px-3.5 py-3 ring-1 ring-inset ring-white/10">
-                      <dt className="truncate text-[11px] font-semibold text-white/55">{m.label}</dt>
-                      <dd className={`m-0 mt-1 text-2xl font-bold tabular-nums leading-none ${m.tone}`}>{data ? m.value : "-"}</dd>
-                      <p className="m-0 mt-1.5 truncate text-[11px] text-white/40">{m.hint}</p>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            );
-          })()}
-        </div>
-      </section>
-
-      {target ? <AdminNotificationTarget href="/admin/long-stay/tenants">Tenant ID from Notifications</AdminNotificationTarget> : (
+      <SalesCard title="Tenant IDs" says="Every tenant is checked once before they can pay. Only the last 4 characters of the number are kept." onRefresh={() => void load()} loading={loading}>
+        <Note text={error} bad onClose={() => setError("")} />
+        <SalesLead label="Waiting for you" big={!data ? (error ? "Not loaded" : "Counting") : pending ? `${pending} to check` : "All caught up"} warm={pending > 0}
+          says={!data ? "One moment." : pending ? `The oldest has waited ${waited(data.oldestPendingAt)}. Aim for under 4 hours.` : decided ? `${verified} of ${decided} checked IDs are verified.` : "New IDs show here as tenants send them."} />
+        {target ? <div className={css.inset}><AdminNotificationTarget href="/admin/long-stay/tenants">Tenant ID from Notifications</AdminNotificationTarget></div> : (
         <>
-          {/* Status track: pick a queue */}
-          <section className="rounded-lg border border-solid border-neutral-200 bg-white p-2">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-              {TABS.map((t) => {
-                const on = tab === t.key;
-                const value = counts?.[t.key] ?? 0;
-                const hint = t.key === "PENDING" ? "Oldest first" : t.key === "APPROVED" ? "Can pay and sign" : t.key === "EXPIRING" ? "Soonest expiry first" : t.key === "REJECTED" ? "Asked to send again" : "Kept off long stays";
-                return (
-                  <button key={t.key} type="button" onClick={() => { setTab(t.key); setSelected(null); }} aria-pressed={on}
-                    className={`min-w-0 cursor-pointer rounded-md border border-solid p-3.5 text-left transition-all [font-family:inherit] ${on ? "border-neutral-900 bg-emerald-50/50" : "border-transparent bg-neutral-50/70 hover:border-neutral-200 hover:bg-white"}`}>
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-neutral-800">{t.label}</span>
-                      <t.Icon className={`h-4 w-4 ${t.key === "PENDING" && value ? "text-amber-500" : "text-neutral-400"}`} />
-                    </span>
-                    <span className="mt-2 block text-2xl font-bold tabular-nums leading-none text-neutral-900">{data ? value : "..."}</span>
-                    <span className="mt-1 block truncate text-[11px] text-neutral-500">{hint}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Filters */}
-          <section className="flex flex-wrap items-center gap-2 rounded-lg border border-solid border-neutral-200 bg-white p-2.5">
-            <label className="relative flex h-9 min-w-[200px] flex-1 items-center sm:max-w-sm">
-              <Search className="pointer-events-none absolute left-2.5 h-4 w-4 text-slate-400" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, phone, email or last 4" aria-label="Search"
-                className="h-9 w-full rounded-lg border border-solid border-slate-200 bg-slate-50 pl-8 pr-2.5 text-sm outline-none focus:border-[#02665e] focus:bg-white" />
-            </label>
+          <MoneyLine<Status> label="Where every ID stands" open={counts?.[tab] ? tab : null} onOpen={(key) => { if (key) { setTab(key); setSelected(null); } }}
+            stops={STOPS.map((stop) => ({ ...stop, amount: counts?.[stop.key] ?? 0, count: counts?.[stop.key] ?? 0 }))} />
+          <section className={`${pay.part} flex flex-wrap items-center gap-2 px-5 py-3 max-[760px]:px-3.5`} aria-label="Find an ID">
+            <h2 className="m-0 mr-2 text-sm font-semibold text-[#063f3a]">{STOPS.find((stop) => stop.key === tab)?.label}</h2>
             <div className="inline-flex flex-wrap rounded-lg bg-slate-100 p-0.5" role="radiogroup" aria-label="Document">
               {[["", "All"], ["PASSPORT", "Passport"], ["NATIONAL_ID", "National ID"], ["RES_PERMIT", "Residence permit"]].map(([v, l]) => (
                 <button key={v || "all"} type="button" role="radio" aria-checked={idType === v} onClick={() => setIdType(v)}
@@ -238,19 +159,15 @@ function TenantIdQueue({ target }: { target: string | null | undefined }) {
               <option value="">Any issuing country</option>
               {countries.map((c) => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}
             </select>
-            <span className="ml-auto flex items-center gap-2 pr-1 text-[12px] text-slate-500">
-              {loading ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : null}
-              {data ? `${items.length} ${items.length === 1 ? "ID" : "IDs"}` : ""}
-            </span>
+            <Find value={q} onChange={setQ} hint="Name, phone, email or last 4" />
           </section>
         </>
-      )}
-
-      {error ? <p className="m-0 text-sm text-red-700">{error}</p> : null}
+        )}
+      </SalesCard>
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
-        <section className="overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white" aria-label="Queue">
-          <p className="m-0 border-0 border-b border-solid border-slate-100 px-3.5 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+        <section className="overflow-hidden rounded-lg border border-solid border-[#d3e4de] bg-white" aria-label="Queue">
+          <p className="m-0 border-0 border-b border-solid border-slate-100 px-3.5 py-2 text-xs font-semibold text-[#566b65]">
             {target ? "Tenant ID" : tab === "PENDING" ? "Oldest first" : tab === "EXPIRING" ? "Soonest expiry first" : "Newest first"}
           </p>
           {data === null ? (
@@ -286,8 +203,8 @@ function TenantIdQueue({ target }: { target: string | null | undefined }) {
         </section>
 
         {current ? <ReviewPanel key={current.id} item={current} today={data?.today ?? ""} onChanged={() => { window.dispatchEvent(new Event("nols:admin-long-stay-queue-change")); return load(); }} /> : (
-          <section className="hidden rounded-lg border border-solid border-neutral-200 bg-white px-6 py-14 text-center xl:block">
-            <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-lg bg-[#0b2420] text-emerald-300"><ShieldCheck className="h-5 w-5" /></span>
+          <section className="hidden rounded-lg border border-solid border-[#d3e4de] bg-white px-6 py-14 text-center xl:block">
+            <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-[#e3f3ed] text-[#02665e]"><ShieldCheck className="h-5 w-5" /></span>
             <p className="m-0 mt-3 text-sm font-semibold text-slate-800">{items.length ? "Choose an ID to review" : tab === "PENDING" ? "All caught up" : "Nothing in this queue"}</p>
             <p className="m-0 mx-auto mt-1 max-w-sm text-[13px] text-slate-500">
               {items.length
@@ -324,7 +241,7 @@ function RowTag({ item, tab }: { item: Item; tab: Status }) {
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="min-w-0">
-      <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</dt>
+      <dt className="text-xs font-semibold text-[#566b65]">{label}</dt>
       <dd className="m-0 mt-0.5 truncate text-sm text-slate-900">{children}</dd>
     </div>
   );
@@ -375,7 +292,7 @@ function ReviewPanel({ item, today, onChanged }: { item: Item; today: string; on
   const outline = `${btn} cursor-pointer border border-solid border-slate-300 bg-white text-slate-700 hover:bg-slate-50`;
 
   return (
-    <section className="rounded-lg border border-solid border-neutral-200 bg-white xl:sticky xl:top-3" aria-label="Review">
+    <section className="rounded-lg border border-solid border-[#d3e4de] bg-white xl:sticky xl:top-3" aria-label="Review">
       <div className="flex flex-wrap items-start gap-3 border-0 border-b border-solid border-slate-100 p-4">
         <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-500"><UserRound className="h-5 w-5" /></span>
         <div className="min-w-0 flex-1">
@@ -393,7 +310,7 @@ function ReviewPanel({ item, today, onChanged }: { item: Item; today: string; on
 
       <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div>
-          <p className="m-0 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Photos</p>
+          <p className="m-0 text-xs font-semibold text-[#566b65]">Photos</p>
           <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2 2xl:grid-cols-3">
             {sides.map((side) => (
               <a key={side} href={`/api/admin/long-stay/tenants/${item.id}/document?side=${side}`} target="_blank" rel="noopener noreferrer"
@@ -418,7 +335,7 @@ function ReviewPanel({ item, today, onChanged }: { item: Item; today: string; on
         </div>
 
         <div>
-          <p className="m-0 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Checked by NoLSAF</p>
+          <p className="m-0 text-xs font-semibold text-[#566b65]">Checked by NoLSAF</p>
           <ul className="m-0 mt-1 list-none p-0">
             <Check ok={validMonths != null && validMonths >= 6} warn={validMonths != null && validMonths >= 0}>
               {validMonths == null ? "No expiry date recorded" : validMonths >= 6 ? `Valid for another ${validMonths} months` : `Expires soon (${day(item.idExpiresOn)}): check it covers the lease`}
@@ -435,7 +352,7 @@ function ReviewPanel({ item, today, onChanged }: { item: Item; today: string; on
 
           {pending ? (
             <>
-              <p className="m-0 mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-400">You confirm</p>
+              <p className="m-0 mt-3 text-xs font-semibold text-[#566b65]">You confirm</p>
               <label className="mt-1.5 flex cursor-pointer items-start gap-2 text-[13px] text-slate-800">
                 <input type="checkbox" checked={nameOk} onChange={(e) => setNameOk(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[#02665e]" />
                 The name and date of birth on the photo match what was typed and the account

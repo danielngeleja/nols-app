@@ -6,15 +6,20 @@ import Link from "next/link";
 import { ArrowRight, CalendarClock, Check, ChevronDown, Clock3, CreditCard, Handshake, RefreshCw, ShieldCheck, UsersRound } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { useSocket } from "@/hooks/useSocket";
+import { Lead } from "@/components/account-security/parts";
+import MoneyLine from "@/components/owner-payouts/MoneyLine";
+import pay from "@/components/owner-payouts/owner-payouts.module.css";
+import PageProblem from "@/components/ui/PageProblem";
+import { briefOf, OWNER_STOPS, OwnerRequestBody, OwnerRequestRow, ownerMustAnswer, ownerStop, slotOf, type OwnerStop } from "./OwnerRequest";
+import hired from "./hired-events.module.css";
 import DateTimeField from "@/components/ui/DateTimeField";
-import EventRequestForm from "./EventRequestForm";
 import EventVenueRecommendations, { ClientVenueRecommendations, type RecommendedVenue } from "./EventVenueRecommendations";
 import { ALLOWED, endLabel, EVENT_TYPES, tsh, type EventTerms } from "./eventHireTypes";
 import { formatRequestCountdown, requestDeadline, useRequestClock } from "./eventRequestTiming";
 import s from "./event-request-desk.module.css";
 
 type Audience = "customer" | "owner" | "sales" | "admin";
-type RequestRow = {
+export type RequestRow = {
   reference: string; version: number; status: string; propertyTitle?: string;
   startsAt: string; endsAt: string; people: number; eventType: string;
   assisted: boolean; partnerAssigned: boolean; partnerApprovedAt?: string | null; confirmationVia?: string;
@@ -69,7 +74,7 @@ function requestNext(row: RequestRow) {
   if (row.status === "WAITING_OWNER") return row.needsAssistance ? "NoLSAF is following up on availability." : "The venue owner is checking availability.";
   if (row.status === "OWNER_CONFIRMED") return "The owner confirmed. NoLSAF is completing the availability check.";
   if (row.status === "READY_TO_PAY") return row.canPay ? "Review the venue rules and pay to confirm your booking." : "Online checkout is currently unavailable for this request.";
-  if (row.status === "PAYMENT_PENDING") return "NoLSAF is checking your payment status. You can track it under Bookings.";
+  if (row.status === "PAYMENT_PENDING") return "NoLSAF is checking your payment.";
   return "";
 }
 
@@ -85,9 +90,7 @@ function customerPartnerStatus(row: RequestRow) {
   return row.assisted ? "Sales partner assistance requested" : "";
 }
 
-function ownerDecisionPending(row: RequestRow) {
-  return row.status === "WAITING_OWNER" || (row.status === "OWNER_CONFIRMED" && row.confirmationVia === "PARTNER_CALL");
-}
+const ownerDecisionPending = ownerMustAnswer;
 
 function RequestOverview({ row, owner, ownerAction, hold }: {
   row: RequestRow; owner: boolean; ownerAction?: ReactNode; hold?: ReactNode;
@@ -134,7 +137,13 @@ function RequestOverview({ row, owner, ownerAction, hold }: {
   </div>;
 }
 
-export default function EventRequestDesk({ audience, propertyId, embedded = false, paymentsEnabled = false, requestRef }: { audience: Audience; propertyId?: number; embedded?: boolean; paymentsEnabled?: boolean; requestRef?: string }) {
+export default function EventRequestDesk({ audience, propertyId, embedded = false, paymentsEnabled = false, requestRef, show, onRows }: {
+  audience: Audience; propertyId?: number; embedded?: boolean; paymentsEnabled?: boolean; requestRef?: string;
+  /** Which rows to list, when the page around this one sorts them. */
+  show?: (row: RequestRow) => boolean;
+  /** Hands every row to the page around this one; null when they did not load. */
+  onRows?: (rows: RequestRow[] | null) => void;
+}) {
   const base = `/api/${audience}/event-requests`;
   const isCustomer = audience === "customer";
   const isOwner = audience === "owner";
@@ -144,6 +153,7 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
   const [rows, setRows] = useState<RequestRow[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [unread, setUnread] = useState(false);
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [opened, setSelected] = useState<RequestRow | null>(null);
@@ -178,6 +188,10 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
   }, [checkoutFocus, checkoutReady, selectedReference]);
   const [partner, setPartner] = useState("");
   const [partners, setPartners] = useState<{ id: number; name: string; agentCode: string }[]>([]);
+  // The owner's requests stand on a line of stops; the clock runs for the first answer that is due.
+  const [stop, setStop] = useState<OwnerStop | "all" | null>(null);
+  const dueNext = isOwner ? rows.filter(row => ownerDecisionPending(row) && (requestDeadline(row)?.at ?? 0) > Date.now()).sort((a, b) => requestDeadline(a)!.at - requestDeadline(b)!.at)[0] : undefined;
+  const ownerNow = useRequestClock(dueNext ? requestDeadline(dueNext)!.at : null);
   const latestLoad = useRef(0);
   const load = useCallback(async () => {
     const sequence = ++latestLoad.current;
@@ -185,11 +199,13 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
       const response = await apiClient.get<{ requests: RequestRow[] }>(base, { params: propertyId ? { propertyId } : undefined });
       if (sequence !== latestLoad.current) return;
       setRows(response.data.requests);
+      setUnread(false);
       setError("");
-    } catch (e) { if (sequence === latestLoad.current) setError(errorText(e)); }
+    } catch (e) { if (sequence === latestLoad.current) { setUnread(true); setError(errorText(e)); } }
     finally { if (sequence === latestLoad.current) setLoading(false); }
   }, [base, propertyId]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (!loading) onRows?.(unread && !rows.length ? null : rows); }, [loading, onRows, rows, unread]);
   useEffect(() => {
     const refresh = () => { void load(); };
     window.addEventListener("event-hire-refresh", refresh);
@@ -270,15 +286,14 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
   const declineReason = pendingDecision?.reason.trim() ?? "";
   const termsAccepted = pendingDecision?.termsAccepted ?? false;
   const canSubmitDecision = !busy && (reviewedAction !== "DECLINE" || Boolean(declineReason)) && (reviewedAction !== "CONFIRM" || termsAccepted);
-  const ownerAction = needsOwnerDecision && <div className={s.ownerDecision}>
-    <h3>{selected.confirmationVia === "PARTNER_CALL" ? "Confirm the date discussed with your sales partner" : "Can you host this event?"}</h3>
-    <p className={s.decisionSlot}>{eventSchedule.formatRange(new Date(selected.startsAt), new Date(selected.endsAt))} EAT · {selected.people} {selected.people === 1 ? "guest" : "guests"}</p>
-    <p>Check your calendar and make sure guests can access the venue for the full time shown. Confirm to hold the slot temporarily, or decline if you can’t host.</p>
-    <div className={s.requestActions}>
-      <button type="button" className={primary} disabled={Boolean(busy)} onClick={() => reviewDecision("CONFIRM")}>Confirm this time</button>
-      <button type="button" className={button} disabled={Boolean(busy)} onClick={() => reviewDecision("DECLINE")}>Decline this time</button>
+  const ownerAction = needsOwnerDecision && <div className={hired.ask}>
+    <h3>{selected.confirmationVia === "PARTNER_CALL" ? "Did you agree this with the sales partner?" : "Can you host this event?"}</h3>
+    <p>{briefOf(selected)}, {slotOf(selected)}. Guests need the venue for the full time. Your yes holds the time for the client for a short while.</p>
+    <div>
+      <button type="button" className={pay.go} disabled={Boolean(busy)} onClick={() => reviewDecision("CONFIRM")}><Check aria-hidden />Confirm this time</button>
+      <button type="button" className={pay.ghost} disabled={Boolean(busy)} onClick={() => reviewDecision("DECLINE")}>Decline</button>
     </div>
-    {error && <p role="alert" className={s.decisionError}>{error}</p>}
+    {error && <p role="alert" className={hired.bad}>{error}</p>}
   </div>;
   const selectedInList = selected && rows.some(row => row.reference === selected.reference);
   const close = () => { setSelected(null); setDetail(null); setCheckoutFocus(null); };
@@ -388,7 +403,55 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
         <summary>Request activity <ChevronDown size={16} aria-hidden /></summary>{activity}
       </details> : activity)}
     </section>;
-  return <div className="space-y-4 text-slate-900">
+  const ownerPanel = selected && isOwner && <section id={`event-request-details-${selected.reference}`} aria-label="Selected event request" className={hired.open}>
+    <h2 ref={selectedHeading} tabIndex={-1}>Request for {selected.propertyTitle || "your venue"}, {slotOf(selected)}</h2>
+    <OwnerRequestBody row={expiredWhileOpen ? { ...selected, status: "EXPIRED" } : selected} now={now} question={ownerAction}
+      hold={!expiredWhileOpen && deadline && deadline.kind !== "Request window" ? <p className={hired.hold}>The time is held until {when(new Date(deadline.at).toISOString())} EAT, <b role="timer">{formatRequestCountdown(deadline.at - now)}</b> left.</p> : undefined} />
+    <div className={hired.more}>
+      {detail?.clientContact && <p>Client: {detail.clientContact.fullName || detail.clientContact.name || "NoLSAF client"}, {detail.clientContact.phone || detail.clientContact.email || "ask NoLSAF support"}</p>}
+      {Boolean(detail?.events.length) && <details className={hired.fold}><summary><Clock3 aria-hidden />What happened so far<ChevronDown aria-hidden /></summary>{activity}<p className={s.reference}>For NoLSAF support: <code>{selected.reference}</code></p></details>}
+      {active && !needsOwnerDecision && <footer><button type="button" className={hired.quiet} disabled={Boolean(busy)} onClick={() => reviewDecision("DECLINE")}>I can no longer host it</button></footer>}
+    </div>
+  </section>;
+  const ownerDesk = () => {
+    if (loading) return <div className={pay.wait} role="status" aria-label="Loading your requests"><i /><i /><i /></div>;
+    if (unread && !rows.length) return <PageProblem what="page" title="Your requests did not open" cause={error} onRetry={load} compact />;
+    const at = (key: OwnerStop) => rows.filter(row => ownerStop(row, ownerNow) === key);
+    const waiting = at("answer").length;
+    const first = OWNER_STOPS.find(({ key }) => at(key).length)?.key;
+    // An opened request keeps its own stop in view; an emptied stop gives way to the next one.
+    const here = stop === "all" ? null : stop && at(stop).length ? stop : first ?? null;
+    const shown = here ? at(here) : rows;
+    const dueRow = dueNext ?? at("answer")[0];
+    return <>
+      {dueRow
+        ? <Lead warm label={waiting > 1 ? `${waiting} requests wait for you, the first closes in` : "Left to answer"} big={dueNext ? formatRequestCountdown(requestDeadline(dueNext)!.at - ownerNow) : "Answer soon"}
+            says={`${dueRow.propertyTitle || "Your venue"}, ${slotOf(dueRow)}. ${briefOf(dueRow)}.`}>
+            {selectedReference === dueRow.reference ? null : <button type="button" className={pay.go} disabled={Boolean(busy)} onClick={() => { setStop("answer"); void open(dueRow.reference); }}>Answer it</button>}
+          </Lead>
+        : <Lead label="Date requests" big={rows.length ? "All answered" : "None yet"} says={rows.length ? "Nothing waits for you. New requests show here." : "When a client asks for your venue, you say yes or no here."} />}
+      {notice && <p role="status" className={hired.foot}>{notice}</p>}
+      {error && !needsOwnerDecision && <p role="alert" className={pay.stale}>{error}</p>}
+      {rows.length > 0 && <>
+        <MoneyLine label="Your requests, step by step" open={here} onOpen={key => { setStop(key ?? "all"); close(); }}
+          stops={OWNER_STOPS.map(({ key, label: name, Icon }) => ({ key, label: name, Icon, amount: at(key).length, count: at(key).length, held: key === "answer", strong: key === "booked", tone: key === "check" || key === "pay" ? "moving" as const : key === "closed" ? "idle" as const : undefined }))} />
+        <section className={pay.part} aria-label="Requests">
+          <div className={pay.partTop}><h2>{here ? OWNER_STOPS.find(({ key }) => key === here)!.title : "Every request"}</h2>{rows.length === 100 && <span>The latest 100</span>}</div>
+          <ul className={hired.list}>
+            {selected && !shown.some(row => row.reference === selected.reference) && <li>{ownerPanel}</li>}
+            {shown.map(row => {
+              const expanded = selected?.reference === row.reference;
+              return <OwnerRequestRow key={row.reference} row={row} now={ownerNow} open={expanded} opening={!expanded && busy === row.reference} busy={Boolean(busy)} onToggle={expanded ? close : () => void open(row.reference)}>{expanded && ownerPanel}</OwnerRequestRow>;
+            })}
+          </ul>
+        </section>
+      </>}
+      {!rows.length && ownerPanel && <div className={hired.block}>{ownerPanel}</div>}
+      {propertyId ? <div className={hired.block}><EventAvailability propertyId={propertyId} /></div> : null}
+    </>;
+  };
+  return <div className={isOwner ? undefined : "space-y-4 text-slate-900"}>
+    {isOwner ? ownerDesk() : <>
     {!embedded && <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="m-0 flex items-center gap-2 text-xl font-bold"><CalendarClock className="h-5 w-5 text-[#02665e]" />Event requests</h1>
         <p className="m-0 mt-1 text-sm text-slate-600">Track venue requests and confirmed time slots. All times are East Africa Time.</p></div>
@@ -397,19 +460,13 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
     {!styled && <p className="m-0 flex gap-2 rounded-lg border border-solid border-teal-200 bg-teal-50 px-3 py-3 text-sm text-teal-900"><ShieldCheck className="h-4 w-4 shrink-0" />{paymentsEnabled ? "Availability must be confirmed before checkout. A booking is confirmed only after NoLSAF verifies the payment." : "Availability must be confirmed first. Online event checkout is awaiting activation."}</p>}
     {error && !needsOwnerDecision && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
     {notice && <p role="status" className="text-sm text-teal-800">{notice}</p>}
-    {isCustomer && <div className={s.toolbar}>
-      <div><h2>Venue requests</h2><p>Availability is confirmed before payment.</p></div>
-      {!trackedRef && !loading && !error && <div className={s.newRequest}><EventRequestForm onCreated={load} /></div>}
-    </div>}
-    {isOwner && <div className={s.toolbar}><div><h2>Date requests</h2><p>Confirm availability or decline the requested time.</p></div></div>}
     {isSales && <div className={s.toolbar}>
       <div><h2>Assigned event requests</h2><p>Review the brief, check availability, or recommend another venue.</p></div>
       <Link className={s.detailsButton} href="/public/properties?rental=events">Browse approved venues</Link>
     </div>}
-    {isOwner && propertyId && <EventAvailability propertyId={propertyId} />}
-    {loading ? <p role="status">Loading requests…</p> : <div className="space-y-3">
-      {!rows.length && !error && <p className="rounded-lg border border-solid border-slate-200 bg-white p-5 text-sm text-slate-600">No event requests yet.</p>}
-      {rows.map(row => {
+    {loading ? !show && <p role="status">Loading requests…</p> : <div className={isCustomer ? undefined : "space-y-3"}>
+      {!rows.length && !error && !show && <p className="rounded-lg border border-solid border-slate-200 bg-white p-5 text-sm text-slate-600">No event requests yet.</p>}
+      {(show ? rows.filter(show) : rows).map(row => {
         if (styled) {
           const expanded = selected?.reference === row.reference;
           const occasion = EVENT_TYPES.find(event => event.key === row.eventType)?.label;
@@ -510,6 +567,7 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
       {rows.length === 100 && <p className="text-xs text-slate-500">Showing the 100 most recent requests.</p>}
     </div>}
     {(!styled || !selectedInList) && selectedPanel}
+    </>}
     {selected && reviewedAction && confirmation && <Dialog open onClose={() => setPendingDecision(null)} className={s.confirmation}>
       <div className={s.confirmationBackdrop} aria-hidden="true" />
       <div className={s.confirmationPosition}>

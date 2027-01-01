@@ -252,7 +252,7 @@ export default function SalesOverviewDashboard() {
 
   const { me, summary, properties, notifications, standing } = data;
   const conversionRate = data.totalLeads > 0 ? Math.round((data.convertedLeads / data.totalLeads) * 100) : 0;
-  const otherEarnings = Number(summary.byStream?.PERFORMANCE_BONUS || 0) + Number(summary.byStream?.MANUAL_ADJUSTMENT || 0);
+  const otherEarnings = Number(summary.byStream?.EVENT_HOST_BONUS || 0) + Number(summary.byStream?.PERFORMANCE_BONUS || 0) + Number(summary.byStream?.MANUAL_ADJUSTMENT || 0);
   const agencyEarnings = Number(summary.byStream?.AGENCY_STAY || 0) + Number(summary.byStream?.AGENCY_GROUP || 0) + Number(summary.byStream?.AGENCY_TOUR || 0);
   // The Agency Desk stream only shows for partners who have agency earnings.
   const streams = STREAMS

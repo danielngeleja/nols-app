@@ -57,6 +57,8 @@ router.get("/", async (req, res) => {
             toAddress: true,
             status: true,
             amount: true,
+            currency: true,
+            paymentStatus: true,
             rating: true,
             createdAt: true,
             driver: {
@@ -107,6 +109,8 @@ router.get("/", async (req, res) => {
           property: ride.property,
           status: ride.status,
           amount: ride.amount || null,
+          currency: ride.currency || null,
+          paymentStatus: ride.paymentStatus || null,
           rating: ride.rating || null,
           isValid,
           createdAt: ride.createdAt,

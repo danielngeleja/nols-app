@@ -28,7 +28,7 @@ export default function Places({ event, places, first, onClose, onChanged }: { e
     try { await apiClient.put(`/api/admin/sales/events/${event.key}/places/${encodeURIComponent(slug)}/wanted`, { wanted }); setGoals((g) => ({ ...g, [slug]: wanted })); onChanged(); }
     catch (cause: any) { setError(cause?.response?.data?.error || "The number was not saved. Try again."); } finally { setBusy(""); }
   };
-  const poster = (p: { slug: string; region: string }) => downloadPoster({ event: event.name, days: eventDays(event), region: p.region, link: linkOf(p.slug) }).catch(() => setError("The poster was not made. Try again."));
+  const poster = (p: { slug: string; region: string }) => downloadPoster({ event: event.name, days: eventDays(event), region: p.region, link: linkOf(p.slug), programme: event.programme }).catch(() => setError("The poster was not made. Try again."));
   const copy = async (slug: string) => {
     try { await navigator.clipboard.writeText(linkOf(slug)); setCopied(slug); setTimeout(() => setCopied((now) => (now === slug ? "" : now)), 2500); } catch { setError("The link was not copied. Select it and copy it yourself."); }
   };

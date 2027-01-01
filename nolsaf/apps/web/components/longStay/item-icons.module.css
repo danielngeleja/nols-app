@@ -1,0 +1,21 @@
+.items { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 12px 6px; margin: 0; padding: 0; list-style: none; }
+.items li { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 5px; color: #10221f; font-size: 12.5px; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
+.items span::first-letter { text-transform: uppercase; }
+.items i { display: grid; width: 42px; height: 42px; flex: none; place-items: center; border-radius: 50%; background: #dff2ec; color: #02665e; transition: transform .3s cubic-bezier(.3, 1.6, .5, 1); }
+.items li:hover i { transform: translateY(-3px); }
+.items i svg { width: 20px; height: 20px; }
+.items[data-own] i { border: 1.8px dashed #2b7389; background: #f3f9fb; color: #2b7389; }
+.items[data-wide] { grid-template-columns: repeat(auto-fill, minmax(min(100%, 178px), 1fr)); gap: 10px 16px; }
+.items[data-wide] li { flex-direction: row; gap: 10px; font-size: 13.5px; text-align: left; }
+.items[data-wide] li:only-child { grid-column: 1 / -1; }
+.items[data-wide] i { width: 36px; height: 36px; }
+.items[data-wide] i svg { width: 18px; height: 18px; }
+/* On a phone every list starts at the same left line: picture, then its name. */
+@media (max-width: 640px) {
+  .items, .items[data-wide] { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px 12px; }
+  .items li, .items[data-wide] li { flex-direction: row; gap: 10px; font-size: 13.5px; text-align: left; }
+  .items li:only-child { grid-column: 1 / -1; }
+  .items i { width: 38px; height: 38px; }
+  .items i svg { width: 19px; height: 19px; }
+}
+@media (prefers-reduced-motion: reduce) { .items i { transition: none; } }

@@ -9,11 +9,13 @@
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Armchair, BadgeCheck, CalendarCheck, CalendarRange, Check, CheckCircle2, Footprints, Loader2, Lock, MessageCircleQuestion, PawPrint, Plus, Timer, UsersRound, X, type LucideIcon } from "lucide-react";
+import { Armchair, CalendarCheck, CalendarRange, Check, CheckCircle2, Droplets, Footprints, Loader2, Lock, MessageCircleQuestion, PawPrint, Receipt, ShieldCheck, Timer, UsersRound, Wifi, X, Zap, type LucideIcon } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import { readSalesPortfolioToken } from "@/lib/salesPortfolioToken";
 import DatePickerField from "@/components/DatePickerField";
-import { leaseSummary, minimumDiscount, type LeasePrice } from "./leaseSummary";
+import LeasePayments, { money } from "./LeasePayments";
+import { minimumDiscount, type LeasePrice } from "./leaseSummary";
+import css from "./request-card.module.css";
 import type { PublicInspectionReport } from "./LongStayInspectionReport";
 
 export type PublicLongStay = {
@@ -25,6 +27,7 @@ export type PublicLongStay = {
   furnished: "FURNISHED" | "SEMI" | "UNFURNISHED";
   utilities: Record<string, "INCLUDED" | "TENANT">;
   securityDepositMonths: number;
+  securityDepositAmount?: number | null;
   noticePeriodDays: number;
   residencyRules: { monthlyAmenities?: Array<{ roomCode: string | null; items: string[] }>; petsAllowed: boolean; maxOccupants: number } | null;
   discounts?: { m6: number | null; m12: number | null } | null;
@@ -41,14 +44,20 @@ export type PublicLongStay = {
 };
 type Quote = LeasePrice & { quoteVersion?: string; currency: string; listedRent: number; discountPercent?: number };
 
-const UTILITY_LABEL: Record<string, string> = { water: "Water", electricity: "Electricity", internet: "Internet", security: "Security", serviceCharge: "Service charge" };
+const UTILITIES: Record<string, { label: string; Icon: LucideIcon }> = { water: { label: "Water", Icon: Droplets }, electricity: { label: "Electricity", Icon: Zap }, internet: { label: "Internet", Icon: Wifi }, security: { label: "Security", Icon: ShieldCheck }, serviceCharge: { label: "Service charge", Icon: Receipt } };
+const utility = (key: string) => UTILITIES[key] ?? { label: key, Icon: Receipt };
+/** Why nobody can book yet, by where the inspection stands. */
+const WAITING = {
+  PENDING: "NoLSAF visits this home and reviews the report first. Once a Sales Partner is assigned, they have 5 days to visit.",
+  IN_REVIEW: "The visit is done. NoLSAF is reviewing the report now.",
+  FOLLOW_UP: "NoLSAF needs one more visit before booking can open.",
+  EXPIRED: "The last inspection is over a year old, so NoLSAF visits again first.",
+  PASSED: "NoLSAF is opening this home for booking.",
+} as const;
 const FURNISHED = { FURNISHED: "Furnished", SEMI: "Semi-furnished", UNFURNISHED: "Unfurnished" } as const;
 const TERMS = [3, 6, 12];
 const TIMES = ["09:00", "10:00", "11:00", "12:00", "14:00", "15:00", "16:00", "17:00"];
 
-function money(value: number, currency: string) {
-  return `${currency} ${value.toLocaleString("en-US", { maximumFractionDigits: currency === "TZS" ? 0 : 2 })}`;
-}
 function dayLabel(iso: string) {
   return new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
@@ -60,7 +69,7 @@ function eatInstant(day: string, time: string) {
   return new Date(`${day}T${time}:00+03:00`).toISOString();
 }
 
-export default function LongStayRequestCard({ propertySlug, propertyTitle, longStay, roomCode = null }: { propertySlug: string; propertyTitle: string; longStay: PublicLongStay; /** Monthly add-on: the unit type rented. */ roomCode?: string | null }) {
+export default function LongStayRequestCard({ propertySlug, propertyTitle, longStay, roomCode = null, home, homeAlways }: { /** The picked home, named again where the choice is far above. */ home?: string; /** Nothing above names it on a computer either. */ homeAlways?: boolean; propertySlug: string; propertyTitle: string; longStay: PublicLongStay; /** Monthly add-on: the unit type rented. */ roomCode?: string | null }) {
   const router = useRouter();
   const reviewId = useId();
   const review = useRef<HTMLDialogElement>(null);
@@ -79,13 +88,16 @@ export default function LongStayRequestCard({ propertySlug, propertyTitle, longS
   const [error, setError] = useState("");
   const [done, setDone] = useState<{ kind: "reserved"; ref: string } | { kind: "asked" } | null>(null);
 
-  const included = Object.entries(longStay.utilities).filter(([, v]) => v === "INCLUDED").map(([k]) => UTILITY_LABEL[k] || k);
+  const included = Object.entries(longStay.utilities).filter(([, v]) => v === "INCLUDED").map(([k]) => utility(k));
   const tenantBills = Object.entries(longStay.utilities).filter(([, v]) => v === "TENANT").map(([k]) => {
-    const est = longStay.billEstimates?.[k];
-    return { key: k, label: UTILITY_LABEL[k] || k, estimate: est && est > 0 ? money(est, longStay.currency) : null };
+    const estimate = longStay.billEstimates?.[k];
+    return { key: k, ...utility(k), estimate: estimate && estimate > 0 ? estimate : null };
   });
   const minimum = longStay.minimumLeasePrice;
   const discount = minimumDiscount(longStay);
+  const rent = minimum?.monthlyRent ?? longStay.monthlyRent;
+  const knownBills = tenantBills.flatMap(({ estimate }) => estimate ?? []);
+  const realMonth = knownBills.length ? knownBills.reduce((sum, bill) => sum + Math.round(bill * 100), Math.round(rent * 100)) / 100 : null;
   const longerOffers = terms.filter(m => m > longStay.minTermMonths).map(months => ({
     months, percent: months === 12 ? longStay.discounts?.m12 ?? longStay.discounts?.m6 : longStay.discounts?.m6,
   })).filter(offer => (offer.percent ?? 0) > discount);
@@ -180,250 +192,132 @@ export default function LongStayRequestCard({ propertySlug, propertyTitle, longS
     }
   };
 
-  const tab = (key: typeof mode, label: string, Icon: LucideIcon) => {
-    const selected = mode === key;
-    const tone = key === "ask"
-      ? selected ? "border-sky-300 bg-sky-100 text-sky-900" : "border-transparent bg-transparent text-sky-800 hover:bg-sky-50"
-      : selected ? "border-[#d4e6df] bg-[#eaf4f0] text-[#215b50]" : "border-transparent bg-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900";
-    return (
-      <button type="button" onClick={() => {
-        setMode(key);
-        setError("");
-        if (key === "reserve") openReview();
-      }} aria-pressed={selected} aria-haspopup={key === "reserve" && canReserve ? "dialog" : undefined}
-        className={`inline-flex min-h-10 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-solid px-1.5 py-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#02665e] [font-family:inherit] ${tone}`}>
-        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        {label}
-      </button>
-    );
-  };
+  /** Asking and visiting open under their button; the same button closes them again. */
+  const choice = (key: "ask" | "visit", label: string, Icon: LucideIcon) => (
+    <button type="button" aria-pressed={mode === key} onClick={() => { setMode(mode === key ? "reserve" : key); setError(""); }}><Icon aria-hidden />{label}</button>
+  );
+  const uninspected = !longStay.open && !longStay.inspected;
+  const state = uninspected ? { tone: "wait", words: "Opens after our inspection" }
+    : reserved ? { tone: "wait", words: "Reserved" }
+    : !longStay.open ? { tone: "", words: "Booking is paused" }
+    : !longStay.availableFrom ? { tone: "", words: "Currently let" }
+    : { tone: "open", words: longStay.availableNow ? "Available now" : `Available from ${dayLabel(longStay.availableFrom)}` };
+  const people = longStay.residencyRules?.maxOccupants;
 
   return (
-    <section id="booking-card" aria-label="Long-stay terms and reservations" className="stay-edge box-border min-w-0 scroll-mt-24 overflow-hidden rounded-lg border border-solid border-slate-200 bg-white">
-      <header className="px-4 pb-4 pt-4 sm:px-5">
-        {/* Availability: one slim strip. When reserved, how long until it frees up. */}
-        {reserved ? (() => {
-          const daysLeft = nextAvailable ? Math.max(0, Math.round((new Date(`${nextAvailable}T00:00:00Z`).getTime() - Date.now()) / 86_400_000)) : null;
-          const monthsLeft = daysLeft != null ? Math.round(daysLeft / 30.44) : null;
-          return (
-            <div role="status" className="rounded-md border border-solid border-[#cfe2da] bg-[#edf6f2] px-3 py-2.5">
-              <div className="flex items-center gap-2">
-                <Lock className="size-3.5 shrink-0 text-[#02665e]" aria-hidden />
-                <p className="m-0 flex-1 text-[13px] font-bold text-[#164c44]">Reserved by another tenant</p>
-                {nextAvailable ? <span className="rounded bg-white px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#215b50]">{monthsLeft && monthsLeft >= 1 ? `in ${monthsLeft} ${monthsLeft === 1 ? "month" : "months"}` : `in ${daysLeft} days`}</span> : null}
-              </div>
-              <p className="m-0 mt-1 text-xs leading-5 text-slate-700">
-                {nextAvailable ? <>Free again from <time dateTime={nextAvailable} className="font-semibold text-[#164c44]">{dayLabel(nextAvailable)}</time>. Ask NoLSAF to hold your interest.</> : "New bookings are closed for now. Ask NoLSAF about the next opening."}
-              </p>
-            </div>
-          );
-        })() : !longStay.open ? (
-          // Not bookable yet: say why, instead of "Available now" above a closed card.
-          <p className={`m-0 inline-flex items-center gap-2 rounded px-2 py-1 text-xs font-semibold ${longStay.inspected ? "bg-slate-100 text-slate-700" : "bg-amber-50 text-amber-800"}`}>
-            <span className={`size-1.5 shrink-0 rounded-full ${longStay.inspected ? "bg-slate-400" : "bg-amber-500"}`} aria-hidden />
-            {longStay.inspected ? "Reservations paused" : "NoLSAF inspection pending"}
-          </p>
-        ) : (
-          <p className={`m-0 inline-flex items-center gap-2 rounded px-2 py-1 text-xs font-semibold ${longStay.availableFrom ? "bg-[#edf6f2] text-[#02665e]" : "bg-slate-100 text-slate-600"}`}>
-            <span className={`size-1.5 shrink-0 rounded-full ${longStay.availableFrom ? "bg-[#02665e]" : "bg-slate-400"}`} aria-hidden />
-            {longStay.availableFrom ? (longStay.availableNow ? "Available now" : `Available from ${dayLabel(longStay.availableFrom)}`) : "Currently let"}
-          </p>
-        )}
-
-        <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <h2 className="m-0 min-w-0 text-[clamp(1.6rem,4vw,2rem)] font-bold leading-tight tracking-tight text-slate-950 tabular-nums [overflow-wrap:anywhere]">{money(minimum?.monthlyRent ?? longStay.monthlyRent, longStay.currency)}</h2>
-          <span className="text-sm text-slate-600">/ month</span>
-        </div>
-        {discount > 0 && (
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-slate-500">Listed <s>{money(longStay.monthlyRent, longStay.currency)}</s></span>
-            <span className="rounded-md bg-emerald-50 px-2 py-1 font-semibold text-[#02665e]">{discount}% off applied</span>
-          </div>
-        )}
-        {minimum && longerOffers.length > 0 && (
-          <p className="m-0 mt-1 text-xs font-medium text-[#02665e]">{longerOffers.map(o => o.percent + "% off for " + o.months + " months").join(" · ")}</p>
-        )}
-
-        {/* Key facts as one row of chips */}
-        <ul className="m-0 mt-3 flex list-none flex-wrap gap-1.5 p-0 text-[12px] font-medium text-slate-700">
-          <li className="inline-flex items-center gap-1.5 rounded border border-solid border-slate-200 px-2 py-1"><CalendarRange className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden />{stayLength}</li>
-          <li className="inline-flex items-center gap-1.5 rounded border border-solid border-slate-200 px-2 py-1"><Armchair className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden />{FURNISHED[longStay.furnished]}</li>
-          {longStay.inspected?.inspectedOn ? (() => {
-            const checks = longStay.inspectionReport?.checks ?? [];
-            const applicable = checks.filter((c) => c.result !== "NA");
-            const score = applicable.length ? Math.round((applicable.filter((c) => c.result === "PASS").length / applicable.length) * 100) : null;
-            return (
-              <li>
-                <a href="#long-stay-inspection" title={`Visited on ${dayLabel(longStay.inspected.inspectedOn)}`}
-                  className="inline-flex items-center gap-1.5 rounded border border-solid border-[#cfe2da] bg-[#edf6f2] px-2 py-1 font-semibold text-[#02665e] no-underline hover:underline">
-                  <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />Inspected{score != null ? ` · ${score}/100` : " by NoLSAF"}
-                </a>
-              </li>
-            );
-          })() : null}
-        </ul>
+    <section id="booking-card" aria-label="Long-stay terms and reservations" className={`stay-edge ${css.card}`}>
+      <header>
+        {home ? <h3 className={`${homeAlways ? "" : "lg:hidden"} ${css.which}`}>{home}</h3> : null}
+        <p className={css.state} data-tone={state.tone || undefined}>{state.words}</p>
+        <div className={css.rent}><h2>{money(rent, longStay.currency)}</h2><span>a month</span></div>
+        {discount > 0 ? <p className={css.offer}><s>{money(longStay.monthlyRent, longStay.currency)}</s> <b>{discount}% off for {longStay.minTermMonths} months</b></p> : null}
+        {minimum && longerOffers.length > 0 ? <p className={css.offer}>{longerOffers.map((offer, i) => <span key={offer.months}>{i ? ", " : ""}<b>{offer.percent}% off</b> for {offer.months} months</span>)}</p> : null}
       </header>
 
-      <div className="space-y-3 px-4 pb-4 sm:px-5">
-        {minimum ? (
-          <PaymentPlan price={minimum} months={longStay.minTermMonths} currency={longStay.currency}
-            listedRent={longStay.monthlyRent} depositMonths={longStay.securityDepositMonths} />
-        ) : (
-          <p className="m-0 text-xs text-slate-600">Listed rent only. The payment breakdown is temporarily unavailable.</p>
-        )}
+      {minimum ? (
+        <LeasePayments price={minimum} months={longStay.minTermMonths} currency={longStay.currency}
+          listedRent={longStay.monthlyRent} depositMonths={longStay.securityDepositMonths} customDepositAmount={longStay.securityDepositAmount} />
+      ) : <p className={css.act}>This is the listed rent. The payment steps are not available right now.</p>}
 
+      <div className={css.act}>
         {done?.kind === "reserved" ? (
-          <div className="rounded-md border border-solid border-emerald-200 bg-emerald-50/60 p-3 text-[13px] text-emerald-900">
-            <p role="status" className="m-0 flex items-center gap-2 font-semibold"><CheckCircle2 className="h-4 w-4" aria-hidden />Reservation requested</p>
-            <p className="m-0 mt-1 text-emerald-800">The landlord confirms within 24 hours. After signing, you pay the first month and any service fee through NoLSAF. Nothing is charged yet.</p>
-            <button type="button" onClick={() => router.push(`/account/bookings/long-stays/${encodeURIComponent(done.ref)}`)} className="mt-2 cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold text-[#02665e] hover:underline [font-family:inherit]">Open my reservation</button>
-          </div>
+          <div className={css.notice} data-tone="good" role="status"><CheckCircle2 aria-hidden /><div>
+            <h3>Reservation requested</h3>
+            <p>The landlord confirms within 24 hours. After signing, you pay the first month and any service fee through NoLSAF. Nothing is charged yet.</p>
+            <button type="button" className={css.textlink} onClick={() => router.push(`/account/bookings/long-stays/${encodeURIComponent(done.ref)}`)}>Open my reservation</button>
+          </div></div>
         ) : done?.kind === "asked" ? (
-          <div className="rounded-md border border-solid border-emerald-200 bg-emerald-50/60 p-3 text-[13px] text-emerald-900">
-            <p className="m-0 flex items-center gap-2 font-semibold"><CheckCircle2 className="h-4 w-4" />Sent to NoLSAF</p>
-            <p className="m-0 mt-1 text-emerald-800">{mode === "visit" ? "NoLSAF arranges the visit and a Sales Partner goes with you." : "NoLSAF answers, asking the landlord where needed."} You will get a notice in Long stays.</p>
-          </div>
-        ) : !longStay.open ? (
-          longStay.inspected ? (
-            <div className="rounded-md border border-solid border-slate-200 bg-slate-50 px-3 py-2.5">
-              <p className="m-0 flex items-center gap-2 text-[13px] font-semibold text-slate-900"><Lock className="size-3.5 text-slate-500" aria-hidden />Reservations are paused for now</p>
-              <p className="m-0 mt-1 text-xs leading-5 text-slate-600">This home passed NoLSAF&apos;s inspection. Ask NoLSAF when it opens again.</p>
-            </div>
+          <div className={css.notice} data-tone="good" role="status"><CheckCircle2 aria-hidden /><div>
+            <h3>Sent to NoLSAF</h3>
+            <p>{mode === "visit" ? "NoLSAF arranges the visit and a Sales Partner goes with you." : "NoLSAF answers, asking the landlord where needed."} You will get a notice in Long stays.</p>
+          </div></div>
+        ) : uninspected || (!longStay.open && !reserved) ? (
+          !uninspected ? (
+            <div className={css.notice}><Lock aria-hidden /><div><h3>Booking is paused for now</h3><p>This home passed our inspection. Ask NoLSAF when it opens again.</p></div></div>
           ) : (
-            /* Before the visit: show where the home is in NoLSAF's check, step by step */
-            <div className="overflow-hidden rounded-md border border-solid border-amber-200">
-              <div className="flex items-center gap-2 bg-amber-50 px-3 py-2">
-                <BadgeCheck className="size-4 shrink-0 text-amber-700" aria-hidden />
-                <p className="m-0 text-[13px] font-semibold text-amber-950">Waiting for NoLSAF&apos;s inspection</p>
-              </div>
-              <ol className="m-0 list-none space-y-2.5 bg-white p-3">
-                {[
-                  { label: "A Sales Partner visits the home", detail: "Checks it matches the listing, in person", state: longStay.inspectionReport?.status === "IN_REVIEW" ? "done" : "now" },
-                  { label: "NoLSAF reviews the report", detail: "Photos, location and 12 checks", state: longStay.inspectionReport?.status === "IN_REVIEW" ? "now" : "next" },
-                  { label: "Reservations open", detail: "You can reserve at the listed terms", state: "next" },
-                ].map((s, i) => (
-                  <li key={s.label} className="flex items-start gap-2.5">
-                    <span className={`mt-px grid size-5 shrink-0 place-items-center rounded-full text-[10px] font-bold ${s.state === "done" ? "bg-[#02665e] text-white" : s.state === "now" ? "border-2 border-solid border-amber-500 bg-white text-amber-700" : "bg-slate-100 text-slate-400"}`}>
-                      {s.state === "done" ? <Check className="size-3" aria-hidden /> : i + 1}
-                    </span>
-                    <span className="min-w-0">
-                      <span className={`block text-[12.5px] font-semibold ${s.state === "next" ? "text-slate-500" : "text-slate-900"}`}>{s.label}{s.state === "now" ? <span className="ml-1.5 rounded bg-amber-50 px-1 text-[10.5px] font-semibold text-amber-800">Now</span> : null}</span>
-                      <span className="block text-[11.5px] text-slate-500">{s.detail}</span>
-                    </span>
-                  </li>
-                ))}
-              </ol>
-              <p className="m-0 border-0 border-t border-solid border-slate-100 bg-slate-50 px-3 py-2 text-[11.5px] leading-4 text-slate-600">Once a partner is assigned they have 5 days to visit. Check back here for the result.</p>
-            </div>
+            <div className={css.notice} data-tone="wait"><ShieldCheck aria-hidden /><div>
+              <h3>You cannot book it yet</h3>
+              <p>{WAITING[longStay.inspectionReport?.status ?? "PENDING"]}</p>
+              <a href="#long-stay-inspection" className={css.textlink}>See the inspection</a>
+            </div></div>
           )
         ) : (
-          <div>
-            <div className="flex gap-1 rounded-md border border-solid border-slate-200 bg-slate-50 p-1" role="group" aria-label="What would you like to do?">
-              {!reserved && tab("reserve", "Reserve", CalendarCheck)}
-              {tab("ask", "Ask NoLSAF", MessageCircleQuestion)}
-              {tab("visit", "Visit", Footprints)}
-            </div>
-
-            {mode === "reserve" ? reserved ? null : (
-              <div className="mt-3 space-y-2">
-                {canReserve ? (
-                  <button type="button" aria-haspopup="dialog" disabled={busy} onClick={openReview} className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md border-0 bg-[#02665e] text-sm font-semibold text-white hover:bg-[#014e47] disabled:opacity-60 [font-family:inherit]">
-                    <CalendarCheck className="size-4" aria-hidden />Reserve
-                  </button>
-                ) : (
-                  <p className="m-0 rounded-md border border-solid border-slate-200 bg-slate-50 px-3 py-2 text-[12.5px] text-slate-600">{longStay.availableFrom && terms.length > 0 ? "Reservations can be made up to 60 days before move-in." : "There are no reservation options available yet."} Ask NoLSAF about availability.</p>
-                )}
-              </div>
+          <>
+            {reserved ? (
+              <div className={css.notice} data-tone="wait" role="status"><Lock aria-hidden /><div>
+                <h3>Another tenant reserved it</h3>
+                <p>{nextAvailable ? <>Free again from <b>{dayLabel(nextAvailable)}</b>. Ask NoLSAF to keep you in mind.</> : "Ask NoLSAF when it may open again."}</p>
+              </div></div>
+            ) : canReserve ? (
+              <>
+                <button type="button" className={css.main} aria-haspopup="dialog" disabled={busy} onClick={openReview}><CalendarCheck aria-hidden />Reserve</button>
+                <p className={css.free}>Reserving is free. You pay after you sign.</p>
+              </>
             ) : (
-              <div className="mt-3 space-y-3">
+              <div className={css.notice}><CalendarRange aria-hidden /><div><h3>No move-in dates yet</h3><p>{longStay.availableFrom && terms.length > 0 ? "You can reserve up to 60 days before you move in." : "There is nothing to reserve right now."} Ask NoLSAF about dates.</p></div></div>
+            )}
+            {/* Questions and visits only where NoLSAF takes them: the listing is open. */}
+            {longStay.open ? (
+              <div className={css.pair} role="group" aria-label="Before you reserve">
+                {choice("ask", "Ask NoLSAF", MessageCircleQuestion)}
+                {choice("visit", "Visit first", Footprints)}
+              </div>
+            ) : null}
+            {longStay.open && mode !== "reserve" ? (
+              <div className={css.form}>
                 <div>
-                  <label htmlFor="ls-ask" className="block text-[12.5px] font-semibold text-slate-700">{mode === "visit" ? "Who is coming, and anything to check" : "Your question to NoLSAF"}</label>
+                  <label htmlFor="ls-ask">{mode === "visit" ? "Who is coming, and anything to check" : "Your question to NoLSAF"}</label>
                   <textarea id="ls-ask" value={text} onChange={(event) => { setText(event.target.value); setError(""); }} maxLength={1000}
-                    placeholder={mode === "visit" ? "Two of us; we want to see the water pressure and parking" : "Is there parking? Is the road passable in the rains?"}
-                    className={`mt-1.5 block box-border min-h-20 w-full min-w-0 max-w-full resize-y rounded-sm border border-solid border-slate-300 px-3 py-2 text-sm outline-none [font-family:inherit] ${mode === "ask" ? "focus:border-sky-600" : "focus:border-[#02665e]"}`} />
+                    placeholder={mode === "visit" ? "Two of us. We want to see the water pressure and parking" : "Is there parking? Is the road passable in the rains?"} />
                 </div>
                 {mode === "visit" ? (
                   <div>
-                    <span className="block text-[12.5px] font-semibold text-slate-700">Times that suit you (up to 3, EAT)</span>
-                    <div className="mt-1.5 space-y-2">
-                      {slots.map((slot, index) => (
-                        <div key={index} className="grid grid-cols-[minmax(0,1fr)_88px_auto] items-end gap-2">
-                          <DatePickerField label={`Day ${index + 1}`} value={slot.day} min={addDays(1)} max={addDays(30)} size="sm" widthClassName="w-full"
-                            onChangeAction={(iso) => setSlots((list) => list.map((s, i) => (i === index ? { ...s, day: String(iso).slice(0, 10) } : s)))} />
-                          <select value={slot.time} aria-label={`Time ${index + 1}`} onChange={(event) => setSlots((list) => list.map((s, i) => (i === index ? { ...s, time: event.target.value } : s)))}
-                            className="h-9 rounded-sm border border-solid border-slate-300 bg-white px-2 text-sm">
-                            {TIMES.map((t) => <option key={t} value={t}>{t}</option>)}
-                          </select>
-                          {slots.length > 1 ? (
-                            <button type="button" aria-label="Remove this time" onClick={() => setSlots((list) => list.filter((_, i) => i !== index))} className="grid h-9 w-9 cursor-pointer place-items-center rounded-sm border border-solid border-slate-200 bg-white text-slate-500 hover:bg-slate-50"><X className="h-4 w-4" /></button>
-                          ) : <span className="w-9" />}
-                        </div>
-                      ))}
-                    </div>
-                    {slots.length < 3 ? (
-                      <button type="button" onClick={() => setSlots((list) => [...list, { day: "", time: "10:00" }])} className="mt-1.5 inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-[12.5px] font-semibold text-[#02665e] hover:underline [font-family:inherit]">
-                        <Plus className="h-3.5 w-3.5" /> Add another time
-                      </button>
-                    ) : null}
+                    <span className={css.label}>Times that suit you (up to 3, EAT)</span>
+                    {slots.map((slot, index) => (
+                      <div key={index} className={css.slot}>
+                        <DatePickerField label={`Day ${index + 1}`} value={slot.day} min={addDays(1)} max={addDays(30)} size="sm" widthClassName="w-full"
+                          onChangeAction={(iso) => setSlots((list) => list.map((s, i) => (i === index ? { ...s, day: String(iso).slice(0, 10) } : s)))} />
+                        <select value={slot.time} aria-label={`Time ${index + 1}`} onChange={(event) => setSlots((list) => list.map((s, i) => (i === index ? { ...s, time: event.target.value } : s)))}>
+                          {TIMES.map((t) => <option key={t} value={t}>{t}</option>)}
+                        </select>
+                        {slots.length > 1 ? <button type="button" aria-label="Remove this time" onClick={() => setSlots((list) => list.filter((_, i) => i !== index))}><X aria-hidden /></button> : null}
+                      </div>
+                    ))}
+                    {slots.length < 3 ? <button type="button" className={css.textlink} onClick={() => setSlots((list) => [...list, { day: "", time: "10:00" }])}>Add another time</button> : null}
                   </div>
                 ) : null}
-                {error ? <p className="m-0 text-[13px] text-red-700">{error}</p> : null}
-                <button type="button" disabled={busy} onClick={ask} className={`flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-sm border border-solid text-sm font-semibold disabled:opacity-60 [font-family:inherit] ${mode === "ask" ? "border-sky-800 bg-sky-800 text-white hover:border-sky-900 hover:bg-sky-900" : "border-[#02665e] bg-white text-[#02665e] hover:bg-[#02665e]/5"}`}>
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : mode === "visit" ? <Footprints className="h-4 w-4" /> : <MessageCircleQuestion className="h-4 w-4" />}
+                {error ? <p className={css.bad} role="alert">{error}</p> : null}
+                <button type="button" className={css.send} disabled={busy} onClick={ask}>
+                  {busy ? <Loader2 className="animate-spin" aria-hidden /> : mode === "visit" ? <Footprints aria-hidden /> : <MessageCircleQuestion aria-hidden />}
                   {mode === "visit" ? "Ask for a visit" : "Send to NoLSAF"}
                 </button>
               </div>
-            )}
-          </div>
-        )}
-
-        {canReserve && mode === "reserve" && !done ? (
-          <p className="m-0 flex items-start gap-1.5 text-xs leading-5 text-slate-600">
-            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#02665e]" aria-hidden />
-            Reserving is free. Pay the landlord on move-in day once you have the keys.
-          </p>
-        ) : null}
-      </div>
-
-      <div className="space-y-4 border-0 border-t border-solid border-slate-200 px-4 py-4 sm:px-5">
-        <section aria-label="Utilities and bills">
-          <h3 className="m-0 text-[15px] font-semibold tracking-tight text-slate-950">Utilities and bills</h3>
-          {included.length ? (
-            <div className="mt-2.5 flex items-start gap-2">
-              <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#02665e]" aria-hidden />
-              <div className="min-w-0">
-                <p className="m-0 text-xs font-semibold text-[#02665e]">Included in rent</p>
-                <p className="m-0 mt-0.5 text-[13px] leading-5 text-slate-700">{included.join(", ")}</p>
-              </div>
-            </div>
-          ) : <p className="m-0 mt-1 text-xs text-slate-600">No utilities included</p>}
-          {tenantBills.length ? (
-            <div className="mt-3 border-0 border-t border-solid border-slate-100 pt-2.5">
-              <p className="m-0 text-xs font-semibold text-slate-600">Paid separately</p>
-              <dl className="m-0 mt-1 divide-y divide-slate-100 text-[13px]">
-                {tenantBills.map(({ key, label, estimate }) => (
-                  <div key={key} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5">
-                    <dt className="text-slate-700">{label}</dt>
-                    <dd className="m-0 font-semibold tabular-nums text-slate-900">{estimate ? <><span className="mr-1 text-xs font-normal text-slate-600">Est.</span>{estimate}<span className="ml-1 text-xs font-normal text-slate-600">/ mo</span></> : "Cost varies"}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          ) : null}
-        </section>
-        <section aria-label="Living rules" className="border-0 border-t border-solid border-slate-200 pt-3">
-          <h3 className="m-0 text-[15px] font-semibold tracking-tight text-slate-950">Living rules</h3>
-          <ul className="m-0 mt-2 flex list-none flex-wrap gap-x-3 gap-y-2 p-0 text-xs text-slate-700">
-            <li className="inline-flex items-center gap-1.5"><Timer className="h-4 w-4 shrink-0 text-slate-500" aria-hidden />{longStay.noticePeriodDays} days’ notice</li>
-            {longStay.residencyRules ? (
-              <>
-                <li className="inline-flex items-center gap-1.5"><UsersRound className="h-4 w-4 shrink-0 text-slate-500" aria-hidden />Up to {longStay.residencyRules.maxOccupants} {longStay.residencyRules.maxOccupants === 1 ? "occupant" : "occupants"}</li>
-                <li className="inline-flex items-center gap-1.5"><PawPrint className="h-4 w-4 shrink-0 text-slate-500" aria-hidden />{longStay.residencyRules.petsAllowed ? "Pets allowed" : "No pets"}</li>
-              </>
             ) : null}
-          </ul>
-        </section>
+          </>
+        )}
       </div>
+
+      <section aria-label="Bills" className={css.bills}>
+        <h3>Your monthly bills</h3>
+        {included.length ? <><p className={css.sub} data-in>Already in the rent</p><ul className={css.inside}>{included.map(({ label, Icon }) => <li key={label}><i aria-hidden><Icon /></i>{label}</li>)}</ul></> : null}
+        {tenantBills.length ? (
+          <>
+            <p className={css.sub} data-own>You pay these yourself</p>
+            <ul className={css.own}>{tenantBills.map(({ key, label, Icon, estimate }) => <li key={key}><i aria-hidden><Icon /></i><span>{label}</span>{estimate ? <b>about {money(estimate, longStay.currency)}</b> : "Cost varies"}</li>)}</ul>
+            {realMonth ? <p className={css.real}><span>{knownBills.length === tenantBills.length ? "Rent and bills, about" : "Rent and the bills we know, about"}</span><strong>{money(realMonth, longStay.currency)}</strong></p> : null}
+          </>
+        ) : null}
+        {!included.length && !tenantBills.length ? <p className={css.sub}>Ask NoLSAF which bills you pay.</p> : null}
+      </section>
+      <section aria-label="Living rules" className={css.rules}>
+        <ul className={css.facts}>
+          <li><CalendarRange aria-hidden />{stayLength}</li>
+          <li><Armchair aria-hidden />{FURNISHED[longStay.furnished]}</li>
+          {people ? <li><UsersRound aria-hidden />{people === 1 ? "1 person" : `Up to ${people} people`}</li> : null}
+          {longStay.residencyRules ? <li><PawPrint aria-hidden />{longStay.residencyRules.petsAllowed ? "Pets allowed" : "No pets"}</li> : null}
+          <li><Timer aria-hidden />{longStay.noticePeriodDays} days’ notice</li>
+        </ul>
+      </section>
       {!reserved && <dialog ref={review} aria-labelledby={`${reviewId}-title`} aria-describedby={`${reviewId}-next`}
         onClose={() => { setReviewOpen(false); setError(""); }}
         onCancel={(event) => { if (submittingReservation.current) event.preventDefault(); }}
@@ -466,10 +360,10 @@ export default function LongStayRequestCard({ propertySlug, propertyTitle, longS
                     {moveIn && !validMoveIn && <p role="alert" className="m-0 mt-1 text-xs text-rose-800">Choose a date within the available range.</p>}
                   </div>
                 </div>
-                <section aria-label="Payment breakdown" className="min-w-0">
+                <section aria-label="Payment breakdown" className="min-w-0 overflow-hidden rounded-lg border border-solid border-[#c6ddd5]">
                   {quote ? (
-                    <PaymentPlan price={quote} months={term} currency={quote.currency} listedRent={quote.listedRent}
-                      depositMonths={longStay.securityDepositMonths} discount={quote.discountPercent} />
+                    <LeasePayments price={quote} months={term} currency={quote.currency} listedRent={quote.listedRent}
+                      depositMonths={longStay.securityDepositMonths} customDepositAmount={longStay.securityDepositAmount} discount={quote.discountPercent} />
                   ) : matchingPricing ? (
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
                       <p role="status" className="m-0">The payment breakdown is temporarily unavailable.</p>
@@ -494,61 +388,5 @@ export default function LongStayRequestCard({ propertySlug, propertyTitle, longS
           </div>
       </dialog>}
     </section>
-  );
-}
-
-function PaymentPlan({ price, months, currency, listedRent, depositMonths, discount }: {
-  price: LeasePrice; months: number; currency: string; listedRent: number; depositMonths: number; discount?: number;
-}) {
-  const plan = leaseSummary(price, currency, listedRent, months, depositMonths);
-  const format = (v: number) => money(v, currency);
-  const steps = [
-    { title: "NoLSAF · After signing", total: price.bookingAmount,
-      lines: [["First month", format(price.monthlyRent)], ["Service fee", format(price.tenantFee)]] },
-    { title: "Landlord · On move-in", total: plan.atMoveIn,
-      lines: [
-        ...(price.balanceDue ? [["Remaining prepaid rent", format(price.balanceDue)]] : []),
-        ["Security deposit", plan.deposit ? format(plan.deposit) : "None"],
-      ] },
-  ];
-  return (
-    <div className="overflow-hidden rounded-xl border border-solid border-[#d6e7e3] bg-white text-xs tabular-nums">
-      <div className="bg-[#f3faf8] px-3 py-2.5">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 font-semibold text-slate-900">
-          <span>{months}-month rent</span><strong className="text-sm">{format(plan.termRent)}</strong>
-        </div>
-        {plan.saved > 0 && <p className="m-0 mt-0.5 font-medium text-[#02665e]">You save {format(plan.saved)}{discount ? " (" + discount + "%)" : ""}</p>}
-      </div>
-      <ol className="m-0 list-none px-3 py-3">
-        {steps.map(({ title, total, lines }, i) => (
-          <li key={title} className={i === 0 ? "relative pb-3 pl-7" : "relative pl-7"}>
-            {i === 0 && <span aria-hidden className="absolute -bottom-1 left-[9px] top-4 w-0.5 bg-[#adddd2]" />}
-            <span aria-hidden className="absolute left-0 top-0 grid size-5 place-items-center rounded-full bg-[#02665e] text-[11px] font-bold text-white">{i + 1}</span>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2 font-semibold leading-5 text-slate-900">
-              <span>{title}</span><strong className="text-[13px]">{total ? format(total) : "Nothing due"}</strong>
-            </div>
-            <dl className="m-0 mt-1 space-y-1">
-              {lines.map(([label, value]) => <Row key={label} label={label} value={value} />)}
-            </dl>
-            {i === 1 && total > 0 && <p className="m-0 mt-1 text-[11px] text-slate-600">Pay after viewing the home.</p>}
-          </li>
-        ))}
-      </ol>
-      <div className="border-0 border-t border-solid border-[#d6e7e3] bg-[#f3faf8] px-3 py-2.5">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 font-semibold text-[#014f48]">
-          <span>Total by move-in</span><strong className="text-[15px]">{format(plan.throughMoveIn)}</strong>
-        </div>
-        {plan.laterRent > 0 && <p className="m-0 mt-1 leading-4 text-slate-600">{price.upfrontMonths} {price.upfrontMonths === 1 ? "month" : "months"} of rent included. {format(plan.laterRent)} rent due later.</p>}
-      </div>
-    </div>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3">
-      <dt className="text-slate-500">{label}</dt>
-      <dd className="m-0 text-right font-medium tabular-nums text-slate-800">{value}</dd>
-    </div>
   );
 }

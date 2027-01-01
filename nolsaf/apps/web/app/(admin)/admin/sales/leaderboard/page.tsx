@@ -6,9 +6,13 @@
  * frozen when the month closed.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, Loader2, Lock, RefreshCw, Trophy, Users } from "lucide-react";
+import { Award, ChevronLeft, ChevronRight, Download, Medal, Trophy } from "lucide-react";
 import apiClient from "@/lib/apiClient";
 import LeaderboardExclusionDialog from "@/components/admin/sales/LeaderboardExclusionDialog";
+import { StepLine } from "@/components/account-security/parts";
+import SalesCard, { Note, SalesLead, Waiting } from "@/components/admin/sales/SalesCard";
+import css from "@/components/admin/sales/sales-card.module.css";
+import pay from "@/components/owner-payouts/owner-payouts.module.css";
 import { plainCell } from "@/lib/csvText";
 
 type Breakdown = { confirmed: number; live: number; visits: number; flaggedVisits: number; revenuePoints: number; denials: number; reversalPoints: number };
@@ -122,137 +126,71 @@ export default function AdminSalesLeaderboardPage() {
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   };
 
+  const people = board?.entries ?? [], top = people.filter((e) => !e.excluded && e.rank !== null && e.points > 0).sort((x, y) => x.rank! - y.rank!).slice(0, 3);
+  const icons = [Trophy, Medal, Award], places = ["1st", "2nd", "3rd"];
+
   return (
-    <div className="w-full min-w-0 space-y-5">
-      <header className="rounded-lg border border-solid border-[#12342f] bg-[#0b2420] px-5 py-4 text-white">
-        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <div className="min-w-0">
-            <p className="m-0 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-300/80">
-              Sales
-              <span className="inline-flex items-center gap-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-medium normal-case tracking-normal text-white/70"><Lock className="h-3 w-3" /> Admin only</span>
-            </p>
-            <h1 className="m-0 mt-1 text-xl font-bold tracking-tight text-white">Leaderboard</h1>
-            <p className="m-0 mt-0.5 text-[13px] text-white/60">Verified results only. Partners see first names and points; you see everything.</p>
-          </div>
+    <div className="w-full min-w-0">
+      <SalesCard title="Leaderboard" says="Verified results only. Partners see first names and points; you see everything." onRefresh={() => void load()} loading={loading}>
+        <Note text={error} bad />
+        <SalesLead label={month === current ? "Live now" : board?.closed ? "Final result" : "Not closed yet"} big={monthName(month)} says={top.length ? `${top[0].name} leads with ${top[0].points.toLocaleString("en-US")} points.` : loading ? "Counting the points." : "No points yet."}>
+          <button type="button" className={pay.ghost} onClick={() => setMonth(shift(month, -1))} disabled={month === months[months.length - 1]} aria-label="Previous month"><ChevronLeft aria-hidden /></button>
+          <button type="button" className={pay.ghost} onClick={() => setMonth(shift(month, 1))} disabled={month === current} aria-label="Next month"><ChevronRight aria-hidden /></button>
+          <button type="button" className={pay.ghost} onClick={exportCsv} disabled={!people.length}><Download aria-hidden />Export CSV</button>
+        </SalesLead>
+        {top.length ? <StepLine label="The top three" steps={top.map((e, i) => ({ Icon: icons[i], name: e.name, text: `${places[e.rank! - 1] ?? `${e.rank}th`}, ${e.points.toLocaleString("en-US")} points`, strong: i === 0 }))} /> : null}
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Month stepper: one control instead of a dropdown */}
-            <div className="inline-flex h-9 items-stretch overflow-hidden rounded-md border border-solid border-white/15 bg-white/[0.04]">
-              <button type="button" onClick={() => setMonth(shift(month, -1))} disabled={month === months[months.length - 1]} className="grid w-8 place-items-center border-0 bg-transparent text-white/70 [font-family:inherit] hover:bg-white/10 hover:text-white disabled:opacity-30" aria-label="Previous month">
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <span className="flex min-w-[150px] items-center justify-center gap-1.5 border-0 border-x border-solid border-white/10 px-3 text-xs font-semibold text-white">
-                {monthName(month)}
-                {month === current && <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Live</span>}
-              </span>
-              <button type="button" onClick={() => setMonth(shift(month, 1))} disabled={month === current} className="grid w-8 place-items-center border-0 bg-transparent text-white/70 [font-family:inherit] hover:bg-white/10 hover:text-white disabled:opacity-30" aria-label="Next month">
-                <ChevronRight className="h-4 w-4" />
-              </button>
+        {month === current && teams.length ? (
+          <section className={pay.part} aria-label="Teams">
+            <div className={css.bar}><h2>Teams</h2></div>
+            <div className={css.scroll} data-sheet>
+              <table>
+                <thead><tr><th>Team</th><th>Lead</th><th data-num>Members</th><th>Won</th><th data-num>Points</th></tr></thead>
+                <tbody>
+                  {teams.map((t) => (
+                    <tr key={t.id}>
+                      <td data-wide><div className={css.name}><i aria-hidden>{t.rank}</i><b>{t.name}</b></div></td>
+                      <td data-name="Lead">{t.lead.name}</td>
+                      <td data-num data-name="Members">{t.members.length}</td>
+                      <td data-name="Won">{t.topTeam ? <span className={css.tag}><Trophy aria-hidden />Top team, {shortMonth(t.topTeam.month)}</span> : "Not yet"}</td>
+                      <td data-num data-name="Points"><b>{t.points.toLocaleString("en-US")}</b></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
+          </section>
+        ) : null}
 
-            <div className="inline-flex h-9 items-stretch overflow-hidden rounded-md border border-solid border-white/15 bg-white/[0.04]">
-              <button type="button" onClick={exportCsv} disabled={!board?.entries.length} className="inline-flex items-center gap-1.5 border-0 bg-transparent px-3 text-xs font-semibold text-white/85 [font-family:inherit] hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:text-white/35 disabled:hover:bg-transparent">
-                <Download className="h-3.5 w-3.5" /> Export CSV
-              </button>
-              <button type="button" onClick={() => void load()} disabled={loading} className="grid w-9 place-items-center border-0 border-l border-solid border-white/10 bg-transparent text-white/80 [font-family:inherit] hover:bg-white/10 hover:text-white" aria-label="Refresh" title="Refresh">
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              </button>
+        <section className={pay.part} aria-label="Partners">
+          <div className={css.bar}><h2>Partners</h2>{people.length ? <span>{people.length}</span> : null}</div>
+          {loading && !board ? <Waiting label="Loading the leaderboard" /> : !people.length ? <p className={pay.none}>No results for this month.</p> : (
+            <div className={css.scroll} data-sheet>
+              <table>
+                <thead><tr><th>Partner</th><th data-num>Confirmed</th><th data-num>Live</th><th data-num>Visits</th><th data-num>From revenue</th><th data-num>Taken away</th><th>Badges</th><th data-num>Points</th><th><span className="sr-only">Exclude</span></th></tr></thead>
+                <tbody>
+                  {people.map((e) => {
+                    const b = e.breakdown, lost = b ? [b.denials ? `${b.denials} denied` : "", b.reversalPoints ? `${b.reversalPoints} points` : ""].filter(Boolean).join(", ") : "";
+                    return (
+                      <tr key={e.partnerId} data-off={e.excluded || undefined}>
+                        <td data-wide><div className={css.name}><i data-off={e.excluded || undefined} aria-hidden>{e.excluded ? "-" : e.rank}</i><div><b>{e.name}</b><small>{e.agentCode} · {e.region || "No region"}{e.target ? ` · target ${e.target}` : ""}</small>{e.excluded && e.excludedReason ? <small data-bad>Excluded: {e.excludedReason}</small> : null}</div></div></td>
+                        <td data-num data-name="Confirmed">{b?.confirmed ?? "-"}</td>
+                        <td data-num data-name="Live">{b?.live ?? "-"}</td>
+                        <td data-num data-name="Visits">{b?.visits ?? "-"}{b?.flaggedVisits ? <small data-bad>{b.flaggedVisits} flagged</small> : null}</td>
+                        <td data-num data-name="From revenue">{b?.revenuePoints ?? "-"}</td>
+                        <td data-num data-name="Taken away" data-bad={Boolean(lost) || undefined}>{lost || (b ? 0 : "-")}</td>
+                        <td data-name="Badges">{(e.badges || []).length ? e.badges.map((badge) => <span key={badge} className={css.tag}>{BADGE_TEXT[badge] ?? badge}</span>) : "None"}</td>
+                        <td data-num data-name="Points"><b>{e.points.toLocaleString("en-US")}</b></td>
+                        <td data-num>{board?.live ? <button type="button" className={pay.plain} style={{ padding: 0, color: e.excluded ? "#02665e" : "#8a4526" }} onClick={() => toggleExclusion(e)} disabled={busy === e.partnerId}>{e.excluded ? "Restore" : "Exclude"}</button> : null}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          </div>
-        </div>
-      </header>
-
-      {error && <p className="m-0 rounded-md border border-solid border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
-
-      {month === current && teams.length > 0 && (
-        <section className="rounded-lg border border-solid border-neutral-200 bg-white p-4">
-          <h2 className="m-0 flex items-center gap-1.5 text-sm font-bold text-neutral-900"><Users className="h-4 w-4" /> Teams this month</h2>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {teams.map((t) => (
-              <div key={t.id} className={`flex items-center justify-between rounded-md border border-solid px-3 py-2.5 ${t.topTeam ? "border-[#f5c451] bg-[#fffbeb]" : "border-neutral-100"}`}>
-                <div className="min-w-0">
-                  <p className="m-0 truncate text-sm font-semibold text-neutral-900">{t.rank}. {t.name}</p>
-                  <p className="m-0 text-xs text-neutral-500">Lead {t.lead.name} · {t.members.length} {t.members.length === 1 ? "member" : "members"}</p>
-                  {t.topTeam ? (
-                    <span className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-[#f5c451] px-1.5 py-0.5 text-[11px] font-bold text-[#4a3205]">
-                      <Trophy className="h-3 w-3" aria-hidden /> Top team · {shortMonth(t.topTeam.month)}
-                    </span>
-                  ) : null}
-                </div>
-                <p className="m-0 text-sm font-bold tabular-nums text-neutral-900">{t.points.toLocaleString("en-US")}</p>
-              </div>
-            ))}
-          </div>
+          )}
         </section>
-      )}
-
-      <section className="overflow-hidden rounded-lg border border-solid border-neutral-200 bg-white">
-        <div className="flex items-center justify-between border-0 border-b border-solid border-neutral-100 px-4 py-3">
-          <h2 className="m-0 flex items-center gap-1.5 text-sm font-bold text-neutral-900"><Trophy className="h-4 w-4" /> {board ? monthName(board.month) : ""}</h2>
-          <span className="text-xs text-neutral-500">{board ? (board.live ? "Live, updates every minute" : board.closed ? "Final result" : "Not closed yet") : ""}</span>
-        </div>
-        {loading && !board ? (
-          <div className="flex items-center gap-2 p-5 text-sm text-neutral-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading</div>
-        ) : !board?.entries.length ? (
-          <p className="m-0 p-5 text-sm text-neutral-500">No results for this month.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[880px] border-collapse text-left text-xs">
-              <thead className="bg-neutral-50 text-[10px] font-bold uppercase tracking-wide text-neutral-500">
-                <tr>
-                  <th className="px-3 py-2.5">Rank</th>
-                  <th className="px-3 py-2.5">Representative</th>
-                  <th className="px-3 py-2.5 text-right">Points</th>
-                  <th className="px-3 py-2.5 text-right">Confirmed</th>
-                  <th className="px-3 py-2.5 text-right">Live</th>
-                  <th className="px-3 py-2.5 text-right">Visits</th>
-                  <th className="px-3 py-2.5 text-right">Revenue pts</th>
-                  <th className="px-3 py-2.5 text-right">Penalties</th>
-                  <th className="px-3 py-2.5">Badges</th>
-                  <th className="px-3 py-2.5" />
-                </tr>
-              </thead>
-              <tbody>
-                {board.entries.map((e) => (
-                  <tr key={e.partnerId} className={`border-0 border-t border-solid border-neutral-100 ${e.excluded ? "bg-neutral-50 text-neutral-400" : ""}`}>
-                    <td className="px-3 py-2.5 font-bold text-neutral-900">{e.excluded ? "–" : e.rank}</td>
-                    <td className="px-3 py-2.5">
-                      <p className="m-0 font-semibold text-neutral-900">{e.name}</p>
-                      <p className="m-0 text-neutral-500"><span className="font-mono">{e.agentCode}</span> · {e.region || "No region"}{e.target ? ` · target ${e.target}` : ""}</p>
-                      {e.excluded && e.excludedReason && <p className="m-0 text-rose-700">Excluded: {e.excludedReason}</p>}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-bold tabular-nums text-neutral-900">{e.points.toLocaleString("en-US")}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{e.breakdown?.confirmed ?? "–"}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{e.breakdown?.live ?? "–"}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">
-                      {e.breakdown?.visits ?? "–"}
-                      {e.breakdown?.flaggedVisits ? <span className="ml-1 text-amber-700">+{e.breakdown.flaggedVisits} flagged</span> : null}
-                    </td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">{e.breakdown?.revenuePoints ?? "–"}</td>
-                    <td className="px-3 py-2.5 text-right tabular-nums">
-                      {e.breakdown && (e.breakdown.denials || e.breakdown.reversalPoints)
-                        ? <span className="text-rose-700">{e.breakdown.denials ? `${e.breakdown.denials} denial${e.breakdown.denials === 1 ? "" : "s"}` : ""}{e.breakdown.denials && e.breakdown.reversalPoints ? ", " : ""}{e.breakdown.reversalPoints ? `−${e.breakdown.reversalPoints}` : ""}</span>
-                        : "–"}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="flex flex-wrap gap-1">
-                        {(e.badges || []).map((b) => <span key={b} className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800">{BADGE_TEXT[b] ?? b}</span>)}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5 text-right">
-                      {board.live && (
-                        <button type="button" onClick={() => toggleExclusion(e)} disabled={busy === e.partnerId} className={`h-7 rounded-md border border-solid px-2 text-[11px] font-semibold [font-family:inherit] disabled:opacity-50 ${e.excluded ? "border-neutral-200 bg-white text-neutral-700" : "border-rose-200 bg-white text-rose-700"}`}>
-                          {e.excluded ? "Restore" : "Exclude"}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      </SalesCard>
       {asking ? (
         <LeaderboardExclusionDialog
           target={asking}

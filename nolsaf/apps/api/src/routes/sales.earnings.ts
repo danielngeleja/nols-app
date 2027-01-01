@@ -45,6 +45,7 @@ function sourceLabel(sourceKey: string, type: string) {
   if (key.startsWith("LONG_STAY_INSPECTION:")) return "Long-stay home inspection";
   if (key.startsWith("TENANCY:")) return "Long-stay tenancy share";
   if (key.startsWith("REGION_OVERRIDE:")) return "Regional lead override";
+  if (key.startsWith("EVENT_HOST:")) return "First stay hosted for an event";
   if (key.startsWith("BONUS:")) return "Performance bonus";
   if (key.startsWith("ADJUSTMENT:REVERSAL-")) return "Reversal of an earlier earning";
   if (key.startsWith("ADJUSTMENT:")) return "Adjustment by NoLSAF";
@@ -203,6 +204,7 @@ router.get("/earnings/summary", asyncHandler(async (req: SalesAuthedRequest, res
       LONG_STAY_INSPECTION: 0,
       LONG_STAY_TENANCY: 0,
       REGIONAL_OVERRIDE: 0,
+      EVENT_HOST_BONUS: 0,
       PERFORMANCE_BONUS: 0,
       MANUAL_ADJUSTMENT: 0,
     } as Record<string, number>,

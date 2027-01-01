@@ -11,6 +11,7 @@ import {
   MapPin,
 } from "lucide-react";
 import LogoSpinner from "@/components/LogoSpinner";
+import { entryWord, type EventOnBill } from "@/lib/eventEntry";
 
 type ReceiptData = {
   invoiceId: number;
@@ -42,6 +43,8 @@ type ReceiptData = {
     primaryImage: string | null;
   };
   receiptQrPng: string | null;
+  event?: EventOnBill | null;
+  lines: { stay: number; transport: number };
 };
 
 export default function ReceiptPage() {
@@ -143,6 +146,8 @@ export default function ReceiptPage() {
         booking: data.booking,
         property: data.property,
         receiptQrPng: data.receiptQrPng || null,
+        event: data.event ?? null,
+        lines: { stay: Number(data.priceBreakdown?.accommodationSubtotal ?? 0), transport: Number(data.priceBreakdown?.transportFare ?? 0) },
       });
     } catch (err: any) {
       setError(err?.message || "Failed to load receipt");
@@ -237,6 +242,14 @@ export default function ReceiptPage() {
                     {receipt.totalAmount.toLocaleString()} {receipt.currency}
                   </span>
                 </div>
+                {receipt.event && receipt.event.amount > 0 && (
+                  <div className="space-y-1.5 border-0 border-l-2 border-solid border-slate-200 pl-3 text-sm">
+                    <div className="flex justify-between"><span className="text-slate-600">Stay</span><span className="text-slate-900">{receipt.lines.stay.toLocaleString()} {receipt.currency}</span></div>
+                    <div className="flex justify-between gap-3"><span className="text-slate-600">{entryWord(receipt.event.entries)}, {receipt.event.title}</span><span className="flex-none text-slate-900">{receipt.event.amount.toLocaleString()} {receipt.currency}</span></div>
+                    {receipt.lines.transport > 0 && <div className="flex justify-between"><span className="text-slate-600">Transport</span><span className="text-slate-900">{receipt.lines.transport.toLocaleString()} {receipt.currency}</span></div>}
+                    {receipt.event.tickets && <Link href={receipt.event.tickets} className="inline-block font-semibold text-[#02665e] print:hidden">Open the tickets</Link>}
+                  </div>
+                )}
                 {receipt.paymentMethod && (
                   <div className="flex justify-between">
                     <span className="text-slate-600">Payment Method</span>

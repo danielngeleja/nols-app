@@ -59,7 +59,7 @@ const CURRENCY_ROWS = [
   {
     flag: "💳",
     label: "International card transactions",
-    sub: "Visa, Mastercard, PayPal, Stripe",
+    sub: "Visa, Mastercard",
     note: "Your bank applies its own exchange rate",
   },
   {
@@ -277,7 +277,7 @@ export default function HelpPricingPage() {
                   { label: "Post-arrival fees", detail: "Cleaning charges, room upgrades, or extra services requested directly from the owner after check-in." },
                   { label: "Off-platform payments", detail: "Any money exchanged outside the NoLSAF platform. Only payments processed through NoLSAF are covered." },
                   { label: "Bank conversion fees", detail: "Charges your bank or card provider applies when converting foreign currency at their rate." },
-                  { label: "Third-party transaction fees", detail: "Processing fees charged by payment providers (PayPal, Stripe, etc.) beyond the amount shown at checkout." },
+                  { label: "Third-party transaction fees", detail: "Processing fees charged by your mobile network, bank or card provider beyond the amount shown at checkout." },
                 ].map(({ label, detail }) => (
                   <div key={label} className="flex items-start gap-3">
                     <XCircle className="h-4 w-4 text-red-400 flex-shrink-0 mt-0.5" />

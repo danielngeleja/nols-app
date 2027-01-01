@@ -12,7 +12,7 @@
  * chat must not keep it open.
  */
 import { prisma } from "@nolsaf/prisma";
-import { AGENT_ACTIVE_AUTO_RESOLVE_MS, CONVERSATION_STATUS } from "../lib/twiga/handoff.js";
+import { AGENT_ACTIVE_AUTO_RESOLVE_MS, CONVERSATION_STATUS, HANDOFF_REASON } from "../lib/twiga/handoff.js";
 
 /** Milliseconds: 15 minutes */
 const DEFAULT_INTERVAL_MS = 15 * 60 * 1000;
@@ -30,6 +30,8 @@ export async function autoResolveQuietTwigaThreads(now = new Date()): Promise<nu
     where: {
       status: CONVERSATION_STATUS.AGENT_ACTIVE,
       NOT: { sessionId: { startsWith: "partner-support:" } },
+      // A home can take days to find, so only a person ends that search.
+      OR: [{ handoffReason: null }, { handoffReason: { not: HANDOFF_REASON.HOME_REQUEST } }],
       // Guard for a thread with no messages at all: fall back to its own age.
       createdAt: { lt: cutoff },
       messages: { none: { createdAt: { gte: cutoff } } },

@@ -34,8 +34,6 @@ const LOCAL_METHODS = [
 const INTL_METHODS = [
   { name: "Visa",       color: "#1a1f71", bg: "#1a1f710f", sub: "Debit & credit" },
   { name: "Mastercard", color: "#eb001b", bg: "#eb001b0f", sub: "Debit & credit" },
-  { name: "PayPal",     color: "#003087", bg: "#0030870f", sub: "Wallet & linked cards" },
-  { name: "Stripe",     color: "#635bff", bg: "#635bff0f", sub: "Global card processing" },
 ];
 
 const PAYMENT_FLOW = [
@@ -86,7 +84,7 @@ export default function HelpPaymentsPage() {
                   NoLSAF works with trusted payment partners to support local mobile money and international card payments — including tap-to-pay. Your money is handled securely by our payment providers, never directly by NoLSAF.
                 </p>
                 <div className="mt-6 flex flex-wrap gap-2.5">
-                  {["M-Pesa", "Airtel Money", "Visa", "Mastercard", "PayPal"].map((m) => (
+                  {["M-Pesa", "Airtel Money", "CRDB Bank", "NMB Bank", "Visa", "Mastercard"].map((m) => (
                     <span key={m} className="inline-flex items-center rounded-full bg-white/10 border border-white/15 px-3 py-1.5 text-xs font-semibold text-white/80">{m}</span>
                   ))}
                   <span className="inline-flex items-center rounded-full bg-[#02b4f5]/20 border border-[#02b4f5]/30 px-3 py-1.5 text-xs font-semibold text-[#02b4f5]">+ more</span>
@@ -202,10 +200,10 @@ export default function HelpPaymentsPage() {
                 </div>
                 <div>
                   <h2 className="text-xl font-bold text-gray-900">International &amp; card payments</h2>
-                  <p className="text-sm text-gray-500">Guests from anywhere in the world can pay with their preferred card or digital wallet.</p>
+                  <p className="text-sm text-gray-500">Guests from anywhere in the world can pay with a Visa or Mastercard.</p>
                 </div>
               </div>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 gap-4">
                 {INTL_METHODS.map(({ name, color, bg, sub }) => (
                   <div key={name} className="group relative overflow-hidden bg-white rounded-2xl border border-slate-200 shadow-sm p-5 hover:-translate-y-1.5 hover:shadow-xl transition-all duration-300 cursor-default">
                     <div className="absolute top-0 left-0 right-0 h-[3px] rounded-t-2xl scale-x-0 group-hover:scale-x-100 transition-transform duration-300 origin-left"

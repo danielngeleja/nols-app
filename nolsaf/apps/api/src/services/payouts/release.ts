@@ -13,6 +13,8 @@
  * payment, guest alert, dispute and payout-account checks still apply.
  */
 
+import { agreedStay } from "../../lib/agreedStay.js";
+import { closeRequestsOfUsedStay } from "../stayCancellation.js";
 import { prisma } from "@nolsaf/prisma";
 import { Prisma } from "@prisma/client";
 import {
@@ -20,7 +22,7 @@ import {
   resolveOwnerPayoutAmount,
 } from "../../lib/accommodationPayout.js";
 import { confirmedCustomerPaymentForBooking, PaymentCurrencyMismatchError } from "./eligibility.js";
-import { destinationChangeAnchor, loadPayoutSafeguards } from "./riskScoring.js";
+import { accountWaitsUntil, payoutTargets, propertiesOf } from "./route.js";
 import { ensureGuestCheckInConfirmation, guestCheckInAlertAccepted } from "../../lib/checkInConfirmationSms.js";
 
 export type PayoutReleaseStatus = "LOCKED" | "HELD" | "AVAILABLE" | "WITHDRAWING" | "RELEASED" | "CANCELLED";
@@ -123,6 +125,8 @@ export async function ensureOwnerClaimDraft(bookingId: number) {
   const invoiceNumber = ownerClaimNumber(booking.id, booking.code.id, new Date());
   const commissionPercent = await getEffectiveCommissionPercent(booking.property.services);
   const ownerPayout = resolveOwnerPayoutAmount({
+    // A moved guest: the payout agreed at the move, not a share of what was first paid.
+    netPayable: (await agreedStay(booking.id))?.ownerNet,
     invoiceNumber,
     invoiceTotal: accommodationGross,
     bookingTotalAmount: booking.totalAmount,
@@ -239,6 +243,8 @@ export const USE_WITHDRAW_RESPONSE = {
  */
 export function onBookingCheckedIn(bookingId: number): void {
   void (async () => {
+    // First, so an old cancel request does not hold back a stay that went ahead.
+    await closeRequestsOfUsedStay(prisma, bookingId).catch((err) => console.error("[cancellation] could not close the request of a used stay", { bookingId, message: err?.message }));
     await ensureGuestCheckInConfirmation(bookingId);
     if (!payoutReleaseEnabled()) return;
     const release = await ensurePayoutRelease(bookingId);
@@ -392,28 +398,29 @@ export async function verifiedPayoutAccounts(ownerId: number) {
   });
 }
 
-/** Why the owner cannot be paid yet, or null when a usable destination exists. */
-async function payoutAccountProblem(ownerId: number, now: Date): Promise<{ problem: string | null; accountNumbers: string[] }> {
+/**
+ * Why this stay cannot be paid yet, or null when its account can receive it.
+ * A property hosting a sponsored event is paid into the account agreed for it
+ * (route.ts); that account has its own wait, and the owner's other one does not.
+ */
+async function payoutAccountProblem(ownerId: number, bookingId: number, now: Date): Promise<{ problem: string | null; accountNumbers: string[] }> {
   const accounts = await verifiedPayoutAccounts(ownerId);
-  const accountNumbers = accounts.map((a) => a.accountNumber);
-  const primary = accounts[0];
-  if (!primary) return { problem: "Add and verify a payout account", accountNumbers };
+  const targets = await payoutTargets(ownerId, accounts[0], now);
+  const account = targets.of((await propertiesOf([bookingId], targets)).get(bookingId));
+  const accountNumbers = [...accounts, ...[...targets.routes.values()].map((route) => route.account)].map((a) => a.accountNumber);
+  if (!account) return { problem: "Add and verify a payout account", accountNumbers };
 
-  const { recentChangeHours } = await loadPayoutSafeguards();
-  const rawChangedAt = primary.destinationChangedAt ?? primary.createdAt;
   // Only a real change from an earlier destination waits; an owner's first
   // payout account is onboarding (destinationChangeAnchor).
-  const changedAt = now.getTime() < rawChangedAt.getTime() + recentChangeHours * HOUR_MS
-    ? await destinationChangeAnchor(primary)
-    : null;
-  const unlockAt = changedAt ? changedAt.getTime() + recentChangeHours * HOUR_MS : 0;
-  if (changedAt && now.getTime() < unlockAt) {
-    return {
-      problem: `Your payout account was changed recently. For your safety it can receive payouts from ${formatEatDateTime(new Date(unlockAt))}`,
-      accountNumbers,
-    };
-  }
-  return { problem: null, accountNumbers };
+  const until = await accountWaitsUntil(account, now);
+  return {
+    problem: until
+      ? account.id === accounts[0]?.id
+        ? `Your payout account was changed recently. For your safety it can receive payouts from ${formatEatDateTime(until)}`
+        : `Your account for the event is new. For your safety it can receive payouts from ${formatEatDateTime(until)}`
+      : null,
+    accountNumbers,
+  };
 }
 
 /** "28 Nov 2026, 09:12 EAT": owner-facing times are always East Africa Time. */
@@ -460,7 +467,7 @@ export async function loadReleaseContext(
   const openCancellationStatus = statuses.find((s) => OPEN_CANCELLATION_STATUSES.includes(s)) ?? null;
   const refunded = statuses.includes("REFUNDED");
 
-  const account = await payoutAccountProblem(release.ownerId, now);
+  const account = await payoutAccountProblem(release.ownerId, release.bookingId, now);
 
   const ownerPhones = new Set(
     [phoneKey(owner?.phone), ...account.accountNumbers.map(phoneKey)].filter((v): v is string => !!v)

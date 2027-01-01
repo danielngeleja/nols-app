@@ -1,0 +1,10 @@
+/* The last stop on the line of stays: one quiet box with the map in it. */
+.end { display: flex; align-items: center; height: 40px; min-width: 0; border: 1.5px solid #8cc4b5; border-radius: 8px; background: #eef8f5; transition: border-color .2s; } .end, .end * { box-sizing: border-box; } .end:hover { border-color: #02665e; }
+.end button { display: flex; align-items: center; height: 100%; margin: 0; border: 0; background: none; font-family: inherit; white-space: nowrap; color: #063f3a; cursor: pointer; } .end button:focus-visible { outline: 2px solid #063f3a; outline-offset: 2px; border-radius: 6px; }
+.ask { flex: none; gap: 8px; padding: 0 14px 0 11px; } .ask svg { flex: none; width: 19px; height: 19px; color: #02665e; } .ask b { font-size: 14.5px; font-weight: 700; } .ask span { font-size: 13.5px; font-weight: 450; color: #40564f; } .ask:hover b { color: #02665e; }
+.end .last { display: block; flex: 0 1 auto; overflow: hidden; min-width: 0; max-width: 220px; padding: 0 14px; border-left: 1px solid #b7dacf; font-size: 13.5px; text-overflow: ellipsis; color: #02665e; } .last b { font-weight: 700; } .last:hover b { text-decoration: underline; text-underline-offset: 3px; } .end .last:disabled { cursor: progress; }
+@media (min-width: 961px) and (max-width: 1340px) { .ask span { display: none; } }
+@media (max-width: 960px) { .ask { flex: 1 0 auto; } .ask:not(:only-child) { flex-grow: 0; } .end .last { flex: 1 1 0; max-width: none; text-align: right; } }
+.last i, .ask em { font-style: normal; } .ask u { display: none; text-decoration: none; }
+/* On a phone it shares the row with the names, so it says less; the last place waits inside. */
+@media (max-width: 640px) { .end { height: 36px; } .ask { gap: 6px; padding: 0 10px 0 8px; } .ask b { font-size: 13.5px; } .ask svg { width: 17px; height: 17px; } .ask span, .ask em, .end .last { display: none; } .ask u { display: inline; } }

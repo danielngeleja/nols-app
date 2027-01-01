@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type Ref } from "react";
 import { ExternalLink, MapPin } from "lucide-react";
-import { eventDays, inWords, storyParts, type EventBasics } from "@/lib/eventStays";
+import { inWords, storyParts, type EventBasics } from "@/lib/eventStays";
 import { kindLine, kindOf } from "@/lib/eventScene";
 import EventScene from "./EventScene";
 import css from "./story.module.css";
@@ -19,8 +19,9 @@ export default function Story({ event, region, country, today, boxRef }: { event
   }, []);
   const kind = kindOf(event.name, inWords(event.story));
   const told = storyParts(event.story) ?? {
-    lead: region ? `${event.name} comes to ${region}.` : event.name,
-    rest: event.startsOn ? `${eventDays(event)}. ${kindLine[kind]}` : "The dates are still to come. This page will have them first.",
+    // The name, the place and the day already stand in the picture, so they are not said again.
+    lead: event.startsOn ? kindLine[kind] : "The dates are still to come. This page will have them first.",
+    rest: "",
   };
   return (
     <div className={css.box}><section ref={boxRef} className={css.story} data-seen={seen || undefined}>

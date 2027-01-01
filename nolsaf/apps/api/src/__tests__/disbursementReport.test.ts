@@ -6,7 +6,8 @@ vi.mock("@nolsaf/prisma", async (importOriginal) => {
   return { ...original, prisma: {} };
 });
 
-import { buildReportWhere, parseReportDate, reportFileName, toReportCsv, REPORT_CSV_COLUMNS } from "../services/payouts/report";
+import { SOURCE_LABEL } from "../services/payouts/ledger";
+import { buildReportWhere, GROUP_TO_SOURCE_TYPES, parseReportDate, reportFileName, REPORT_SOURCE_TYPES, toReportCsv, REPORT_CSV_COLUMNS } from "../services/payouts/report";
 
 function row(overrides: Record<string, any> = {}): any {
   return {
@@ -51,8 +52,14 @@ describe("disbursement report filters", () => {
       groups: ["OWNERS", "DRIVERS"],
       statuses: ["PAID"],
     });
-    expect(where.sourceType).toEqual({ in: ["OWNER_INVOICE", "DRIVER_TRIP"] });
+    expect(where.sourceType).toEqual({ in: ["OWNER_INVOICE", "OWNER_WITHDRAWAL", "DRIVER_TRIP"] });
     expect(where.status).toEqual({ in: ["PAID"] });
+  });
+
+  it("leaves no way of being paid outside the groups", () => {
+    const sources = Object.keys(SOURCE_LABEL);
+    expect([...REPORT_SOURCE_TYPES].sort()).toEqual(sources.sort());
+    expect(Object.values(GROUP_TO_SOURCE_TYPES).flat().sort()).toEqual(sources.sort());
   });
 
   it("scopes to one beneficiary through the payout account owner", () => {
@@ -196,8 +203,9 @@ describe("report CSV", () => {
       dateField: "paidAt",
       groups: ["OWNERS"],
       statuses: [],
-      from: new Date("2026-08-01T00:00:00.000Z"),
-      to: new Date("2026-08-31T00:00:00.000Z"),
+      // Exactly what the route builds from the two chosen days.
+      from: parseReportDate("2026-08-01", "start"),
+      to: parseReportDate("2026-08-31", "end"),
     });
     expect(name).toContain("NoLSAF_Disbursement_owners_2026-08-01_2026-08-31");
     expect(name.endsWith(".csv")).toBe(true);

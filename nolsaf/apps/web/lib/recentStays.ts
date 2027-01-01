@@ -40,7 +40,7 @@ export function toRecentStay(p: any, monthly = false, at: number | null = null):
   return {
     slug: p.slug,
     title: String(p.title),
-    place: tidyPlace(p.location ? [p.location] : [p.city, p.ward, p.district, p.regionName]),
+    place: tidyPlace(p.ward || p.district ? [p.ward, p.district, p.regionName] : p.location ? [p.location] : [p.city, p.regionName]),
     // Web addresses only: a photo pasted into the listing would fill the visitor's storage.
     photos: photos.filter((url) => !url.startsWith("data:")).slice(0, 2),
     price: positive(byMonth ? rent?.monthlyRent : p.basePrice),

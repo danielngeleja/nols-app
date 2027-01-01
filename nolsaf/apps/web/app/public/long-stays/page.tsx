@@ -3,6 +3,7 @@ import Link from "next/link";
 import { cache } from "react";
 import { ArrowRight, Camera, ChevronDown, DoorClosed, Hammer, House, PiggyBank, type LucideIcon } from "lucide-react";
 import { OG_IMAGE, SITE_URL } from "@/lib/seo";
+import KindLinks from "./KindLinks";
 import MoneyJourney from "./MoneyJourney";
 import MonthPlan, { type Rates } from "./MonthPlan";
 import css from "./long-stays.module.css";
@@ -61,7 +62,7 @@ export default async function LongStaysPage() {
     ["What do I need?", "To be 18 or older, one valid document and a selfie holding it. A passport from any country works, and so does a national ID from Tanzania, Kenya, Uganda, Rwanda or Burundi, or a Tanzania residence permit. We check it once."],
     ["Who visits the home?", "A NoLSAF partner visits and photographs it before anyone can reserve it, and again every 12 months."],
     ["How long can I stay?", `From ${terms[0]} to ${maxMonths} months. Some landlords ask for at least 6 or 12.`],
-    ["Is there a deposit?", "Each landlord decides: none, or one or two months of rent. You pay it to the landlord on move-in day, after you have walked through the home."],
+    ["Is there a deposit?", "Each landlord decides: none, half a month, one or two months of rent, or a fixed TZS amount. You see the amount before reserving and pay it to the landlord on move-in day, after walking through the home."],
     ["Are bills included?", "Every home says which bills are in the rent and which you pay, and whether it is furnished."],
     ["Can I leave early or stay longer?", "To leave, give the notice written in your lease, from 14 to 90 days. To stay, ask from 60 days before the lease ends."],
     ...(rates ? [["What does NoLSAF charge?", `${rates.tenantPercent}% of the rent for your lease, never more than ${ofAMonth(rates.tenantCapMonths)}. You pay it once.`] as [string, string]] : []),
@@ -80,6 +81,8 @@ export default async function LongStaysPage() {
             <Link href="/account/register?role=owner" className={css.side}>I have a home to rent</Link>
           </div>
         </MonthPlan>
+
+        <section aria-labelledby="kinds"><h2 id="kinds">Choose how much you bring</h2><KindLinks open={open} /></section>
 
         <section aria-labelledby="journey"><h2 id="journey">From choosing to the keys</h2><MoneyJourney /></section>
 

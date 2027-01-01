@@ -1,3 +1,5 @@
-"use client";
-import EventHireWorkspace from "@/components/events/EventHireWorkspace";
-export default function EventHirePage(){return <EventHireWorkspace audience="owner"/>;}
+import OwnerEventHire from "@/components/events/OwnerEventHire";
+
+export default function EventHirePage() {
+  return <OwnerEventHire />;
+}

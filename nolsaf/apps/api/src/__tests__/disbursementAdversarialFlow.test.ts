@@ -12,10 +12,15 @@ const mocks = vi.hoisted(() => ({
   payoutAccountFindUnique: vi.fn(),
   loadEligiblePayoutSource: vi.fn(),
   findTour: vi.fn(),
+  pausedOwners: vi.fn(),
+  settings: vi.fn(),
+  notifyAdmins: vi.fn(),
 }));
 
 vi.mock("@nolsaf/prisma", () => ({
   prisma: {
+    ownerPayoutControl: { findMany: mocks.pausedOwners },
+    systemSetting: { findUnique: mocks.settings },
     tourBooking: { findUnique: mocks.findTour },
     tourFinancialTransaction: { findUnique: async () => ({ booking: await mocks.findTour() }) },
     disbursement: {
@@ -40,7 +45,7 @@ vi.mock("../services/azampay/disbursement/client.js", () => ({
 vi.mock("../services/payouts/eligibility.js", () => ({
   loadEligiblePayoutSource: mocks.loadEligiblePayoutSource,
 }));
-vi.mock("../lib/notifications.js", () => ({ notifyUser: vi.fn() }));
+vi.mock("../lib/notifications.js", () => ({ notifyUser: vi.fn(), notifyAdmins: mocks.notifyAdmins }));
 vi.mock("../lib/mailer.js", () => ({ sendMail: vi.fn() }));
 vi.mock("../lib/pdfDocuments.js", () => ({ generateOwnerDisbursementPdf: vi.fn() }));
 vi.mock("../lib/bookingEmailTemplates.js", () => ({
@@ -128,6 +133,8 @@ function providerEvent(status: "success" | "failure", overrides: Record<string, 
 
 describe("disbursement state-machine attack resistance", () => {
   beforeEach(() => {
+    mocks.pausedOwners.mockReset().mockResolvedValue([]);
+    mocks.settings.mockReset().mockResolvedValue({ autoPayoutEnabled: true });
     vi.clearAllMocks();
     mocks.findTour.mockResolvedValue({ status: "COMPLETED", paymentStatus: "PAID", paidAt: new Date() });
     vi.stubEnv("AZAMPAY_DISBURSE_SOURCE_ACCOUNT", "255700000000");
@@ -140,6 +147,28 @@ describe("disbursement state-machine attack resistance", () => {
       amount: 150000,
       currency: "TZS",
     });
+  });
+
+  it("does not send a released payout once its payee is paused", async () => {
+    mocks.findDisbursement.mockResolvedValue(payout("AUTHORIZED"));
+    mocks.pausedOwners.mockResolvedValue([{ ownerId: 44 }]);
+    await expect(submitToAzamPay(77)).rejects.toThrow("paused");
+    expect(mocks.updateManyDisbursement).not.toHaveBeenCalled();
+    expect(mocks.azamPayDisburse).not.toHaveBeenCalled();
+  });
+
+  it("does not send a released automatic payout once automatic payouts are off", async () => {
+    mocks.findDisbursement.mockResolvedValue({ ...payout("AUTHORIZED"), releaseLane: "AUTO" });
+    mocks.settings.mockResolvedValue({ autoPayoutEnabled: false });
+    await expect(submitToAzamPay(77)).rejects.toThrow("switched off");
+    expect(mocks.azamPayDisburse).not.toHaveBeenCalled();
+  });
+
+  it("does not send when the pause cannot be read", async () => {
+    mocks.findDisbursement.mockResolvedValue(payout("AUTHORIZED"));
+    mocks.pausedOwners.mockRejectedValue(new Error("connection lost"));
+    await expect(submitToAzamPay(77)).rejects.toThrow("connection lost");
+    expect(mocks.azamPayDisburse).not.toHaveBeenCalled();
   });
 
   afterEach(() => vi.unstubAllEnvs());
@@ -514,6 +543,7 @@ describe("disbursement submission attack resistance", () => {
     expect(mocks.azamPayDisburse).toHaveBeenCalledOnce();
     expect(state.status).toBe("SUBMITTED");
     expect(state.securityReviewReason).toContain("outcome is unknown");
+    expect(mocks.notifyAdmins).toHaveBeenCalledWith("payout_outcome_unknown", expect.objectContaining({ disbursementId: expect.any(Number) }));
   });
 
   it("keeps the submission claimed if local persistence fails after provider acceptance", async () => {

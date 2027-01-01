@@ -9,10 +9,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import AdminNotificationTarget from "@/components/longStay/AdminNotificationTarget";
-import { ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, ClipboardCheck, Clock3, Eye, Loader2, MapPin, Phone, UserRoundCheck, X, XCircle } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, ClipboardCheck, Clock3, Loader2, MapPin, Phone, UserRoundCheck, X, XCircle } from "lucide-react";
 import { InspectionHistory, type Visit } from "@/components/longStay/InspectionHistory";
 import apiClient from "@/lib/apiClient";
-import SalesAdminHeader from "@/components/admin/sales/SalesAdminHeader";
+import SalesCard, { Dot, Note, SalesLead, Waiting } from "@/components/admin/sales/SalesCard";
+import css from "@/components/admin/sales/sales-card.module.css";
+import MoneyLine from "@/components/owner-payouts/MoneyLine";
+import pay from "@/components/owner-payouts/owner-payouts.module.css";
 import TablePagination from "@/components/TablePagination";
 import InspectionReportReview, { type InspectionCheck, type InspectionPoint, type InspectionReport } from "@/components/admin/properties/InspectionReportReview";
 
@@ -55,11 +58,11 @@ const dateColumns = {
   failed: { label: "Reviewed", field: "reviewedAt" },
 } as const;
 
-const TABS: Array<{ key: View; label: string; Icon: typeof Clock3 }> = [
-  { key: "todo", label: "To assign or visit", Icon: Clock3 },
-  { key: "review", label: "To review", Icon: ClipboardCheck },
-  { key: "passed", label: "Passed", Icon: CheckCircle2 },
-  { key: "failed", label: "Failed", Icon: XCircle },
+const STOPS: Array<{ key: View; label: string; Icon: typeof Clock3; held?: boolean; strong?: boolean; tone?: "bad" }> = [
+  { key: "todo", label: "To assign or visit", Icon: Clock3, held: true },
+  { key: "review", label: "To review", Icon: ClipboardCheck, held: true },
+  { key: "passed", label: "Passed", Icon: CheckCircle2, strong: true },
+  { key: "failed", label: "Failed", Icon: XCircle, tone: "bad" },
 ];
 
 function eat(iso: string | null) {
@@ -69,19 +72,19 @@ function day(iso: string | null) {
   return iso ? new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "";
 }
 
-function statusOf(item: QueueRow) {
+function statusOf(item: QueueRow): { label: string; dot?: "good" | "held" | "bad" | "moving"; date: string | null; dateLabel: string } {
   switch (item.status) {
-    case "REQUESTED": return { label: "Unassigned", tone: "bg-amber-50 text-amber-800", date: item.createdAt, dateLabel: "Requested" };
-    case "INVITED": return { label: "Invited, awaiting reply", tone: "bg-violet-50 text-violet-800", date: item.dueBy, dateLabel: "Reply by" };
+    case "REQUESTED": return { label: "Unassigned", dot: "held", date: item.createdAt, dateLabel: "Requested" };
+    case "INVITED": return { label: "Invited, awaiting reply", dot: "moving", date: item.dueBy, dateLabel: "Reply by" };
     case "ASSIGNED": return item.overdue
-      ? { label: "Visit overdue", tone: "bg-red-50 text-red-700", date: item.dueBy, dateLabel: "Was due" }
-      : { label: "Visit pending", tone: "bg-sky-50 text-sky-800", date: item.dueBy, dateLabel: "Due" };
-    case "SUBMITTED": return { label: "Ready for review", tone: "bg-sky-50 text-sky-800", date: item.submittedAt, dateLabel: "Submitted" };
+      ? { label: "Visit overdue", dot: "bad", date: item.dueBy, dateLabel: "Was due" }
+      : { label: "Visit pending", dot: "moving", date: item.dueBy, dateLabel: "Due" };
+    case "SUBMITTED": return { label: "Ready for review", dot: "held", date: item.submittedAt, dateLabel: "Submitted" };
     case "PASSED": return item.current
-      ? { label: "Passed", tone: "bg-emerald-50 text-emerald-800", date: item.validUntil, dateLabel: "Valid to" }
-      : { label: "Expired", tone: "bg-slate-100 text-slate-600", date: item.validUntil, dateLabel: "Expired" };
-    case "FAILED": return { label: "Failed", tone: "bg-red-50 text-red-700", date: item.reviewedAt, dateLabel: "Reviewed" };
-    case "CANCELLED": return { label: "Cancelled", tone: "bg-slate-100 text-slate-600", date: null, dateLabel: "" };
+      ? { label: "Passed", dot: "good", date: item.validUntil, dateLabel: "Valid to" }
+      : { label: "Expired", date: item.validUntil, dateLabel: "Expired" };
+    case "FAILED": return { label: "Failed", dot: "bad", date: item.reviewedAt, dateLabel: "Reviewed" };
+    case "CANCELLED": return { label: "Cancelled", date: null, dateLabel: "" };
   }
 }
 
@@ -89,10 +92,10 @@ export default function LongStayInspectionsPage() {
   const params = useSearchParams();
   const target = params?.get("ref");
   const view = params?.get("view") === "review" ? "review" : "todo";
-  return <InspectionQueue key={`${view}:${target ?? ""}`} target={target} initialView={view} />;
+  return <InspectionQueue key={`${view}:${target ?? ""}`} target={target} initialView={view} chosen={Boolean(target || params?.get("view"))} />;
 }
 
-function InspectionQueue({ target, initialView }: { target: string | null | undefined; initialView: View }) {
+function InspectionQueue({ target, initialView, chosen }: { target: string | null | undefined; initialView: View; chosen: boolean }) {
   const [view, setView] = useState<View>(initialView);
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState<Sort | null>(null);
@@ -102,6 +105,7 @@ function InspectionQueue({ target, initialView }: { target: string | null | unde
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
   const openedFromNotification = useRef(false);
+  const looked = useRef(chosen);
   const sortKey = sort?.key ?? "date";
   const sortDirection = sort?.direction ?? (view === "todo" ? "asc" : "desc");
   const dateColumn = dateColumns[view];
@@ -133,6 +137,24 @@ function InspectionQueue({ target, initialView }: { target: string | null | unde
   useEffect(() => { void load(); return () => request.current?.abort(); }, [load]);
 
   const counts = data?.counts;
+  const count = (key: View) => counts?.[key] ?? 0;
+  const todo = count("todo"), review = count("review");
+  function show(next: View) {
+    if (next === view) return;
+    setPage(1);
+    setData((current) => current ? { ...current, items: [], pagination: { ...current.pagination, page: 1, total: 0 } } : null);
+    setLoading(true);
+    setView(next);
+  }
+  // Open where there is something to see.
+  useEffect(() => {
+    if (!counts || looked.current) return;
+    looked.current = true;
+    const first = (["review", "todo", "passed", "failed"] as View[]).find((key) => counts[key] > 0);
+    if (first) show(first);
+    // Once, on the first answer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [counts]);
   function changeSort(key: SortKey) {
     setPage(1);
     setLoading(true);
@@ -140,107 +162,59 @@ function InspectionQueue({ target, initialView }: { target: string | null | unde
   }
 
   return (
-    <div id="ls-inspections" className="w-full">
-      <style>{`#ls-inspections, #ls-inspections * { box-sizing: border-box; }`}</style>
-      <SalesAdminHeader<View>
-        kicker="Long stays"
-        title="Inspections"
-        description={data?.inspectionRequiredForApproval === true
-          ? "This server requires a current inspection for listing approval and reservations."
-          : data?.inspectionRequiredForApproval === false
-            ? "Listings can be approved while the visit is pending. A current pass is required for reservations."
-            : "Assign Sales Partners and review their on-site reports."}
-        metrics={[
-          { label: "Waiting", value: counts?.todo ?? "-", tone: counts?.todo ? "warn" : "default" },
-          { label: "To review", value: counts?.review ?? "-", tone: counts?.review ? "warn" : "default" },
-          { label: "Passed", value: counts?.passed ?? "-", tone: "good" },
-          { label: "Failed", value: counts?.failed ?? "-", tone: "muted" },
-        ]}
-        onRefresh={load}
-        loading={loading}
-        tabs={target ? undefined : TABS.map((t) => ({ ...t, count: counts?.[t.key] }))}
-        activeTab={view}
-        onTab={(next) => {
-          if (next === view) return;
-          setPage(1);
-          setData((current) => current ? { ...current, items: [], pagination: { ...current.pagination, page: 1, total: 0 } } : null);
-          setLoading(true);
-          setView(next);
-        }}
-      />
-      {target && <AdminNotificationTarget href={`/admin/long-stay/inspections?view=${view}`}>Inspection from Notifications</AdminNotificationTarget>}
-      {error ? <p className="m-0 mt-3 text-sm text-red-700">{error}</p> : null}
-      <div className="mt-3 space-y-3">
-        {loading && !data?.items.length ? (
-          <div role="status" className="grid min-h-32 place-items-center text-slate-500"><span className="flex items-center gap-2 text-sm"><Loader2 className="h-5 w-5 animate-spin" aria-hidden />Loading inspections</span></div>
-        ) : data && data.items.length === 0 && !error ? (
-          <div className="rounded-lg border border-solid border-slate-200 bg-white px-5 py-10 text-center">
-            <ClipboardCheck className="mx-auto h-7 w-7 text-slate-300" />
-            <p className="m-0 mt-2 text-sm font-semibold text-slate-700">{target ? "Inspection unavailable" : view === "todo" ? "No homes waiting" : view === "review" ? "No reports to review" : "Nothing here yet"}</p>
-            {!target && <p className="m-0 mt-0.5 text-[13px] text-slate-500">A visit request opens when a landlord submits a long-stay home.</p>}
-          </div>
-        ) : data?.items.length ? (
-          <section className="overflow-hidden rounded-lg border border-solid border-slate-200 bg-white" aria-label="Inspection queue" aria-busy={loading}>
-            <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Inspection queue table">
-              <table className="w-full min-w-[690px] border-collapse text-left text-[13px]">
-                <thead className="bg-slate-50 text-xs text-slate-600">
-                  <tr>
+    <div className="w-full min-w-0">
+      <SalesCard title="Inspections" says="A Sales Partner visits each long-stay home; NoLSAF checks the report." onRefresh={() => void load()} loading={loading}>
+        <Note text={error} bad onClose={() => setError("")} />
+        {target ? <div className={css.inset}><AdminNotificationTarget href={`/admin/long-stay/inspections?view=${view}`}>Inspection from Notifications</AdminNotificationTarget></div> : (
+          <>
+            <SalesLead label="Home visits" big={!counts ? "Counting" : review ? `${review} to review` : todo ? `${todo} to assign or visit` : "Nothing waits"}
+              says={data?.inspectionRequiredForApproval === true ? "A home needs a current pass before it is approved or reserved."
+                : data?.inspectionRequiredForApproval === false ? "A home can be approved while its visit is pending. It needs a pass before anyone reserves it."
+                : "Assign Sales Partners and review their reports."}>
+              {review && view !== "review" ? <button type="button" className={pay.go} onClick={() => show("review")}>Review {review > 1 ? "the reports" : "the report"}</button> : null}
+            </SalesLead>
+            <MoneyLine<View> label="Where every visit stands" open={count(view) ? view : null} onOpen={(key) => { if (key) show(key); }}
+              stops={STOPS.map((stop) => ({ ...stop, amount: count(stop.key), count: count(stop.key) }))} />
+          </>
+        )}
+        <section className={pay.part} aria-label="Inspection queue" aria-busy={loading}>
+          <div className={css.bar}><h2>{target ? "This visit" : STOPS.find((stop) => stop.key === view)?.label}</h2><span>{data?.pagination.total ?? ""}</span></div>
+          {loading && !data?.items.length ? <Waiting label="Loading inspections" /> : data?.items.length ? (
+            <>
+              <div className={css.scroll} data-sheet>
+                <table>
+                  <thead><tr>
                     {columns.map(({ key, label }) => {
                       const active = key === sortKey;
                       const Indicator = !active ? ArrowUpDown : sortDirection === "asc" ? ArrowUp : ArrowDown;
+                      return <th key={key} scope="col" aria-sort={active ? sortDirection === "asc" ? "ascending" : "descending" : undefined}><button type="button" onClick={() => changeSort(key)}>{label}<Indicator aria-hidden /></button></th>;
+                    })}
+                  </tr></thead>
+                  <tbody>
+                    {data.items.map((item) => {
+                      const status = statusOf(item), rowDate = item[dateColumn.field];
                       return (
-                        <th key={key} scope="col" aria-sort={active ? sortDirection === "asc" ? "ascending" : "descending" : undefined}
-                          className="px-3 py-1.5 sm:px-4">
-                          <button type="button" onClick={() => changeSort(key)}
-                            className={`inline-flex min-h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-sm border-0 bg-transparent px-1 text-xs font-semibold hover:text-[#02665e] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#02665e] ${active ? "text-[#02665e]" : "text-slate-600"}`}>
-                            {label}<Indicator className={`size-3.5 shrink-0 ${active ? "" : "text-slate-400"}`} aria-hidden />
-                          </button>
-                        </th>
+                        <tr key={item.ref} data-open-row onClick={() => setSelected(item)}>
+                          <td data-wide><div className={css.name}><i data-held={status.dot === "held" || status.dot === "bad" || undefined} aria-hidden><MapPin /></i><div><button type="button" aria-haspopup="dialog">{item.home.title || "Long-stay home"}</button><small>{item.home.area || "No area"}</small></div></div></td>
+                          <td data-name="Landlord">{item.landlord.name || "Not set"}</td>
+                          <td data-name="Sales Partner">{item.partner ? <>{item.partner.name || "Assigned partner"}<small>{item.partner.code}</small></> : "Nobody yet"}</td>
+                          <td data-name="Status">
+                            <Dot tone={status.dot}>{status.label}</Dot>
+                            {item.status === "FAILED" ? <small>{item.followUp ? `Follow-up: ${item.followUp.toLowerCase()}` : item.correctionCount ? "Corrections submitted" : "Review for reinspection"}</small> : item.reason === "REINSPECTION" ? <small>Reinspection</small> : null}
+                            {(item.status === "ASSIGNED" || item.status === "INVITED") && item.dueBy ? <small data-bad={item.overdue || undefined}>{status.dateLabel} {eat(item.dueBy)}</small> : null}
+                          </td>
+                          <td data-name={dateColumn.label}>{rowDate ? <time dateTime={rowDate}>{rowDate.length === 10 ? day(rowDate) : eat(rowDate)}</time> : "Not yet"}</td>
+                        </tr>
                       );
                     })}
-                    <th scope="col" className="sticky right-0 bg-slate-50 px-3 py-2.5 text-right font-semibold sm:px-4">Details</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((item) => {
-                    const status = statusOf(item);
-                    const title = item.home.title || "Long-stay home";
-                    const rowDate = item[dateColumn.field];
-                    return (
-                      <tr key={item.ref} className="group border-0 border-t border-solid border-slate-100 hover:bg-slate-50/70">
-                        <th scope="row" className="px-3 py-2.5 sm:px-4">
-                          <span className="block font-semibold text-slate-950">{title}</span>
-                          {item.home.area ? <span className="block text-xs font-normal text-slate-600">{item.home.area}</span> : null}
-                        </th>
-                        <td className="px-3 py-2.5 text-slate-700 sm:px-4">{item.landlord.name || "—"}</td>
-                        <td className="px-3 py-2.5 text-slate-700 sm:px-4">
-                          {item.partner ? <><span className="block font-medium">{item.partner.name || "Assigned partner"}</span><span className="block text-xs text-slate-600">{item.partner.code}</span></> : "—"}
-                        </td>
-                        <td className="px-3 py-2.5 sm:px-4">
-                          <span className={`inline-flex whitespace-nowrap rounded-sm px-2 py-1 text-xs font-semibold ${status.tone}`}>{status.label}</span>
-                          {item.status === "FAILED" && <span className="mt-1 block text-[11px] font-semibold text-teal-800">{item.followUp ? "Follow-up · " + item.followUp.toLowerCase() : item.correctionCount ? "Corrections submitted" : "Review for reinspection"}</span>}
-                          {item.reason === "REINSPECTION" && item.status !== "FAILED" && <span className="mt-1 block text-[11px] text-slate-500">Reinspection</span>}
-                          {item.status === "ASSIGNED" && item.dueBy ? <time dateTime={item.dueBy} className="mt-0.5 block whitespace-nowrap text-xs text-slate-600">Due {eat(item.dueBy)}</time> : null}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2.5 text-slate-700 sm:px-4">
-                          {rowDate ? <time dateTime={rowDate}>{rowDate.length === 10 ? day(rowDate) : eat(rowDate)}</time> : "—"}
-                        </td>
-                        <td className="sticky right-0 bg-white px-3 py-2.5 text-right group-hover:bg-slate-50 sm:px-4">
-                          <button type="button" aria-label={`View inspection for ${title}`} onClick={() => setSelected(item)}
-                            className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-solid border-[#c5ded6] bg-white px-2.5 text-xs font-semibold text-[#02665e] hover:bg-[#eef7f4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#02665e]">
-                            <Eye className="size-3.5" aria-hidden />View
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <TablePagination {...data.pagination} disabled={loading} onPageChange={setPage} />
-          </section>
-        ) : null}
-      </div>
+                  </tbody>
+                </table>
+              </div>
+              {data.pagination.total > data.pagination.pageSize ? <div className={css.pages}><TablePagination {...data.pagination} disabled={loading} onPageChange={setPage} /></div> : null}
+            </>
+          ) : error ? null : <p className={css.empty}><b>{target ? "Inspection unavailable" : view === "todo" ? "No homes waiting" : view === "review" ? "No reports to review" : "Nothing here yet"}</b>{target ? "It may have been removed." : "A visit opens when a landlord submits a long-stay home."}</p>}
+        </section>
+      </SalesCard>
       {selected ? <InspectionDialog key={selected.ref} row={selected} onClose={() => setSelected(null)} onChanged={() => { window.dispatchEvent(new Event("nols:admin-long-stay-queue-change")); return load(); }} /> : null}
     </div>
   );
@@ -327,7 +301,7 @@ function InspectionCard({ item, checklist, onChanged, onView }: { onView: (ref: 
           </p>
         </div>
         <div className="text-right text-[12px]">
-          <span className={`inline-flex rounded-sm px-2 py-1 font-semibold ${status.tone}`}>{status.label}</span>
+          <Dot tone={status.dot}>{status.label}</Dot>
           {status.date ? <p className="m-0 mt-1 text-slate-600">{status.dateLabel} {status.date.length === 10 ? day(status.date) : eat(status.date)}</p> : null}
           {item.feeAmount ? <p className="m-0 mt-1 text-slate-500">Partner fee TZS {item.feeAmount.toLocaleString("en-US")}</p> : null}
         </div>

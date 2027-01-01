@@ -1,0 +1,58 @@
+/* Everything rests in its last frame; the motion only leads there. Green is the home's, blue is the tenant's. */
+.scene { position: relative; overflow: hidden; contain: layout paint; background: #f0f9f6; }
+.rooms { display: grid; grid-template-columns: var(--living) 230fr; }
+.rooms[data-kitchen] { grid-template-columns: var(--living) 180fr 230fr; }
+.scene .rooms svg { display: block; width: 100%; height: auto; overflow: visible; }
+.rooms svg + svg { box-shadow: inset 3px 0 #cfe6de; }
+.here { --light: #dff2ec; --mid: #a4d7d0; --deep: #028a7a; --ink: #02665e; }
+.here[data-part] { --light: #fff; --mid: #fff; --deep: #dff2ec; }
+.mine, .tenant { --light: #e8f2f5; --mid: #b4d3de; --deep: #5a9db1; --ink: #2b7389; }
+.light { fill: var(--light); stroke: var(--ink); stroke-width: 2.4; }
+.mid { fill: var(--mid); }
+.here[data-part] .mid { stroke: var(--ink); stroke-width: 1.6; }
+.deep { fill: var(--deep); }
+.paper { fill: #fff; stroke: var(--ink); stroke-width: 2; }
+.line { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-linejoin: round; }
+.place * { fill: none; stroke: #2b7389; stroke-width: 1.5; stroke-dasharray: 4 4; }
+.arm { fill: #76c2b7; }
+
+.arrive { opacity: 0; animation: leave .35s var(--sit) both; }
+.walk { transform: translateX(140px); animation: walk 1.6s .35s both cubic-bezier(.35, 0, .5, 1); }
+.leg { transform-box: fill-box; transform-origin: 50% 0; animation: step .27s .35s 6 alternate ease-in-out; }
+.leg + .leg { animation-direction: alternate-reverse; }
+.door { transform-box: fill-box; transform-origin: 0 50%; animation: door 1.5s both ease-in-out; }
+.mine { animation: settle .55s calc(1.9s + var(--n) * .5s) both cubic-bezier(.3, 1.5, .5, 1); }
+.rest { animation: rest .5s calc(var(--sit) + .1s) both ease-out; }
+.sun { animation: rise 3s .4s both ease-out; }
+.news { transform-box: fill-box; transform-origin: 0 90%; animation: news 3s infinite alternate ease-in-out; }
+.foot { transform-box: fill-box; transform-origin: 0 100%; animation: foot 1.5s infinite alternate ease-in-out; }
+.steam { animation: steam 3s infinite ease-in-out; }
+.breeze { animation: breeze 2.4s infinite ease-in-out; }
+.fan { transform-box: fill-box; transform-origin: 50% 50%; animation: fan 1.1s infinite alternate ease-in-out; }
+.scene[data-rest] * { animation-play-state: paused; }
+
+.again { position: absolute; right: 10px; top: 10px; display: grid; width: 32px; height: 32px; place-items: center; margin: 0; padding: 0; border: 1px solid #a9cfc3; border-radius: 50%; background: #fff; color: #02665e; cursor: pointer; }
+.again:hover { background: #e3f3ed; }
+.again:focus-visible { outline: 2px solid #2b7389; outline-offset: 2px; }
+.again svg { width: 15px; height: 15px; }
+
+@keyframes leave { from { opacity: 1; } to { opacity: 0; } }
+@keyframes walk { from { opacity: 0; transform: translateX(41px); } 15% { opacity: 1; } to { opacity: 1; transform: translateX(140px); } }
+@keyframes step { from { transform: rotate(17deg); } to { transform: rotate(-17deg); } }
+@keyframes door { 0%, 100% { transform: scaleX(1); } 25%, 65% { transform: scaleX(.22); } }
+@keyframes settle { from { opacity: 0; transform: translateY(-26px); } to { opacity: 1; transform: none; } }
+@keyframes rest { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: none; } }
+@keyframes rise { from { transform: translateY(26px); } to { transform: none; } }
+@keyframes news { from { transform: rotate(-1deg); } to { transform: rotate(2deg); } }
+@keyframes foot { from { transform: rotate(5deg); } to { transform: rotate(-9deg); } }
+@keyframes steam { 0% { opacity: 0; transform: translateY(3px); } 40% { opacity: 1; } 100% { opacity: 0; transform: translateY(-5px); } }
+@keyframes breeze { 0% { opacity: 0; transform: translateY(-3px); } 50% { opacity: 1; } 100% { opacity: 0; transform: translateY(5px); } }
+@keyframes fan { from { transform: scaleX(1); } to { transform: scaleX(.18); } }
+
+/* A phone sees the living room first, with the other rooms below it. */
+@media (max-width: 560px) {
+  .rooms[data-kitchen] { grid-template-columns: 180fr 230fr; }
+  .rooms[data-kitchen] svg:first-child { grid-column: 1 / -1; }
+  .rooms[data-kitchen] svg:nth-child(2) { box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) { .scene * { animation: none !important; } .again { display: none; } }

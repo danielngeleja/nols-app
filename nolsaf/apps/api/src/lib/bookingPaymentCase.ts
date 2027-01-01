@@ -17,6 +17,8 @@ export type PaymentCaseInvoiceEvidence = {
   status: string;
   total: unknown;
   netPayable: unknown;
+  /** Event entries paid together with the stay. */
+  entryMoney?: number;
   paymentMethod?: string | null;
   paymentRef?: string | null;
   receiptNumber?: string | null;

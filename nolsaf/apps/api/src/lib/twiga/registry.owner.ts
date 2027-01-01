@@ -5,7 +5,7 @@
  * complex part of the product had no support surface at all.
  *
  * Labels and paths here are taken from the live navigation
- * (apps/web/components/OwnerSidebar.tsx and app/(owner)/owner/nrms/layout.tsx)
+ * (apps/web/components/OwnerSidebar.tsx and app/(owner)/owner/nrms/_components/NrmsSidebar.tsx)
  * rather than invented, so the deep links match what the owner actually sees.
  *
  * Two things are deliberately not promised:
@@ -507,7 +507,7 @@ export const OWNER_ENTRIES: TwigaEntry[] = [
       /\b(long[- ]?(stays?|term)|(rent|let|letting|renting) (\w+ ){0,3}monthly|monthly (rent|rentals?|lets?|tenants?)|by the month|tenants?|tenancy|lease|wapangaji|mpangaji|kupangisha|kwa mwezi)\b/,
     ],
     answer: {
-      en: "Letting by the month, step by step:\n\n1. Ask NoLSAF to switch long stays on for your account. It is separate from nightly approval\n2. Set the rent in TZS, a shortest lease of 3, 6 or 12 months, the months paid up front, a deposit of none, 1 or 2 months, the notice period and the bills\n3. NoLSAF reviews it, and a partner visits and photographs the home. You do not pay for the visit, and it is valid for 12 months\n4. Confirm or decline each reservation within 24 hours, or it lapses\n5. Both of you accept the lease, then the tenant has 48 hours to pay\n6. On move-in day, walk through with the tenant, take photos, receive the balance and hand over the keys\n\nThe same home can also sell nights: both use one calendar.",
+      en: "Letting by the month, step by step:\n\n1. Ask NoLSAF to switch long stays on for your account. It is separate from nightly approval\n2. Set the rent in TZS, a shortest lease of 3, 6 or 12 months, the months paid up front, a deposit of none, half a month, 1 or 2 months, or a fixed TZS amount, the notice period and the bills\n3. NoLSAF reviews it, and a partner visits and photographs the home. You do not pay for the visit, and it is valid for 12 months\n4. Confirm or decline each reservation within 24 hours, or it lapses\n5. Both of you accept the lease, then the tenant has 48 hours to pay\n6. On move-in day, walk through with the tenant, take photos, receive the balance and hand over the keys\n\nThe same home can also sell nights: both use one calendar.",
       sw: "Kupangisha kwa mwezi, hatua kwa hatua:\n\n1. Omba NoLSAF iwashe upangaji kwenye akaunti yako. Ni tofauti na idhini ya malazi ya usiku\n2. Weka kodi kwa TZS, mkataba mfupi zaidi wa miezi 3, 6 au 12, miezi ya malipo ya awali, dhamana ya hakuna, mwezi 1 au 2, muda wa notisi na bili\n3. NoLSAF inakagua, na mshirika anatembelea na kupiga picha nyumba. Hulipii ukaguzi, na unadumu miezi 12\n4. Thibitisha au kataa kila ombi ndani ya saa 24, la sivyo linaisha\n5. Nyote mnakubali mkataba, kisha mpangaji ana saa 48 kulipa\n6. Siku ya kuhamia, kagua nyumba na mpangaji, piga picha, pokea kiasi kilichobaki na ukabidhi funguo\n\nNyumba hiyo hiyo inaweza pia kuuza usiku: zote zinatumia kalenda moja.",
     },
     links: [{ label: "Long stays", href: "/owner/long-stays" }, { label: "Long-stay policy", href: "/owner/long-stay-policy" }],

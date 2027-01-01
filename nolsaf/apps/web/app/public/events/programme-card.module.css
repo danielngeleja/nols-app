@@ -1,0 +1,43 @@
+/* One ticket. The line starts at the bed, passes the entry, crosses the tear and ends at the day. */
+.card { --cut: 9px; --ground: #f6f8f7; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 270px; margin-top: 14px; border-radius: 12px; color: #063f3a; text-decoration: none; transition: transform .25s, box-shadow .25s; }
+.card:hover { transform: translateY(-2px); box-shadow: 0 20px 36px -26px rgb(2 40 36 / .6); } .card:focus-visible { outline: 2px solid #02665e; outline-offset: 3px; }
+.main { display: grid; align-content: space-between; gap: 30px; min-width: 0; padding: 24px 0 24px 26px; border: 1px solid #b9ddd1; border-right: 0; border-radius: 12px 0 0 12px; background: #fff; }
+.top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px 24px; padding-right: 30px; } .name { min-width: 0; }
+.name h3 { margin: 0; color: #063f3a; font-size: 26px; line-height: 1.2; font-weight: 700; letter-spacing: -.015em; overflow-wrap: anywhere; }
+.name p { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; color: #40564f; font-size: 14.5px; line-height: 1.4; } .name p svg { flex: none; width: 16px; height: 16px; color: #02665e; }
+.with { display: flex; flex: none; align-items: center; gap: 16px; margin: 0; padding: 0; list-style: none; } .with li { display: flex; align-items: center; min-height: 36px; }
+.with img { width: auto; max-width: 104px; height: 34px; object-fit: contain; } .with b { font-size: 14px; font-weight: 700; }
+.line { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; padding: 0; list-style: none; }
+.line li { position: relative; display: grid; gap: 10px; min-width: 0; }
+/* From each stop to the next; the last one runs on into the day. */
+.line li::before { content: ""; position: absolute; top: 20px; left: 42px; right: 0; height: 2px; background: #a9cfc3; } .line li[data-state="open"]::before { background: #02665e; }
+.line li::after { content: ""; position: absolute; top: 20px; left: 42px; width: 60px; height: 2px; background: linear-gradient(90deg, transparent, #7fe0c8); opacity: 0; animation: run 5s ease-in-out infinite; } .line li + li::after { animation-delay: 1.3s; }
+.line i { display: grid; place-items: center; width: 42px; height: 42px; border: 2px solid #02665e; border-radius: 50%; background: #02665e; color: #fff; } .line i svg { width: 20px; height: 20px; }
+.line [data-state="soon"] i { border-color: #dba96a; background: #fff6e9; color: #8a4526; } .line [data-state="shut"] i { border-color: #a9cfc3; background: #eef3f1; color: #566b65; }
+.line span { padding-right: 16px; } .line b, .line small { display: block; } .line b { font-size: 17px; line-height: 1.3; font-weight: 700; } .line [data-state="soon"] b { color: #8a4526; } .line small { margin-top: 1px; color: #40564f; font-size: 13.5px; line-height: 1.4; }
+/* The part that tears off: the day. */
+.day { position: relative; display: grid; align-content: space-between; gap: 22px; min-width: 0; padding: 24px 24px 24px 30px; border-radius: 0 12px 12px 0; background: #063f3a; color: #fff; }
+.day::before { content: ""; position: absolute; top: 16px; bottom: 16px; left: -1px; width: 2px; background: repeating-linear-gradient(#8cc4b5 0 6px, transparent 6px 12px); }
+.card::before, .card::after { content: ""; position: absolute; z-index: 1; right: calc(270px - var(--cut)); width: calc(var(--cut) * 2); height: var(--cut); background: var(--ground); }
+.card::before { top: 0; border-radius: 0 0 var(--cut) var(--cut); } .card::after { bottom: 0; border-radius: var(--cut) var(--cut) 0 0; }
+.day p { display: flex; align-items: center; gap: 13px; margin: 0; } .day p b { font-size: 58px; line-height: .95; font-weight: 700; letter-spacing: -.04em; font-variant-numeric: tabular-nums; } .day p span { font-size: 18px; line-height: 1.25; font-weight: 650; } .day p small { display: block; margin-top: 2px; color: #b5dcd1; font-size: 13.5px; font-weight: 500; }
+.day div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; } .day em { color: #7fe0c8; font-size: 15px; font-style: normal; font-weight: 650; }
+.day i { display: grid; flex: none; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: #fff; color: #02665e; transition: background .2s; } .day i svg { width: 20px; height: 20px; transition: transform .2s; } .card:hover .day i { background: #c9ecdf; } .card:hover .day i svg { transform: translateX(3px); }
+@media (min-width: 761px) {
+  /* The day stands at the height of the line, which reaches it. */
+  .day { display: block; min-height: 214px; } .day div { display: contents; } .day em { position: absolute; top: 28px; left: 38px; }
+  .day p { position: absolute; bottom: 69px; left: 38px; height: 56px; } .day i { position: absolute; right: 24px; bottom: 76px; }
+  .day::after { content: ""; position: absolute; bottom: 97px; left: 0; width: 28px; height: 2px; background: #7fe0c8; }
+}
+@keyframes run { 0% { left: 42px; opacity: 0; } 8% { opacity: 1; } 26% { left: calc(100% - 60px); opacity: 1; } 32%, 100% { left: calc(100% - 60px); opacity: 0; } }
+@media (max-width: 760px) {
+  /* The same ticket upright: the line runs down, across the tear, to the day. */
+  .card { grid-template-columns: minmax(0, 1fr); } .main { gap: 20px; padding: 18px 16px 22px; border-right: 1px solid #b9ddd1; border-bottom: 0; border-radius: 12px 12px 0 0; }
+  .top { flex-direction: column; gap: 12px; padding: 0; } .name h3 { font-size: 22px; } .with img { height: 30px; } .with li { min-height: 0; }
+  .line { grid-template-columns: minmax(0, 1fr); gap: 16px; } .line li { grid-template-columns: 42px minmax(0, 1fr); align-items: center; gap: 13px; }
+  .line li::before { top: 42px; right: auto; bottom: -16px; left: 20px; width: 2px; height: auto; } .line li:last-child::before { bottom: -22px; } .line li::after { content: none; }
+  .day { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 20px 16px 18px; border-radius: 0 0 12px 12px; }
+  .day::before { top: -1px; right: 16px; bottom: auto; left: 16px; width: auto; height: 2px; background: repeating-linear-gradient(90deg, #8cc4b5 0 6px, transparent 6px 12px); }
+  .card::before, .card::after { content: none; } .day p { gap: 11px; } .day p b { font-size: 44px; } .day p span { font-size: 16px; } .day div { gap: 10px; } .day em { max-width: 62px; font-size: 13.5px; line-height: 1.3; text-align: right; }
+}
+@media (prefers-reduced-motion: reduce) { .card, .card * { transition: none; } .line li::after { animation: none; } }

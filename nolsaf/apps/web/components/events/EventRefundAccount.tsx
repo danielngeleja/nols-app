@@ -7,7 +7,7 @@ import s from "./event-workspace.module.css";
 
 /** Reuses NoLSAF's verified, one-time-confirmation payout destination flow.
  * Saving a destination never approves a refund or initiates a transfer. */
-export default function EventRefundAccount() {
+export default function EventRefundAccount({ open }: { open?: boolean }) {
   const [value, setValue] = useState<PayoutPreferenceValue>({}),
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false),
@@ -86,7 +86,7 @@ export default function EventRefundAccount() {
     }
   };
   return (
-    <details className={s.claimForm}>
+    <details className={s.claimForm} open={open}>
       <summary>Where refunds are sent</summary>
       <p className={s.help}>NoLSAF uses your verified account for refundable deposit balances and approved cancellation refunds. Changes to this account are subject to a security waiting period.</p>
       {loading ? <p className={s.help}>Loading your account…</p> : (

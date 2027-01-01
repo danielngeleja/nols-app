@@ -8,6 +8,7 @@ const db = vi.hoisted(() => {
     property: { findMany: vi.fn(async () => []) },
     auditLog: { findMany: vi.fn(async () => []), create: vi.fn() },
     reservation: { findMany: vi.fn(async () => []) },
+    bookingRelocation: { findMany: vi.fn(async (): Promise<any[]> => []) },
     payoutWithdrawalAllocation: { findMany: vi.fn(async () => []) },
     disbursement: { findMany: vi.fn(async () => []) },
     systemSetting: { findUnique: vi.fn(async () => ({ commissionPercent: 10 })), findFirst: vi.fn(async () => null) },

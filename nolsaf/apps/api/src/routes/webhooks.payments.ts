@@ -1,3 +1,4 @@
+import { entryMoney, settleOrder, tellGuest, withEntryMoney } from "../lib/eventEntries.js";
 import { callbackTrace } from "../lib/security/callbackEvidence.js";
 // apps/api/src/routes/webhooks.payments.ts
 import { Router } from "express";
@@ -376,11 +377,13 @@ export async function markInvoicePaid(invId: number, method: string, paymentRef:
     return inv;
   }
 
+  const entries = await entryMoney(inv.bookingId);
+
   // This helper is called by webhooks and background reconciliation. Validate
   // here as the final safety boundary so no caller can accidentally bypass the
   // provider amount check and settle an underpayment as the full invoice.
   if (confirmedAmount != null) {
-    const expectedAmount = expectedInvoicePaymentAmount(inv as any);
+    const expectedAmount = expectedInvoicePaymentAmount({ ...(inv as any), entryMoney: entries });
     const receivedAmount = Math.round(Number(confirmedAmount));
     if (!isPaymentAmountWithinTolerance(receivedAmount, expectedAmount)) {
       throw new PaymentAmountMismatchError(expectedAmount, receivedAmount);
@@ -408,7 +411,7 @@ export async function markInvoicePaid(invId: number, method: string, paymentRef:
     receipt: receiptNumber,
     invoice: inv.invoiceNumber,
     // Receipt/QR should reflect what the customer actually paid.
-    amount: (inv as any).total ?? inv.netPayable,
+    amount: Number((inv as any).total ?? inv.netPayable) + entries,
     property: inv.booking.property?.title,
     bookingId: inv.bookingId,
     issuedAt: inv.issuedAt,
@@ -435,7 +438,10 @@ export async function markInvoicePaid(invId: number, method: string, paymentRef:
         receiptQrPng: png,
       },
     });
-    if (result.count === 1) await recognizeInvoiceRevenue(tx, invId, { priorStatus: inv.status });
+    if (result.count === 1) {
+      await settleOrder(tx, invId);
+      await recognizeInvoiceRevenue(tx, invId, { priorStatus: inv.status });
+    }
     return result;
   }, REVENUE_TX_OPTIONS);
 
@@ -456,6 +462,7 @@ export async function markInvoicePaid(invId: number, method: string, paymentRef:
   // code must exist before it appears in My Bookings.
   await ensurePaidBookingReady(updated.bookingId);
   await notifyTravellerInvoicePaid(updated, inv, confirmedAmount);
+  await tellGuest(updated.bookingId);
 
   // If the booking included scheduled transport, publish it to drivers now.
   try {
@@ -1604,7 +1611,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
     // If payment is successful, mark invoice as paid
     if (invoice && normalizedStatus === "SUCCESS") {
       // TZS has no cents — compare as rounded integers to match what was sent to AzamPay.
-      const want = expectedInvoicePaymentAmount(invoice);
+      const want = expectedInvoicePaymentAmount(await withEntryMoney(invoice));
       
       // Extract phone number and provider from payment event payload or invoice
       const eventPayload = recorded.payload as any;

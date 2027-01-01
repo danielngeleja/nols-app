@@ -72,6 +72,8 @@ const allowedFolderPatterns: Array<{ type: "exact"; value: string } | { type: "p
   { type: "exact", value: "properties" },
   { type: "prefix", value: "properties/" },
   { type: "exact", value: "trust-partners" },
+  // Logos of an event's sponsors, put up by admins.
+  { type: "exact", value: "event-sponsors" },
   { type: "exact", value: "nrms-menu" },
   { type: "prefix", value: "nrms-menu/" },
   // Delivery notes, supplier receipts and wastage evidence (NRMS stock control).

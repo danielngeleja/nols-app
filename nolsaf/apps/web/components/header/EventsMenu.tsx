@@ -2,12 +2,12 @@
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
-import { ArrowRight, ChevronDown, Flag, Goal, Music, PartyPopper, Presentation, Sailboat, Trophy, type LucideIcon } from "lucide-react";
+import { ArrowRight, ChevronDown, Flag, Goal, Music, PartyPopper, Presentation, Sailboat, Ticket, Trophy, type LucideIcon } from "lucide-react";
 import { daysLeft, kindOf, runsOut, sunOf, type EventKind } from "@/lib/eventScene";
 import { shortDay, type EventBasics, type EventPlace } from "@/lib/eventStays";
 import css from "./events-menu.module.css";
 
-type MenuEvent = Pick<EventBasics, "slug" | "name" | "startsOn" | "endsOn" | "expected"> & { places: Pick<EventPlace, "region" | "countryName">[] };
+type MenuEvent = Pick<EventBasics, "slug" | "name" | "startsOn" | "endsOn" | "expected"> & { programme?: boolean; places: Pick<EventPlace, "region" | "countryName">[] };
 export type UpcomingEvents = { items: MenuEvent[]; total: number };
 
 const NONE: UpcomingEvents = { items: [], total: 0 };
@@ -57,7 +57,7 @@ export function eventStop(event: MenuEvent) {
   } else if (state !== "COMING") { left = "Dates soon"; count = null; }
   // Far away the year says more than a count of days.
   else if (days! > 365) { left = `In ${event.startsOn!.slice(0, 4)}`; count = [event.startsOn!.slice(0, 4), ""]; }
-  return { Icon: ICONS[kindOf(event.name)], at, count, left, now: state === "ON", heat: ending?.heat, where: `${day}${cities.length === 1 ? cities[0] : `${cities.length} cities`}` };
+  return { Icon: event.programme ? Ticket : ICONS[kindOf(event.name)], at, count, left, now: state === "ON", heat: ending?.heat, where: `${day}${cities.length === 1 ? cities[0] : `${cities.length} cities`}` };
 }
 
 /** The coming events as stops on one line, soonest first; the line ends at all of them. A light glides to the stop in hand. */

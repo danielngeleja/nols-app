@@ -1,0 +1,40 @@
+/* The building drawn floor by floor, beside a list of where each home stands. */
+.card { box-sizing: border-box; min-width: 0; overflow: hidden; border: 1px solid #d3e4de; border-radius: 8px; background: #fff; color: #10221f; font-size: 13px; line-height: 1.45; }
+.card * { box-sizing: border-box; }
+.head { padding: 16px 20px; border-bottom: 1px solid #dfebe7; }
+.head h2 { margin: 0; color: #063f3a; font-size: 16px; font-weight: 600; }
+.head p { margin: 2px 0 0; color: #566b65; }
+.alert { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 10px 20px; border-bottom: 1px solid #dfebe7; background: #fdf2ea; color: #8a4526; font-weight: 600; }
+.alert svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+.body { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; gap: 24px 40px; padding: 20px; }
+.building { min-width: 0; padding: 0 14px; }
+.roof { display: block; height: 16px; margin: 0 -10px; background: repeating-linear-gradient(90deg, #02665e 0 9px, #1b7a71 9px 11px); clip-path: polygon(5% 0, 95% 0, 100% 100%, 0 100%); }
+.ground { display: block; height: 5px; margin: 0 -14px; border-radius: 3px; background: #9ab7ac; }
+.building ol { margin: 0; padding: 0; border: 2px solid #9ab7ac; border-width: 0 2px; list-style: none; }
+.building li { display: grid; min-height: 46px; grid-template-columns: 104px minmax(0, 1fr); align-items: center; gap: 12px; padding: 8px 14px; background: #fff; }
+.building li + li { border-top: 1px solid #c9d9d3; }
+.building b { color: #063f3a; font-weight: 600; }
+.building li > span { display: flex; flex-wrap: wrap; gap: 6px; }
+.building i { display: inline-flex; min-width: 0; align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid #9ac5b8; border-radius: 6px; background: #eef6f3; color: #02665e; font-size: 12.5px; font-style: normal; font-weight: 600; overflow-wrap: anywhere; }
+.building i[data-use] { border-color: #8fbccb; background: #e8f2f5; color: #2b7389; }
+.building i svg { width: 14px; height: 14px; flex: none; }
+.building [data-empty] { min-height: 36px; background: #f7faf9; color: #6f837d; }
+.building [data-empty] b { color: #566b65; font-weight: 400; }
+.blocks { display: grid; gap: 16px; margin: 0; padding: 0 0 12px; border-bottom: 4px solid #9ab7ac; list-style: none; }
+.blocks span { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #02665e; }
+.blocks svg { width: 28px; height: 28px; }
+.blocks em { font-style: normal; font-weight: 600; }
+.blocks b { color: #063f3a; font-weight: 600; }
+.where { width: 100%; border-collapse: collapse; text-align: left; }
+.where th { padding: 0 14px 8px 0; border-bottom: 1px solid #c9d9d3; color: #566b65; font-size: 12px; font-weight: 600; }
+.where td { padding: 11px 14px 11px 0; border-bottom: 1px solid #edf3f1; vertical-align: top; overflow-wrap: anywhere; }
+.where td:first-child, .where td:nth-child(2) { color: #063f3a; font-weight: 600; }
+.where tr > :last-child { padding-right: 0; }
+.where small { display: block; color: #8a4526; font-size: 12px; font-weight: 600; }
+@media (max-width: 900px) { .body { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) {
+  .head, .alert { padding-inline: 14px; }
+  .body { gap: 20px; padding: 16px 14px; }
+  .building { padding: 0 10px; }
+  .building li { grid-template-columns: 74px minmax(0, 1fr); gap: 8px; padding: 8px 10px; }
+}

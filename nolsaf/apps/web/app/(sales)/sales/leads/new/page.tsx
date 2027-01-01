@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft, ArrowRight, ShieldAlert, UserPlus } from "lucide-react";
 import SalesPageHeader from "@/components/sales/SalesPageHeader";
 import apiClient from "@/lib/apiClient";
 import SalesShell from "@/components/SalesShell";
+import { readHomeRequest } from "@/lib/homeRequest";
+import { leadFor } from "@/lib/partnerHomeLead";
 import SalesLeadForm, { toSalesLeadPayload, type SalesLeadFormValue } from "@/components/sales/SalesLeadForm";
 
 export default function NewSalesLeadPage() {
@@ -16,6 +18,16 @@ export default function NewSalesLeadPage() {
   const [warning, setWarning] = useState<any>(null);
   const [createdId, setCreatedId] = useState<string | null>(null);
   const [ownRef, setOwnRef] = useState<string | null>(null);
+  // Undefined while a home request is being read, so the form opens already filled.
+  const [start, setStart] = useState<Partial<SalesLeadFormValue> | null | undefined>(null);
+  useEffect(() => {
+    const ref = new URLSearchParams(window.location.search).get("home");
+    if (!ref || !/^hr_[\w-]{22}$/.test(ref)) return;
+    let gone = false;
+    setStart(undefined);
+    apiClient.get(`/api/sales/home-requests/${ref}`).then(({ data }) => { const ask = readHomeRequest(data.text); if (!gone) setStart(ask ? leadFor(ask) : null); }).catch(() => { if (!gone) setStart(null); });
+    return () => { gone = true; };
+  }, []);
 
   const submit = async (value: SalesLeadFormValue) => {
     setSubmitting(true);
@@ -93,7 +105,7 @@ export default function NewSalesLeadPage() {
           </div>
         ) : (
           <section className="mt-4">
-            <SalesLeadForm submitLabel="Register lead" submitting={submitting} onSubmit={submit} />
+            {start === undefined ? null : <SalesLeadForm initial={start ?? undefined} submitLabel="Register lead" submitting={submitting} onSubmit={submit} />}
           </section>
         )}
       </div>

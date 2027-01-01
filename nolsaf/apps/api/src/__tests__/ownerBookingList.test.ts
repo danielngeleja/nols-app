@@ -9,6 +9,7 @@ const db = vi.hoisted(() => ({
   disbursement: { findMany: vi.fn() },
   auditLog: { findMany: vi.fn(async () => []) },
   reservation: { findMany: vi.fn(async () => []) },
+  bookingRelocation: { findMany: vi.fn(async (): Promise<any[]> => []) },
   systemSetting: { findUnique: vi.fn(async () => ({ commissionPercent: 10 })), findFirst: vi.fn(async () => null) },
 }));
 vi.mock("@nolsaf/prisma", () => ({ prisma: db }));

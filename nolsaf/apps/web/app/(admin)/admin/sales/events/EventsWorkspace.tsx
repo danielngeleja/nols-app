@@ -92,7 +92,7 @@ export default function EventsWorkspace({ children }: { children: ReactNode }) {
   return (
     <div className="w-full min-w-0 space-y-4">
       <Suspense fallback={null}><OpenFromLink onOpen={openLinked} /></Suspense>
-      <header className="overflow-hidden rounded-lg bg-[#0b2420] text-white">
+      {"ownHeading" in section ? null : <header className="overflow-hidden rounded-lg bg-[#0b2420] text-white">
         <div className="flex items-center justify-between gap-3 px-5 py-4">
           <div className="min-w-0">
             <h1 className="m-0 text-xl font-bold tracking-tight text-white">{section.title}</h1>
@@ -104,7 +104,7 @@ export default function EventsWorkspace({ children }: { children: ReactNode }) {
           </div>
         </div>
         {data && overview ? <Timeline events={events} starters={starters.filter((s) => !isOver(s, data.today))} today={data.today} onOpen={shared!.openEvent} onStart={shared!.start} /> : null}
-      </header>
+      </header>}
 
       {error ? <p role="alert" className="m-0 rounded-md border border-solid border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p> : null}
       {loading && !data ? <p className="m-0 flex items-center gap-2 p-5 text-sm text-neutral-600"><Loader2 className="h-4 w-4 animate-spin" />Loading</p> : null}

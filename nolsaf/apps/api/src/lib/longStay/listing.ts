@@ -10,7 +10,10 @@
  */
 import { Prisma } from "@prisma/client";
 import { effectiveRoomSelectionCode, roomsSpecEntries, roomTypeNameFor } from "../roomSelectionCode.js";
+import { furnishingInventoryRefusal } from "./furnishing.js";
+export { furnishingInventoryRefusal };
 import { AVAILABILITY_BLOCKING_BOOKING_STATUSES } from "../bookingStatus.js";
+import { PHOTO_AREAS, longStayUnitPhotoRefusal } from "../photoAreas.js";
 import { z } from "zod";
 import {
   computeLongStayQuote,
@@ -96,7 +99,7 @@ export async function assistedLongStayDraftRefusal(db: any, propertyId: number |
 export const MONTHLY_AMENITIES = {
   "Water and power": ["Running water", "Water tank", "Borehole", "Own water meter", "Own LUKU meter", "Backup generator", "Solar power", "Fibre internet ready"],
   "Kitchen and dining": ["Private kitchen", "Kitchenette", "Stove", "Oven", "Refrigerator", "Freezer", "Microwave", "Kitchen cupboards", "Sink and worktop", "Dining table"],
-  "Living and storage": ["Sitting room", "Dining area", "Balcony", "Store room", "Laundry area", "Servant quarter (DSQ)", "Private entrance", "Garden or courtyard", "Beds and mattresses", "Sofa set", "Wardrobes", "Curtains", "Washing machine", "TV", "Air conditioning", "Ceiling fans", "Water heater", "Mosquito nets"],
+  "Living and storage": ["Sitting room", "Dining area", "Balcony", "Store room", "Laundry area", "Servant quarter (DSQ)", "Private entrance", "Garden or courtyard", "Beds and mattresses", "Sofa set", "Chairs", "Wardrobes", "Curtains", "Washing machine", "TV", "Air conditioning", "Ceiling fans", "Water heater", "Mosquito nets"],
   "Security": ["Gated compound", "CCTV", "Burglar bars", "Electric fence", "Alarm system"],
   "Access and services": ["All-weather road", "Near public transport", "Near shops", "Rubbish collection"],
 };
@@ -133,12 +136,14 @@ export const longStayTermsSchema = z.object({
     security: UTILITY,
     serviceCharge: UTILITY,
   }).strict(),
-  securityDepositMonths: z.coerce.number().int().min(0).max(2),
+  securityDepositMonths: z.coerce.number().refine((n) => [0, 0.5, 1, 2].includes(n), "Choose no deposit, half a month, one month, or two months."),
+  securityDepositAmount: z.number().int().positive().max(400_000_000).nullable().optional(),
   noticePeriodDays: z.coerce.number().int().min(14).max(90),
   balanceMethods: z.array(z.enum(["BANK", "MOBILE_MONEY"])).min(1).max(2),
   residencyRules: z.object({
     petsAllowed: z.boolean(),
-    maxOccupants: z.coerce.number().int().min(1).max(30),
+    maxOccupants: z.coerce.number().int().min(1),
+    useBedroomCapacity: z.boolean().optional(),
     // Living rules of a monthly add-on (section 16). A monthly home keeps its
     // own in services.houseRules; an add-on cannot, because the nightly listing
     // shares those with its guests. Read through livingRulesFor().
@@ -147,12 +152,20 @@ export const longStayTermsSchema = z.object({
       items: z.array(z.string().refine(item => monthlyItems.has(item), "Choose a listed monthly amenity."))
         .min(1).max(monthlyItems.size).refine(items => new Set(items).size === items.length, "Choose each amenity once."),
     }).strict()).max(20).optional(),
+    // Photos of the home let by the month, by what each shows (monthlyPhotos.ts).
+    monthlyPhotos: z.array(z.object({
+      roomCode: z.string().trim().min(1).max(60).nullable(),
+      photos: z.array(z.object({ url: z.string().url().max(2048), area: z.enum(PHOTO_AREAS) }).strict())
+        .min(1).max(20, "Add up to 20 photos for each home.").refine(photos => new Set(photos.map(photo => photo.url)).size === photos.length, "Add each photo once."),
+    }).strict()).max(20).optional(),
     smokingPolicy: z.enum(["outside", "none", "allowed"]).nullable().optional(),
     overnightGuests: z.enum(["allowed", "limited", "none"]).nullable().optional(),
     overnightNights: z.coerce.number().int().min(1).max(30).nullable().optional(),
     quietHours: z.string().trim().max(40).nullable().optional(),
     other: z.string().trim().max(300).nullable().optional(),
-  }).strict().nullable().optional(),
+  }).strict().refine(rules => rules.useBedroomCapacity !== undefined || rules.maxOccupants <= 30, {
+    path: ["maxOccupants"], message: "Enter up to 30 occupants.",
+  }).nullable().optional(),
   availableFrom: z.string().regex(ISO_DAY, "Use a date like 2027-01-01."),
   /** Percent off the monthly rent for leases of 6+ and 12+ months (1 to 30). */
   discounts: z.object({ m6: DISCOUNT.nullable().optional(), m12: DISCOUNT.nullable().optional() }).strict().nullable().optional(),
@@ -173,6 +186,10 @@ export const longStayTermsSchema = z.object({
   }
   if (t.upfrontMonths > t.minTermMonths) {
     ctx.addIssue({ code: "custom", path: ["upfrontMonths"], message: "Months paid up front cannot be more than the minimum term." });
+  }
+  if (t.securityDepositAmount != null) {
+    if (t.securityDepositMonths !== 0) ctx.addIssue({ code: "custom", path: ["securityDepositMonths"], message: "Choose either a rent-based deposit or a custom TZS amount." });
+    if (t.securityDepositAmount > Math.round(rentForTerm(t, t.minTermMonths) * 2)) ctx.addIssue({ code: "custom", path: ["securityDepositAmount"], message: "A custom deposit cannot exceed two months of rent." });
   }
   // Rent format and size follow the same rules a tenancy quote uses.
   try {
@@ -218,6 +235,7 @@ export function termsToRow(terms: LongStayTerms) {
     furnished: terms.furnished,
     utilities: terms.utilities,
     securityDepositMonths: terms.securityDepositMonths,
+    securityDepositAmount: terms.securityDepositAmount ?? null,
     noticePeriodDays: terms.noticePeriodDays,
     balanceMethods: terms.balanceMethods,
     residencyRules: terms.residencyRules ?? null,
@@ -242,6 +260,10 @@ export function discountForTerm(terms: Pick<LongStayTerms, "discounts">, termMon
  */
 export function rentForTerm(terms: Pick<LongStayTerms, "monthlyRent" | "currency" | "discounts">, termMonths: number): number {
   return applyDiscount(terms.monthlyRent, terms.currency, discountForTerm(terms, termMonths));
+}
+
+export function depositForRent(terms: Pick<LongStayTerms, "securityDepositMonths" | "securityDepositAmount">, monthlyRent: number): number {
+  return terms.securityDepositAmount == null ? Math.round(monthlyRent * terms.securityDepositMonths) : terms.securityDepositAmount;
 }
 
 export function quoteLongStayTerm(
@@ -287,6 +309,7 @@ export function rowToTerms(row: any): LongStayTerms | null {
     furnished: row.furnished,
     utilities: row.utilities,
     securityDepositMonths: row.securityDepositMonths,
+    securityDepositAmount: row.securityDepositAmount ?? null,
     noticePeriodDays: row.noticePeriodDays,
     balanceMethods: row.balanceMethods,
     residencyRules: row.residencyRules ?? null,
@@ -320,11 +343,12 @@ export function publicLongStayView(row: any, tenancies: Array<{ status: string; 
     furnished: terms.furnished,
     utilities: terms.utilities,
     securityDepositMonths: terms.securityDepositMonths,
+    securityDepositAmount: terms.securityDepositAmount ?? null,
     noticePeriodDays: terms.noticePeriodDays,
     residencyRules: terms.residencyRules ?? null,
     discounts: terms.discounts ?? null,
     billEstimates: terms.billEstimates ?? null,
-    depositAmount: terms.securityDepositMonths ? rentForTerm(terms, terms.minTermMonths) * terms.securityDepositMonths : 0,
+    depositAmount: depositForRent(terms, rentForTerm(terms, terms.minTermMonths)),
     availableFrom: earliest === "9999-12-31" ? null : earliest,
     availableNow: !reserved && earliest === today,
     reserved,
@@ -344,7 +368,40 @@ export function wholeHomeRefusal(spec: unknown): string | null {
     ? "Choose which rooms or units are available monthly." : null;
 }
 
-type MonthlyLine = { roomCode: string; maxLeases: number; monthlyRent: number };
+type MonthlyLine = { roomCode: string; maxLeases: number; monthlyRent: number; maxOccupants?: number };
+
+function declaredUnitCapacity(room: { bookingMode?: string; bedrooms?: unknown; maxGuestsPerUnit?: unknown } | null): number | null {
+  if (!room) return null;
+  const valid = (value: number) => Number.isInteger(value) && value >= 1 && value <= 99;
+  if (room.bookingMode === "ROOM") {
+    const capacity = Number(room.maxGuestsPerUnit);
+    return valid(capacity) ? capacity : null;
+  }
+  if (!Array.isArray(room.bedrooms) || !room.bedrooms.length) return null;
+  const capacities = Array.from(room.bedrooms, bedroom => Number(bedroom?.sleeps));
+  return capacities.every(valid) ? capacities.reduce((sum, capacity) => sum + capacity, 0) : null;
+}
+
+function unitOccupants(terms: LongStayTerms, capacity: number | null): number | undefined {
+  const rules = terms.residencyRules;
+  if (!rules || rules.useBedroomCapacity === undefined) return undefined;
+  if (capacity == null) return rules.maxOccupants;
+  return rules.useBedroomCapacity ? capacity : Math.min(capacity, rules.maxOccupants);
+}
+
+function syncListingOccupants(spec: unknown, terms: LongStayTerms) {
+  const rules = terms.residencyRules;
+  if (!rules || rules.useBedroomCapacity === undefined) return;
+  const rooms = roomsSpecEntries(spec) as Array<Parameters<typeof declaredUnitCapacity>[0]>;
+  const capacities = rooms.map(declaredUnitCapacity).filter((capacity): capacity is number => capacity != null);
+  if (!capacities.length || capacities.length !== rooms.length) {
+    if (rules.useBedroomCapacity) throw new LongStayListingError("Declare a capacity for every layout or set a manual occupancy limit.");
+    if (rules.maxOccupants > 30) throw new LongStayListingError("Enter up to 30 occupants when a layout has no declared capacity.");
+    return;
+  }
+  const largest = Math.max(...capacities);
+  rules.maxOccupants = rules.useBedroomCapacity ? largest : Math.min(largest, rules.maxOccupants);
+}
 
 // Derive codes and capacity from the same inventory used by the property calendar.
 function monthlyLines(spec: unknown, terms: LongStayTerms): MonthlyLine[] {
@@ -370,7 +427,8 @@ function monthlyLines(spec: unknown, terms: LongStayTerms): MonthlyLine[] {
     if (!Number.isSafeInteger(monthlyRent) || monthlyRent < 1 || monthlyRent > 200_000_000) throw new LongStayListingError("Enter each monthly rent in whole TZS, up to 200,000,000.");
     try { computeLongStayQuote({ monthlyRent, currency: "TZS", termMonths: terms.minTermMonths, upfrontMonths: Math.min(terms.minTermMonths, terms.upfrontMonths) }); }
     catch { throw new LongStayListingError("Check the monthly price and lease term for " + name + "."); }
-    return { roomCode, maxLeases, monthlyRent };
+    const maxOccupants = unitOccupants(terms, declaredUnitCapacity(room));
+    return { roomCode, maxLeases, monthlyRent, ...(maxOccupants === undefined ? {} : { maxOccupants }) };
   });
 }
 async function hasOpenTenancy(db: any, propertyId: number): Promise<boolean> {
@@ -420,6 +478,15 @@ export async function validateRentalMode(db: any, input: {
     // The landlord may choose monthly before the terms are finished; submit still requires them.
     if (input.terms == null) return { rentalMode: "LONG_STAY", terms: null };
     const terms = parseLongStayTerms(input.terms);
+    const furnishingRefusal = furnishingInventoryRefusal(input.roomsSpec, terms.furnished);
+    if (furnishingRefusal) throw new LongStayListingError(furnishingRefusal);
+    for (const room of roomsSpecEntries(input.roomsSpec) as Array<{ roomType?: string; roomImages?: unknown; roomPhotoAreas?: unknown } | null>) {
+      // Older layouts can still be managed through existing property tools.
+      if (room?.roomPhotoAreas === undefined) continue;
+      const refusal = longStayUnitPhotoRefusal(room.roomImages, room.roomPhotoAreas);
+      if (refusal) throw new LongStayListingError(room.roomType ? `${room.roomType}: ${refusal}` : refusal);
+    }
+    syncListingOccupants(input.roomsSpec, terms);
     const lines = monthlyLines(input.roomsSpec, terms);
     if (lines.length) terms.monthlyRent = Math.min(...lines.map(line => line.monthlyRent));
     return { rentalMode: "LONG_STAY", terms, lines };
@@ -471,14 +538,17 @@ export async function longStaySubmitRefusal(db: any, property: { id: number; own
   if (row.currency !== "TZS") return "Update the monthly rent and estimates to TZS before submitting.";
   try {
     const terms = longStayTermsSchema.parse(rowToTerms(row));
+    syncListingOccupants(rooms?.roomsSpec, terms);
     const expected = monthlyLines(rooms?.roomsSpec, terms);
     const saved = Array.isArray(row.addonRooms) ? row.addonRooms : [];
-    if (expected.length !== saved.length || expected.some((line, i) => line.roomCode !== saved[i]?.roomCode ||
-        line.maxLeases !== saved[i]?.maxLeases || line.monthlyRent !== saved[i]?.monthlyRent)) {
+    if (terms.residencyRules?.maxOccupants !== row.residencyRules?.maxOccupants ||
+        expected.length !== saved.length || expected.some((line, i) => line.roomCode !== saved[i]?.roomCode ||
+        line.maxLeases !== saved[i]?.maxLeases || line.monthlyRent !== saved[i]?.monthlyRent || line.maxOccupants !== saved[i]?.maxOccupants)) {
       return "Save the current rooms and monthly rates together before submitting.";
     }
   } catch {
     return "The monthly terms are incomplete. Open them and save again.";
   }
-  return null;
+  // The rooms can change after the terms were saved, so the furnishing promise is checked again.
+  return furnishingInventoryRefusal(rooms?.roomsSpec, row.furnished);
 }
