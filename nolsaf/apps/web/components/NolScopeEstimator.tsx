@@ -12,6 +12,7 @@
  */
 
 import NolScopeGateway from "./NolScopeGateway";
+import { noteAct } from "@/lib/visitSteps";
 import NolScopeActivities, { type ActivityPlace } from "@/components/NolScopeActivities";
 import DatePickerField from "@/components/DatePickerField";
 import { openAdminReportPrintWindow, renderAndPrintAdminReport, updateAdminReportPrintWindowStatus } from "@/lib/adminReportPrint";
@@ -494,7 +495,7 @@ export default function NolScopeEstimator() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) setEstimateError(data?.error ?? "We could not build this estimate.");
+      if (!res.ok) { setEstimateError(data?.error ?? "We could not build this estimate."); noteAct("TROUBLE", "NO_COST"); }
       else {
         // Let a fast response complete one orbit. Errors and reduced motion skip the delay.
         const remaining = 1800 - (Date.now() - started);
@@ -502,8 +503,10 @@ export default function NolScopeEstimator() {
           await new Promise(resolve => window.setTimeout(resolve, remaining));
         }
         setResult(data);
+        noteAct("SENT", "Trip cost");
       }
     } catch {
+      noteAct("TROUBLE", "NO_COST");
       setEstimateError("Network error. Please try again.");
     } finally {
       setLoadingEstimate(false);

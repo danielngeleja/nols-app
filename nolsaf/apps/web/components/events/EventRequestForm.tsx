@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { noteAct } from "@/lib/visitSteps";
 import Link from "next/link";
 import { Armchair, ArrowLeft, ArrowRight, CalendarClock, Check, Clock3, Handshake, MapPin, PersonStanding, UsersRound } from "lucide-react";
 import apiClient from "@/lib/apiClient";
@@ -305,8 +306,10 @@ function RequestEditor({ source, onCreated }: { source?: Source; onCreated?: () 
             eventType: type, people: guestCount, seating, package: selectedPackage.key, assisted,
           });
           setReceipt(data);
+          noteAct("SENT", "Event venue");
           void onCreated?.();
         } catch (cause) {
+          noteAct("TROUBLE", "NOT_BOOKED");
           setError(requestError(cause, "Couldn’t send the request. Try again."));
         } finally {
           submitting.current = false;

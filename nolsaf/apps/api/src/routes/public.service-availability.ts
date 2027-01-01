@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { prisma } from "@nolsaf/prisma";
 import { getTransportAvailability, listPaymentMethodAvailability } from "../lib/serviceAvailability.js";
+import { cardReady, notPaid } from "../lib/payRefusal.js";
 
 export const router = Router();
 
@@ -23,7 +24,9 @@ router.get("/transport", async (req, res) => {
 
 /** GET /payment-methods — every provider with its current enabled/disabled state + reason. */
 router.get("/payment-methods", async (_req, res) => {
-  res.json(await listPaymentMethodAvailability());
+  const ways = await listPaymentMethodAvailability();
+  // A card that cannot be taken is never offered, whatever the switch says.
+  res.json(cardReady() ? ways : ways.map((way) => (way.provider === "CARD" && way.isEnabled ? { ...way, isEnabled: false, reason: notPaid("WAY_CLOSED").message } : way)));
 });
 
 export default router;

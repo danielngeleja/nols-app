@@ -169,6 +169,36 @@ export const limitNewsletterSubscribe = rateLimit({
   keyGenerator: (req) => `newsletter:${req.ip || req.socket.remoteAddress || "unknown"}`,
 });
 
+/** The stop page of a greeting SMS: room for a few taps, none for guessing codes. */
+export const limitMessageStop = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many tries. Please wait a few minutes." },
+  keyGenerator: (req) => `message-stop:${req.ip || req.socket.remoteAddress || "unknown"}`,
+});
+
+/** Page steps: roomy, as many phones share one address, yet no door for flooding the table. */
+export const limitVisitSteps = rateLimit({
+  windowMs: 60_000,
+  limit: 300,
+  standardHeaders: false,
+  legacyHeaders: false,
+  message: { ok: false },
+  keyGenerator: (req) => `visit-steps:${req.ip || req.socket.remoteAddress || "unknown"}`,
+});
+
+/** Test messages an admin sends to themself. */
+export const limitUserMessageTest = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Five tests in 15 minutes is the most. Please wait." },
+  keyGenerator: (req: any) => `user-message-test:${req.user?.id ?? req.ip ?? "unknown"}`,
+});
+
 export const limitPublicCareerApply = rateLimit({
   windowMs: 15 * 60_000,
   limit: 5,

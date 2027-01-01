@@ -1,0 +1,54 @@
+/* One hotel day on two lines. Phones: the day slides sideways, and the two names stay in place. */
+.both, .both * { box-sizing: border-box; }
+.both { --dash: #c9a27a; --go: #02665e; margin-top: 22px; border: 1px solid #bcd8d0; border-radius: 8px; background: #fff; overflow: hidden; }
+.both :where(p, h3) { margin: 0; }
+.both :where(b, small) { display: block; }
+.both :where(i, u) { font-style: normal; text-decoration: none; }
+.both u { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.lines { display: grid; grid-template-columns: repeat(5, 148px); grid-template-rows: 58px auto auto auto auto; padding: 6px 0 0; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
+.name { grid-column: 1 / -1; grid-row: 2; position: relative; padding: 11px 0 0 !important; border-top: 1px solid #dcebe6; }
+.name > span { position: sticky; left: 14px; display: inline-block; max-width: calc(100vw - 28px); }
+.name[data-move] { grid-row: 4; background: #eaf5f1; }
+.name b { font-size: 18px; line-height: 1.25; font-weight: 700; }
+.name small { margin-top: 1px; color: #3c544e; font-size: 14px; line-height: 1.35; }
+.name[data-move] b { color: var(--go); }
+.stop { display: contents; }
+.stop h3, .stop p { grid-column: calc(var(--i) + 1); }
+.stop h3 { grid-row: 1; align-self: center; padding: 0 8px; color: #17332d; font-size: 15px; line-height: 1.3; font-weight: 700; text-align: center; text-wrap: balance; scroll-snap-align: start; }
+.stop p { grid-row: 3; position: relative; display: grid; justify-items: center; align-content: start; gap: 9px; padding: 15px 9px 18px; text-align: center; font-size: 14.5px; line-height: 1.35; }
+.stop [data-move] { grid-row: 5; background: #eaf5f1; }
+.stop i { position: relative; z-index: 1; display: grid; place-items: center; width: 50px; height: 50px; border: 2px solid #cfd9d6; border-radius: 50%; background: #fff; color: #7b8f89; }
+.stop span { position: relative; color: #546b65; text-wrap: balance; }
+.stop [data-hand="true"] i { border: 2px dashed var(--dash); color: #a8560c; }
+.stop [data-hand="true"] span { color: #8a4708; font-weight: 700; }
+.stop [data-move] i { border-color: var(--go); background: var(--go); color: #fff; }
+.stop [data-move] span { color: #0b4f48; font-weight: 700; }
+
+/* The line: broken on one side, whole on the other, with a slow light on the whole one. */
+.stop p::before { content: ""; position: absolute; left: -50%; top: 38.5px; width: 100%; border-top: 3px dotted #d2dbd8; }
+.stop [data-move]::before { height: 3px; border: 0; background: #7dbfb0; }
+.name + .name + .stop p::before { display: none; }
+.stop [data-move] i::after { content: ""; position: absolute; inset: -7px; border: 2px solid #0aa08f; border-radius: 50%; opacity: 0; animation: reach 7.5s calc(var(--i) * 1.1s) ease-out infinite; }
+
+.later { padding: 15px 16px 17px !important; border-top: 1px solid #dcebe6; background: #fff; color: #3c544e; font-size: 15px; line-height: 1.45; text-align: center; text-wrap: balance; }
+.later b { display: inline; color: #10221f; }
+
+@media (min-width: 960px) {
+  .both { margin-top: 30px; }
+  .lines { grid-template-columns: 236px repeat(5, minmax(0, 1fr)); grid-template-rows: 76px auto auto; padding: 0 22px 0 0; overflow: visible; background: linear-gradient(#eaf5f1, #eaf5f1) 0 100% / 100% 154px no-repeat; }
+  .name, .name[data-move] { grid-column: 1; grid-row: 2; align-self: center; padding: 0 12px 0 34px !important; border: 0; background: none; }
+  .name[data-move] { grid-row: 3; }
+  .name > span { position: static; }
+  .name b { font-size: 22px; }
+  .name small { font-size: 14.5px; }
+  .stop h3, .stop p { grid-column: calc(var(--i) + 2); }
+  .stop h3 { font-size: 15.5px; }
+  .stop p { grid-row: 2; height: 154px; padding: 26px 10px 0; gap: 10px; font-size: 15px; }
+  .stop [data-move] { grid-row: 3; background: none; }
+  .stop i { width: 54px; height: 54px; }
+  .stop p::before { top: 51.5px; }
+  .later { padding: 16px 20px 18px !important; font-size: 16px; }
+}
+@keyframes reach { 0% { opacity: 0; transform: scale(.86); } 5% { opacity: .9; } 17%, 100% { opacity: 0; transform: scale(1.16); } }
+@media (prefers-reduced-motion: reduce) { .both *, .both *::after { animation: none !important; } }

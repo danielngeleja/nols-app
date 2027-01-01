@@ -58,6 +58,7 @@ import {
   ArrowUpDown,
 } from "lucide-react";
 import SectionSeparator from "../../../components/SectionSeparator";
+import { noteAct } from "@/lib/visitSteps";
 import { REGIONS } from "@/lib/tzRegions";
 import { REGIONS_FULL_DATA } from "@/lib/tzRegionsFull";
 import PublicApprovedPropertyCard, { type PublicApprovedPropertyCardData } from "../../../components/PublicApprovedPropertyCard";
@@ -549,6 +550,8 @@ export default function PropertiesPage() {
   const [data, setData] = useState<ListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const foundNothing = !loading && !error && data?.items?.length === 0;
+  useEffect(() => { if (foundNothing) noteAct("TROUBLE", "NOTHING_FOUND"); }, [foundNothing]);
   const [pageNotice, setPageNotice] = useState<string | null>(null);
   const [systemCommission, setSystemCommission] = useState<number>(0);
 

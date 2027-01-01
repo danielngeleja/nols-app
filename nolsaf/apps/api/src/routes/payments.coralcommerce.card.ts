@@ -35,6 +35,7 @@ import { markNrmsPaymentFailed, reconcileNrmsPaymentAndAccrue } from "../lib/nrm
 import { nrmsTokenFromCoralInitiationPayload } from "../lib/nrmsCoral.js";
 import { releaseFailedBookingPayment } from "../lib/bookingPaymentAttempt.js";
 import { notifyAdmins, notifyOwner, notifyUser } from "../lib/notifications.js";
+import { notPaid, providerRefused, refusalCode } from "../lib/payRefusal.js";
 
 const router = Router();
 const coralFormParser = multer().none();
@@ -210,7 +211,7 @@ router.post("/initiate", requireAuth, coralUserLimiter, coralTargetLimiter, asyn
 
     const config = requiredCoralConfig();
     if (!config) {
-      return res.status(503).json({ error: "payment_unavailable", message: "Card payments are not configured" });
+      return res.status(503).json({ error: "payment_unavailable", ...notPaid("WAY_CLOSED") });
     }
 
     // The cached entry holds a Coral checkout URL whose postback URLs were built
@@ -304,7 +305,7 @@ router.post("/initiate", requireAuth, coralUserLimiter, coralTargetLimiter, asyn
       apiRes = await coralPostJson64(coralPayload);
     } catch (err: any) {
       console.error("[CoralCommerce/Card] request failed:", err?.message ?? "unknown");
-      return res.status(503).json({ error: "payment_unavailable", message: "Payment service temporarily unavailable" });
+      return res.status(503).json({ error: "payment_unavailable", ...notPaid("SERVICE_DOWN") });
     }
 
     if (!apiRes.ok) {
@@ -315,7 +316,7 @@ router.post("/initiate", requireAuth, coralUserLimiter, coralTargetLimiter, asyn
         bodyPreview: apiRes.body.slice(0, 300),
         apiUrl: CORAL_UCF_API_URL,
       }));
-      return res.status(502).json({ error: "payment_failed", message: "Card payment could not be initiated" });
+      return res.status(502).json({ error: "payment_failed", ...notPaid("OTHER") });
     }
 
     let coralResult;
@@ -327,7 +328,7 @@ router.post("/initiate", requireAuth, coralUserLimiter, coralTargetLimiter, asyn
         paymentRef,
         bodyPreview: apiRes.body.slice(0, 300),
       }));
-      return res.status(502).json({ error: "payment_failed", message: "Unexpected response from payment provider" });
+      return res.status(502).json({ error: "payment_failed", ...notPaid("OTHER") });
     }
 
     if (coralResult.code !== "000" || !coralResult.redirectUrl) {
@@ -340,7 +341,7 @@ router.post("/initiate", requireAuth, coralUserLimiter, coralTargetLimiter, asyn
       }));
       return res.status(502).json({
         error: "payment_failed",
-        message: coralResult.message || "Card payment could not be initiated",
+        ...providerRefused(coralResult.message),
       });
     }
 
@@ -492,7 +493,7 @@ router.post("/tenancy/initiate", requireAuth, noSupportSession, coralUserLimiter
     const cardGate = await getPaymentMethodAvailability("CARD");
     if (!cardGate.enabled) return res.status(400).json({ error: "payment_method_unavailable", message: cardGate.reason });
     const config = requiredCoralConfig();
-    if (!config) return res.status(503).json({ error: "payment_unavailable", message: "Card payments are not configured" });
+    if (!config) return res.status(503).json({ error: "payment_unavailable", ...notPaid("WAY_CLOSED") });
 
     const tenancy = await loadOwnTenancy(prisma, parsed.data.ref, "TENANT", userId);
     const charge = await checkTenancyPayable(prisma, tenancy, userId);
@@ -551,21 +552,21 @@ router.post("/tenancy/initiate", requireAuth, noSupportSession, coralUserLimiter
       apiRes = await coralPostJson64(coralBody);
     } catch (err: any) {
       console.error("[CoralCommerce/Card] long-stay request failed:", err?.message ?? "unknown");
-      return res.status(503).json({ error: "payment_unavailable", message: "Payment service temporarily unavailable" });
+      return res.status(503).json({ error: "payment_unavailable", ...notPaid("SERVICE_DOWN") });
     }
     if (!apiRes.ok) {
       console.error("[CoralCommerce/Card] long-stay non-2xx", JSON.stringify({ paymentRef, httpStatus: apiRes.status, bodyPreview: apiRes.body.slice(0, 300) }));
-      return res.status(502).json({ error: "payment_failed", message: "Card payment could not be started" });
+      return res.status(502).json({ error: "payment_failed", ...notPaid("OTHER") });
     }
     let coralResult;
     try {
       coralResult = parseCoralInitiateResponse(apiRes.body);
     } catch {
-      return res.status(502).json({ error: "payment_failed", message: "Unexpected response from payment provider" });
+      return res.status(502).json({ error: "payment_failed", ...notPaid("OTHER") });
     }
     if (coralResult.code !== "000" || !coralResult.redirectUrl) {
       console.error("[CoralCommerce/Card] long-stay initiation rejected", JSON.stringify({ paymentRef, code: coralResult.code, message: coralResult.message }));
-      return res.status(502).json({ error: "payment_failed", message: coralResult.message || "Card payment could not be started" });
+      return res.status(502).json({ error: "payment_failed", ...providerRefused(coralResult.message) });
     }
 
     const published = await prisma.$transaction(async (tx) => {
@@ -614,7 +615,7 @@ router.post("/ride/initiate", requireAuth, noSupportSession, coralUserLimiter, a
     const cardGate = await getPaymentMethodAvailability("CARD");
     if (!cardGate.enabled) return res.status(400).json({ error: "payment_method_unavailable", message: cardGate.reason });
     const config = requiredCoralConfig();
-    if (!config) return res.status(503).json({ error: "payment_unavailable", message: "Card payments are not configured" });
+    if (!config) return res.status(503).json({ error: "payment_unavailable", ...notPaid("WAY_CLOSED") });
     const ride = await findOwnRide(parsed.data.ride, userId);
     if (!ride) return res.status(404).json({ error: "not_found", message: "Ride not found" });
     const amount = payableRide(ride);
@@ -632,13 +633,13 @@ router.post("/ride/initiate", requireAuth, noSupportSession, coralUserLimiter, a
       answer = await coralPostJson64(order);
     } catch (error: any) {
       console.error("[CoralCommerce/Card] ride request failed:", error?.message ?? "unknown");
-      return res.status(503).json({ error: "payment_unavailable", message: "Payment service temporarily unavailable" });
+      return res.status(503).json({ error: "payment_unavailable", ...notPaid("SERVICE_DOWN") });
     }
     let result: ReturnType<typeof parseCoralInitiateResponse> | null = null;
     try { result = answer.ok ? parseCoralInitiateResponse(answer.body) : null; } catch { /* Refused just below. */ }
     if (result?.code !== "000" || !result.redirectUrl) {
       console.error("[CoralCommerce/Card] ride initiation rejected", JSON.stringify({ paymentRef, httpStatus: answer.status, code: result?.code, message: result?.message }));
-      return res.status(502).json({ error: "payment_failed", message: result?.message || "Card payment could not be started" });
+      return res.status(502).json({ error: "payment_failed", ...providerRefused(result?.message) });
     }
     open = null;
     return res.json({ ok: true, paymentRef, checkoutUrl: result.redirectUrl, status: "PENDING" });
@@ -957,6 +958,8 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
     ? ride.expected
     : Math.round(Number(nrmsPaymentToken?.amount ?? 0));
 
+  // Why it was refused is kept beside what Coral sent, so the guest can be told.
+  const kept = (isFailure ? { ...(notice.raw as any), refusal: refusalCode(notice.message, notice.isoCode) } : notice.raw) as any;
   // For NRMS, a provider success is not yet a settled payment. Keep its event
   // pending until the statement and account update commit below.
   const statusBeforeSettlement = isSuccess && nrmsPaymentToken ? "PENDING" : eventStatus;
@@ -986,7 +989,7 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
         rawStatus: notice.status || notice.code || null,
         // PaymentEvent has no tenancy column: the target rides in the payload
         // and is compared below, so one Coral transaction can never settle two.
-        payload: tenancy ? { ...(notice.raw as any), nolsafTenancyRef: tenancy.publicRef } : ride ? { ...(notice.raw as any), rideId: ride.id, paymentRef } : notice.raw,
+        payload: tenancy ? { ...kept, nolsafTenancyRef: tenancy.publicRef } : ride ? { ...kept, rideId: ride.id, paymentRef } : kept,
       },
     });
     createdEvent = true;
@@ -1022,7 +1025,7 @@ async function handleCoralNotification(kind: "callback" | "postback", encryptedV
       data: {
         status: statusBeforeSettlement,
         rawStatus: notice.status || notice.code || undefined,
-        payload: tenancy ? { ...(notice.raw as any), nolsafTenancyRef: tenancy.publicRef } : ride ? { ...(notice.raw as any), rideId: ride.id, paymentRef } : notice.raw,
+        payload: tenancy ? { ...kept, nolsafTenancyRef: tenancy.publicRef } : ride ? { ...kept, rideId: ride.id, paymentRef } : kept,
       },
     });
   }

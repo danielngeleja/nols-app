@@ -13,6 +13,7 @@ import css from '@/components/groupstays/group-stays.module.css';
 import { REGIONS as TZ_REGIONS } from '@/lib/tzRegions';
 import { groupStayReturn, keepEventTrip } from '@/lib/eventTrip';
 import { keepGroupList, takeGroupList } from '@/lib/groupStayList';
+import { noteAct } from '@/lib/visitSteps';
 import { eventReturn, goBackFromProperty } from '@/lib/propertyNavigation';
 import { startRouteProgress } from '@/components/RouteProgress';
 import { eventDays } from '@/lib/eventStays';
@@ -690,6 +691,7 @@ export default function GroupStaysCard({ onCloseAction }: { onCloseAction?: () =
         // Not our own answer (a gateway gave up): the request may still have arrived.
         if (!data && response.status >= 500) return setSending('unknown');
         setSending('idle');
+        noteAct('TROUBLE', 'NOT_BOOKED');
         setErrors(response.status === 400 && Array.isArray(data?.details)
           ? [...new Set<string>(data.details.map((err: any) => String(err.message)))].slice(0, 5)
           : [data?.error || 'We could not send your request. Please try again.']);
@@ -698,6 +700,7 @@ export default function GroupStaysCard({ onCloseAction }: { onCloseAction?: () =
 
       try { localStorage.removeItem(DRAFT_KEY); } catch {}
       setHasSavedDraft(false);
+      noteAct('SENT', 'Group stay');
       // The line runs to its end, then opens into the next screen.
       setSending('sent');
       if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) await new Promise((done) => window.setTimeout(done, 420));

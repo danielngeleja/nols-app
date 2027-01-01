@@ -1,7 +1,7 @@
 import Link from "@/components/PolicyLink";
 import { TermsSection } from "./Terms";
 
-export const COOKIES_LAST_UPDATED = "24 December 2026";
+export const COOKIES_LAST_UPDATED = "1 January 2027";
 
 export const COOKIES_SECTIONS: TermsSection[] = [
   {
@@ -62,7 +62,7 @@ export const COOKIES_SECTIONS: TermsSection[] = [
 
         <p>
           <strong>2.3 Analytics and Performance Cookies</strong><br />
-          These cookies help us understand how visitors interact with our platform by collecting and reporting information anonymously;<br />
+          These cookies help us understand how visitors interact with our platform by noting which pages are opened. If you are signed in, this is linked to your account for thirty (30) days; after that only totals remain;<br />
           a. <strong>Usage Analytics:</strong> These cookies collect information about how you use our website, such as which pages you visit most often, how long you spend on pages, and any error messages you encounter. This information helps us improve the design and functionality of our platform.<br />
           b. <strong>Performance Monitoring:</strong> These cookies help us monitor the performance of our Services, identifying slow-loading pages, errors, and areas that need optimization.<br />
           c. <strong>Feature Usage:</strong> These cookies track which features are most popular and which are rarely used, helping us prioritize development efforts.<br />
@@ -157,7 +157,7 @@ export const COOKIES_SECTIONS: TermsSection[] = [
           a. <strong>Authentication Cookies:</strong> Expire according to the applicable session policy for your role or when you explicitly log out<br />
           b. <strong>Cookie Consent and Preferences:</strong> May remain on your device until you clear site data, reset preferences, or we ask for renewed consent<br />
           c. <strong>Preference Cookies and Local Storage:</strong> May remain on your device until you change preferences, clear site data, or uninstall the app<br />
-          d. <strong>Analytics or Marketing Cookies:</strong> Where enabled, these usually expire based on the provider's configured retention period<br />
+          d. <strong>Analytics or Marketing Cookies:</strong> Your visit's own key goes when you close the tab, and the pages noted are kept for thirty (30) days. Where a provider's cookie is enabled, it expires by that provider's own period<br />
           e. <strong>Device Cookie (nolsaf_device):</strong> Remains for up to 400 days from the last time it is renewed, or until you clear your cookies<br />
           <em>Example: Your authentication cookie might be set to expire after 30 days of inactivity. If you log in every day, it keeps refreshing. But if you don&#39;t visit for 30 days, the cookie expires and you&#39;ll need to log in again for security.</em>
         </p>

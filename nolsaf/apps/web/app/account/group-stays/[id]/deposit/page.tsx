@@ -23,6 +23,9 @@ import {
   AlertCircle,
 } from "lucide-react";
 import apiClient from "@/lib/apiClient";
+import { noteAct } from "@/lib/visitSteps";
+import { usePaySteps } from "@/components/booking/pay/usePaySteps";
+import { useRefusal, type Refusal } from "@/components/booking/pay/useRefusal";
 import { type PaymentChannel } from "@/components/PaymentChannelSelector";
 import {
   BANK_OTP_INSTRUCTIONS,
@@ -58,6 +61,7 @@ type DepositStatus = {
   paymentMode?: "FULL" | "DEPOSIT";
   depositPaid?: boolean | null;
   depositDueAt?: string | null;
+  refusal?: Refusal | null;
 };
 
 // Network detection from the dialling prefix lives in lib/tzMobileMoney so the
@@ -166,6 +170,7 @@ export default function GroupStayDepositPage() {
 
   const [status, setStatus] = useState<Status>("idle");
   const [submitting, setSubmitting] = useState(false);
+  const refusal = useRefusal(), seen = refusal.fresh;
   const [error, setError] = useState<string | null>(null);
   const [cardFailMessage, setCardFailMessage] = useState<string | null>(null);
   const [remaining, setRemaining] = useState(PAYMENT_WAIT_SECONDS);
@@ -199,9 +204,12 @@ export default function GroupStayDepositPage() {
       setLoadError("Could not load this booking's deposit.");
     } else {
       setDeposit(d);
+      seen(d.refusal);
       if (d.depositPaid) setStatus("success");
+      else noteAct("PAY", "Group stay");
     }
     setLoading(false);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `seen` only touches refs
   }, [fetchStatus]);
 
   useEffect(() => {
@@ -236,8 +244,17 @@ export default function GroupStayDepositPage() {
         stopPolling();
         setDeposit(d);
         setStatus("success");
+        return;
+      }
+      // They cancelled, or had too little: say so now, not when the time is up.
+      const refused = d && seen(d.refusal);
+      if (refused) {
+        stopPolling();
+        setCardFailMessage(refused.message);
+        setStatus("failed");
       }
     }, POLL_INTERVAL_MS);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `seen` only touches refs
   }, [fetchStatus, stopPolling]);
 
   // Card checkout returns here with ?cardReturn=success|pending|failed (see the
@@ -257,7 +274,7 @@ export default function GroupStayDepositPage() {
       // The bank said yes; wait for our record of it before showing success
       startPolling();
     } else if (cardReturn === "failed") {
-      setCardFailMessage(qs.get("message"));
+      setCardFailMessage(deposit.refusal?.message ?? null);
       setStatus("failed");
     }
   }, [deposit, startPolling]);
@@ -294,6 +311,8 @@ export default function GroupStayDepositPage() {
       });
       startPolling();
     } catch (e: any) {
+      refusal.note(e?.response?.data);
+      noteAct("TROUBLE", refusal.why.current ?? "NOT_SENT");
       setError(errMsg(e, "Payment could not be initiated. Please try again."));
     } finally {
       setSubmitting(false);
@@ -313,6 +332,8 @@ export default function GroupStayDepositPage() {
       });
       startPolling();
     } catch (e: any) {
+      refusal.note(e?.response?.data);
+      noteAct("TROUBLE", refusal.why.current ?? "NOT_SENT");
       setError(errMsg(e, "Bank checkout could not be started. Please try again."));
     } finally {
       setSubmitting(false);
@@ -333,11 +354,15 @@ export default function GroupStayDepositPage() {
       }
       setError("Card payment is not available yet. Use mobile money or bank.");
     } catch (e: any) {
+      refusal.note(e?.response?.data);
+      noteAct("TROUBLE", refusal.why.current ?? "NOT_SENT");
       setError(errMsg(e, "Card checkout could not be started. Please try again."));
     } finally {
       setSubmitting(false);
     }
   }
+
+  usePaySteps(status, { why: refusal.why, refused: channel === "CARD", excused: false });
 
   const phoneValid = phoneState.valid;
   const bankReady = !!bankCode && !!bankAccount.trim() && !!bankMobile.trim() && !!bankOtp.trim();
@@ -688,15 +713,10 @@ export default function GroupStayDepositPage() {
                   <AlertCircle className="h-5 w-5 text-rose-700" aria-hidden />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <h2 className="m-0 text-lg font-bold leading-tight text-slate-950 sm:text-xl">Card payment not completed</h2>
+                  <h2 className="m-0 text-lg font-bold leading-tight text-slate-950 sm:text-xl">{channel === "CARD" ? "Card payment not completed" : "The payment did not go through"}</h2>
                   <p className="m-0 mt-1.5 text-sm leading-6 text-slate-600">
-                    The bank did not approve this payment. Your group stay is still reserved, so try the card again or pay with mobile money or bank.
+                    {cardFailMessage ?? "The bank did not approve this payment."} Your group stay is still reserved.
                   </p>
-                  {cardFailMessage ? (
-                    <p className="m-0 mt-2 inline-flex rounded-lg bg-slate-50 px-2.5 py-1.5 text-[12px] text-slate-500 ring-1 ring-slate-200">
-                      {`Bank response: ${cardFailMessage}`}
-                    </p>
-                  ) : null}
                 </div>
               </div>
             </div>

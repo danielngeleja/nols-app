@@ -31,6 +31,7 @@ import {
   azampayCardPost,
   makePaymentRateLimiter,
 } from "../lib/azampay.helpers.js";
+import { notPaid } from "../lib/payRefusal.js";
 
 const router = Router();
 
@@ -136,7 +137,7 @@ router.post(
       ].filter(Boolean);
       if (missingCard.length) {
         console.error(`[AzamPay/Card] Card payments not configured — missing env var(s): ${missingCard.join(", ")}`);
-        return res.status(503).json({ error: "payment_unavailable", message: "Card payments are not configured" });
+        return res.status(503).json({ error: "payment_unavailable", ...notPaid("WAY_CLOSED") });
       }
 
       // 4. Load invoice

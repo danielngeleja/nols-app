@@ -11,7 +11,7 @@ export type KnownPaymentProvider = {
   defaultReason: string | null;
 };
 
-const NOT_CONFIGURED_REASON = "This payment method is not configured for checkout yet.";
+const NOT_CONFIGURED_REASON = "This way to pay is not open yet.";
 
 export const KNOWN_PAYMENT_PROVIDERS: KnownPaymentProvider[] = [
   { provider: "Airtel", label: "Airtel Money", defaultEnabled: true, defaultReason: null },

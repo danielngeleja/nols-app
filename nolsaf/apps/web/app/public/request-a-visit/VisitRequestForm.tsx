@@ -7,6 +7,7 @@
  * field is a hidden bot trap.
  */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { noteAct } from "@/lib/visitSteps";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, BadgeCheck, BedDouble, Building2, CalendarCheck, Check, CircleHelp, Home, Hotel, Layers, Loader2, Minus, Palmtree, PhoneCall, Plus, Tent, Trees, UserRound } from "lucide-react";
 import apiClient from "@/lib/apiClient";
@@ -89,7 +90,7 @@ export default function VisitRequestForm() {
       const { data } = await apiClient.post<{ ref: string; repeat?: boolean; codeSent?: boolean; phone?: string; minutes?: number }>("/api/public/visit-requests", { ...form, estimatedRooms: rooms, ...(event ? { event: event.slug, city: event.city, by: event.by || null } : {}), ...(read ? { code: read } : {}) });
       moved.current = true;
       if (data.codeSent) { setCode(""); setAsked({ phone: data.phone || form.contactPhone, minutes: data.minutes ?? 5, sentAt: Date.now() }); }
-      else setDone({ ref: data.ref, repeat: Boolean(data.repeat) });
+      else { setDone({ ref: data.ref, repeat: Boolean(data.repeat) }); noteAct("SENT", "Visit request"); }
     } catch (cause: any) {
       if (cause?.response?.data?.code) setCode("");
       setError(cause?.response?.data?.error || "Could not send your request. Please check your connection and try again.");

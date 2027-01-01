@@ -11,6 +11,9 @@ import { startTransportAutoDispatch } from "./transportAutoDispatch.js";
 import { setLeadershipLostHandler, startLeaderElection } from "./leaderLock.js";
 import { startLifecycleHealthWorker } from "./lifecycleHealth.js";
 import { startGuestSmsCampaignWorker } from "./guestSmsCampaigns.js";
+import { startUserMessagesWorker } from "./userMessages.js";
+import { startNewsletterWorker } from "./newsletter.js";
+import { startVisitStepsWorker } from "./visitSteps.js";
 import { startDailyOccupiedHousekeepingWorker } from "./dailyOccupiedHousekeeping.js";
 import { startNrmsDunningWorker } from "./nrmsDunning.js";
 import { startNrmsFiscalDeliveryWorker } from "./nrmsFiscalDelivery.js";
@@ -139,6 +142,10 @@ export function startBackgroundWorkers(io: SocketServer): void {
       // Flip lapsed agent request-to-book holds to EXPIRED and free their rooms.
       startExpireAgentHoldsWorker();
       startGuestSmsCampaignWorker();
+      // Messages the team sends to whole groups of users.
+      startUserMessagesWorker();
+      // Newsletters, to confirmed subscribers only.
+      startNewsletterWorker();
       startDailyOccupiedHousekeepingWorker();
       startNrmsUsageAccrualWorker();
       startNrmsDunningWorker();
@@ -160,6 +167,8 @@ export function startBackgroundWorkers(io: SocketServer): void {
       startEventHireRequestsWorker();
       startNrmsInquiryFollowUpWorker();
       startAuditRetentionWorker();
+      // Visit steps older than 30 days become daily totals.
+      startVisitStepsWorker();
       // Admin alerts: read and resolved ones clear after 7 days; nothing unread or unresolved is ever removed.
       startAdminNotificationRetentionWorker();
       // Twiga threads an agent took and then left go to Resolved after 12 quiet

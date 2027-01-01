@@ -3296,6 +3296,120 @@ model PushCursor {
 }
 
 // =========================================================
+//  MESSAGES TO USERS - one message from the team to whole groups of users
+// =========================================================
+/// Written by an admin, confirmed with a passkey or authenticator, then sent by
+/// workers/userMessages.ts. The rules for who may receive what are in lib/userMessages.ts.
+model UserMessage {
+  id        Int    @id @default(autoincrement())
+  /// Opaque; the only name that leaves the API.
+  reference String @unique @db.VarChar(40)
+  /// NOTICE | GREETING | OFFER
+  kind      String @db.VarChar(10)
+  title     String @db.VarChar(120)
+  body      String @db.VarChar(1000)
+  /// Null when the message does not go out by SMS.
+  smsText   String? @db.VarChar(320)
+  inApp     Boolean
+  /// Comma list: GUESTS, OWNERS, DRIVERS, OPERATORS, PARTNERS
+  groups    String @db.VarChar(80)
+  region    String? @db.VarChar(120)
+  /// Only people who used NoLSAF within this many days.
+  activeDays Int?
+  /// DRAFT (not confirmed yet) | SCHEDULED | SENDING | SENT | STOPPED
+  state     String @db.VarChar(10)
+  sendAt    DateTime
+  /// What the admin was shown when confirming.
+  expected    Int
+  expectedSms Int
+  createdById Int
+  /// Hash of the passkey challenge for this message only.
+  proofHash   String?   @db.Char(64)
+  proofUntil  DateTime?
+  confirmedAt DateTime?
+  /// PASSKEY | TOTP
+  confirmedBy String?   @db.VarChar(10)
+  /// Last user already put on the list, so sending resumes where it was.
+  cursorId   Int       @default(0)
+  /// When everyone was on the list.
+  listedAt   DateTime?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  stoppedById Int?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  recipients UserMessageRecipient[]
+
+  @@index([state, sendAt])
+  @@index([createdAt])
+  @@map("user_message")
+}
+
+model UserMessageRecipient {
+  id        Int @id @default(autoincrement())
+  messageId Int
+  userId    Int
+  userGroup String @db.VarChar(10)
+  inApp     Boolean
+  phone     String? @db.VarChar(24)
+  /// NONE (not an SMS message) | QUEUED | SENDING | SENT | FAILED | SKIPPED
+  sms       String @db.VarChar(10)
+  /// Why it was skipped: NO_PHONE, NOT_AGREED, STOPPED, SAME_PHONE, BLOCKED, CANCELLED
+  reason    String? @db.VarChar(20)
+  error     String? @db.VarChar(300)
+  /// Opens the page where this person stops greetings and offers.
+  stopCode  String? @unique @db.VarChar(16)
+  providerId String? @db.VarChar(160)
+  sentAt    DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  message UserMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([messageId, phone])
+  @@index([sms, id])
+  @@map("user_message_recipient")
+}
+
+// =========================================================
+//  VISIT STEPS - which pages people open (lib/visitSteps.ts)
+// =========================================================
+/// One page opened by someone who allowed analytics. Never what they typed.
+/// Deleted after 30 days by workers/visitSteps.ts.
+model VisitStep {
+  id        Int      @id @default(autoincrement())
+  /// Hash of the random key the browser tab made for this visit.
+  visit     String   @db.Char(32)
+  userId    Int?
+  role      String   @db.VarChar(12)
+  step      String   @db.VarChar(12)
+  /// The region searched, or the name of the house, tour, event or workspace page.
+  subject   String?  @db.VarChar(80)
+  /// PHONE | TABLET | COMPUTER | APP
+  device    String   @db.VarChar(10)
+  createdAt DateTime @default(now())
+
+  @@index([visit, id])
+  @@index([userId, id])
+  @@index([createdAt])
+  @@map("visit_step")
+}
+
+/// How many visits of one day went each way, and where they ended. Holds no person.
+model VisitDayTotal {
+  id      Int      @id @default(autoincrement())
+  day     DateTime @db.Date
+  /// Road, stop and what stood in the way, as one number: totalKey() in lib/visitSteps.ts
+  reached Int
+  visits  Int
+
+  @@unique([day, reached])
+  @@map("visit_day_total")
+}
+
+// =========================================================
 //  PLAN REQUEST MODEL - For "Plan With Us" custom trip planning requests
 // =========================================================
 model PlanRequest {
@@ -3898,9 +4012,73 @@ model NewsletterSubscriber {
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
+  deliveries NewsletterDelivery[]
+
   @@index([status])
   @@index([createdAt])
   @@map("newsletter_subscribers")
+}
+
+/// One newsletter. Written by an admin, confirmed with a passkey or authenticator,
+/// then sent by workers/newsletter.ts to confirmed subscribers only.
+model NewsletterIssue {
+  id          Int       @id @default(autoincrement())
+  /// Opaque; the only name that leaves the API.
+  reference   String    @unique @db.VarChar(40)
+  subject     String    @db.VarChar(120)
+  /// Plain text; an empty line starts a new paragraph.
+  body        String    @db.Text
+  /// A photo of one of the site updates.
+  photoUrl    String?   @db.VarChar(500)
+  /// Which NoLSAF page the button opens, from lib/newsletterMail.ts.
+  button      String?   @db.VarChar(10)
+  /// DRAFT (not confirmed yet) | SCHEDULED | SENDING | SENT | STOPPED
+  state       String    @db.VarChar(10)
+  sendAt      DateTime
+  /// What the admin was shown when confirming.
+  expected    Int
+  createdById Int
+  proofHash   String?   @db.Char(64)
+  proofUntil  DateTime?
+  confirmedAt DateTime?
+  /// PASSKEY | TOTP
+  confirmedBy String?   @db.VarChar(10)
+  /// Last subscriber already put on the list, so sending resumes where it was.
+  cursorId    Int       @default(0)
+  listedAt    DateTime?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  stoppedById Int?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  deliveries NewsletterDelivery[]
+
+  @@index([state, sendAt])
+  @@map("newsletter_issue")
+}
+
+model NewsletterDelivery {
+  id           Int       @id @default(autoincrement())
+  issueId      Int
+  subscriberId Int
+  /// QUEUED | SENDING | SENT | FAILED | SKIPPED
+  state        String    @db.VarChar(10)
+  /// Why it was skipped: LEFT, BLOCKED, CANCELLED
+  reason       String?   @db.VarChar(20)
+  error        String?   @db.VarChar(300)
+  sentAt       DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  issue      NewsletterIssue      @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  subscriber NewsletterSubscriber @relation(fields: [subscriberId], references: [id], onDelete: Cascade)
+
+  @@unique([issueId, subscriberId])
+  @@index([state, id])
+  @@index([sentAt])
+  @@index([subscriberId])
+  @@map("newsletter_delivery")
 }
 
 // =========================================================

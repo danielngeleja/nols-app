@@ -1,209 +1,93 @@
 "use client";
 
+// Who asked for travel updates by email. An address signs up in the website
+// footer, confirms from the email it gets, and can leave at any time; the line
+// at the top is that path, and each stop shows only the people standing there.
+
 import { useCallback, useEffect, useState } from "react";
-import axios from "axios";
-import { Download, Loader2, Mail, Search } from "lucide-react";
+import Link from "next/link";
+import { ChevronLeft, ChevronRight, Download, Loader2, MailCheck, MailQuestion, MailX, PenLine, Search, Send, type LucideIcon } from "lucide-react";
+import apiClient from "@/lib/apiClient";
+import { ListState, Said, Why } from "../../disbursements/_components/DeskBits";
+import { eatDate, eatTime, whatWentWrong } from "../../disbursements/_components/payoutWords";
+import desk from "../../disbursements/_components/desk.module.css";
+import shared from "../broadcasts/broadcasts.module.css";
+import NewsletterIssues from "./Issues";
+import css from "./newsletter.module.css";
 
-const api = axios.create({ baseURL: "" });
-
-type Subscriber = {
-  id: number;
-  email: string;
-  status: "PENDING" | "SUBSCRIBED" | "UNSUBSCRIBED";
-  source: string;
-  confirmedAt: string | null;
-  unsubscribedAt: string | null;
-  createdAt: string;
-};
-
-type Counts = { PENDING: number; SUBSCRIBED: number; UNSUBSCRIBED: number };
-
-const STATUS_TABS: { key: "" | keyof Counts; label: string }[] = [
-  { key: "SUBSCRIBED", label: "Subscribed" },
-  { key: "PENDING", label: "Awaiting confirmation" },
-  { key: "UNSUBSCRIBED", label: "Unsubscribed" },
-  { key: "", label: "All" },
+type Status = "PENDING" | "SUBSCRIBED" | "UNSUBSCRIBED";
+type Person = { email: string; status: Status; source: string; confirmedAt: string | null; unsubscribedAt: string | null; createdAt: string; linkUntil: string | null; linkSent: boolean };
+type Page = { items: Person[]; total: number; counts: Record<Status, number>; notMigrated?: boolean };
+const SIZE = 25;
+const STOPS: Array<{ key: Status; name: string; only: string; tone: string; Icon: LucideIcon }> = [
+  { key: "PENDING", name: "To confirm", only: "Only people who have not confirmed", tone: "#b06a10", Icon: MailQuestion },
+  { key: "SUBSCRIBED", name: "On the list", only: "Only people on the list", tone: "#02665e", Icon: MailCheck },
+  { key: "UNSUBSCRIBED", name: "Left", only: "Only people who left", tone: "#a8400f", Icon: MailX },
 ];
+const open = (person: Person) => person.linkSent && Boolean(person.linkUntil) && new Date(person.linkUntil!).getTime() > Date.now();
 
-const CHIP: Record<Subscriber["status"], string> = {
-  SUBSCRIBED: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  PENDING: "bg-amber-50 text-amber-800 ring-amber-200",
-  UNSUBSCRIBED: "bg-neutral-100 text-neutral-600 ring-neutral-200",
-};
+export default function NewsletterPage() {
+  const [status, setStatus] = useState<Status | "">(""), [typed, setTyped] = useState(""), [query, setQuery] = useState(""), [page, setPage] = useState(1);
+  const [data, setData] = useState<Page | null>(null), [loading, setLoading] = useState(true), [cause, setCause] = useState<unknown>(null);
+  const [sending, setSending] = useState(""), [said, setSaid] = useState(""), [wrong, setWrong] = useState("");
 
-function fmt(date: string | null) {
-  if (!date) return "Not yet";
-  return new Date(date).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-}
-
-export default function NewsletterSubscribersPage() {
-  const [status, setStatus] = useState<"" | keyof Counts>("SUBSCRIBED");
-  const [query, setQuery] = useState("");
-  const [debounced, setDebounced] = useState("");
-  const [page, setPage] = useState(1);
-  const [items, setItems] = useState<Subscriber[]>([]);
-  const [total, setTotal] = useState(0);
-  const [counts, setCounts] = useState<Counts>({ PENDING: 0, SUBSCRIBED: 0, UNSUBSCRIBED: 0 });
-  const [notMigrated, setNotMigrated] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const pageSize = 25;
-
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(query.trim()), 300);
-    return () => clearTimeout(t);
-  }, [query]);
-
+  useEffect(() => { const wait = setTimeout(() => { setQuery(typed.trim()); setPage(1); }, 300); return () => clearTimeout(wait); }, [typed]);
   const load = useCallback(async () => {
     setLoading(true);
-    setError(null);
-    try {
-      const res = await api.get("/api/admin/newsletter", { params: { status, q: debounced || undefined, page, pageSize } });
-      setItems(res.data?.items ?? []);
-      setTotal(res.data?.total ?? 0);
-      setCounts(res.data?.counts ?? { PENDING: 0, SUBSCRIBED: 0, UNSUBSCRIBED: 0 });
-      setNotMigrated(Boolean(res.data?.notMigrated));
-    } catch (err: any) {
-      setError(err?.response?.data?.error || "Could not load subscribers.");
-    } finally {
-      setLoading(false);
-    }
-  }, [status, debounced, page]);
+    try { const answer = await apiClient.get<Page>("/api/admin/newsletter", { params: { status: status || undefined, q: query || undefined, page, pageSize: SIZE } }); setData(answer.data); setCause(null); }
+    catch (error) { setData(null); setCause(error); } finally { setLoading(false); }
+  }, [status, query, page]);
+  useEffect(() => { void load(); }, [load]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const pick = (next: Status | "") => { setData((now) => now && { ...now, items: [] }); setLoading(true); setPage(1); setStatus(next); };
+  const resend = async (email: string) => {
+    setSending(email); setSaid(""); setWrong("");
+    try { await apiClient.post("/api/admin/newsletter/resend", { email }); setSaid(`A new link is on its way to ${email}. It works for 48 hours.`); await load(); }
+    catch (error) { setWrong(whatWentWrong(error, "The link could not be sent.")); } finally { setSending(""); }
+  };
 
-  const pages = Math.max(1, Math.ceil(total / pageSize));
-
+  const counts = data?.counts, all = counts ? counts.PENDING + counts.SUBSCRIBED + counts.UNSUBSCRIBED : 0, pages = data ? Math.max(1, Math.ceil(data.total / SIZE)) : 1, stop = STOPS.find(({ key }) => key === status);
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#02665e] text-white">
-            <Mail className="h-5 w-5" aria-hidden />
+    <div className={shared.page}>
+      {said ? <Said onClose={() => setSaid("")}>{said}</Said> : null}
+      {wrong ? <Why>{wrong}</Why> : null}
+      <section className={shared.desk} aria-busy={loading}>
+        <header className={`${shared.top} ${shared.flow}`}>
+          <div><h1>Newsletter</h1></div>
+          <nav aria-label="Where people stand">
+            {STOPS.map(({ key, name, tone, Icon }) => <button key={key} type="button" aria-pressed={status === key} data-branch={key === "SUBSCRIBED" || undefined} data-done={counts?.[key] ? "" : undefined} style={counts?.[key] ? { ["--tone" as string]: tone } : undefined} onClick={() => pick(status === key ? "" : key)}><i><Icon aria-hidden /></i><span><small>{counts ? counts[key].toLocaleString("en-US") : "..."}</small><b>{name}</b></span></button>)}
+          </nav>
+          <span className={css.acts}>
+            {counts?.SUBSCRIBED ? <a href="/api/admin/newsletter/export.csv" aria-label="Download the list" title="Download the list"><Download aria-hidden /></a> : null}
+            <Link className={shared.write} href="/admin/management/newsletter/new"><PenLine aria-hidden /><span>Write<em> a newsletter</em></span></Link>
           </span>
-          <div>
-            <h1 className="m-0 text-[20px] font-bold tracking-tight text-neutral-900">Newsletter</h1>
-            <p className="m-0 text-[13px] text-neutral-500">Footer signups. Only confirmed addresses are exported.</p>
-          </div>
-        </div>
-        <a
-          href="/api/admin/newsletter/export.csv"
-          className={`inline-flex h-10 items-center gap-2 rounded-lg px-4 text-[13.5px] font-semibold no-underline ${
-            counts.SUBSCRIBED > 0 ? "bg-[#02665e] text-white hover:bg-[#014e47]" : "pointer-events-none bg-neutral-100 text-neutral-400"
-          }`}
-          aria-disabled={counts.SUBSCRIBED === 0}
-        >
-          <Download className="h-4 w-4" aria-hidden />
-          Export CSV ({counts.SUBSCRIBED})
-        </a>
-      </div>
+        </header>
+        <NewsletterIssues />
+        <h2 className={css.part}>People</h2>
+        {stop ? <p className={shared.only}>{stop.only}<button type="button" onClick={() => pick("")}>Show all {all.toLocaleString("en-US")}</button></p> : null}
+        {all > 10 ? <label className={css.search}><Search aria-hidden /><input type="search" value={typed} placeholder="Search email" aria-label="Search email" onChange={(event) => setTyped(event.target.value)} /></label> : null}
 
-      {notMigrated && (
-        <div className="rounded-xl bg-amber-50 px-4 py-3 text-[13px] text-amber-900 ring-1 ring-inset ring-amber-200">
-          The newsletter table has not been created yet. Signups will appear here once the migration is applied.
-        </div>
-      )}
-
-      <div className="grid grid-cols-3 gap-3">
-        {([
-          { key: "SUBSCRIBED", label: "Subscribed", tone: "text-emerald-700" },
-          { key: "PENDING", label: "Awaiting confirmation", tone: "text-amber-700" },
-          { key: "UNSUBSCRIBED", label: "Unsubscribed", tone: "text-neutral-600" },
-        ] as const).map((c) => (
-          <div key={c.key} className="rounded-xl bg-white px-4 py-3 ring-1 ring-inset ring-neutral-200">
-            <p className="m-0 text-[12px] font-medium text-neutral-500">{c.label}</p>
-            <p className={`m-0 mt-1 text-[22px] font-bold tabular-nums ${c.tone}`}>{counts[c.key].toLocaleString()}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className="overflow-hidden rounded-xl bg-white ring-1 ring-inset ring-neutral-200">
-        <div className="flex flex-wrap items-center gap-3 border-0 border-b border-solid border-neutral-200 px-4 py-3">
-          <div className="inline-flex items-center gap-0.5 rounded-lg bg-neutral-100 p-0.5">
-            {STATUS_TABS.map((tab) => (
-              <button
-                key={tab.label}
-                type="button"
-                onClick={() => {
-                  setStatus(tab.key);
-                  setPage(1);
-                }}
-                className={`rounded-md border-0 px-3 py-1.5 text-[12.5px] font-semibold ${
-                  status === tab.key ? "bg-white text-neutral-900 shadow-sm" : "bg-transparent text-neutral-500 hover:text-neutral-800"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-          <label className="relative ml-auto w-full sm:w-64">
-            <span className="sr-only">Search by email</span>
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-neutral-400" aria-hidden />
-            <input
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Search email"
-              className="box-border h-9 w-full rounded-lg border border-solid border-neutral-200 bg-neutral-50 pl-8 pr-3 text-[13px] outline-none focus:border-[#02665e] focus:bg-white"
-            />
-          </label>
-        </div>
-
-        {loading ? (
-          <div className="flex items-center justify-center py-12 text-neutral-400">
-            <Loader2 className="h-5 w-5 animate-spin" aria-label="Loading" />
-          </div>
-        ) : error ? (
-          <p className="m-0 px-4 py-6 text-[13px] text-rose-700">{error}</p>
-        ) : items.length === 0 ? (
-          <p className="m-0 px-4 py-10 text-center text-[13px] text-neutral-500">No subscribers here yet.</p>
-        ) : (
-          <table className="w-full border-collapse text-left text-[13px]">
-            <thead className="bg-neutral-50 text-[11px] uppercase tracking-[0.08em] text-neutral-500">
-              <tr>
-                <th className="px-4 py-2 font-semibold">Email</th>
-                <th className="px-4 py-2 font-semibold">Status</th>
-                <th className="px-4 py-2 font-semibold">Signed up</th>
-                <th className="px-4 py-2 font-semibold">Confirmed</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((s) => (
-                <tr key={s.id} className="border-0 border-t border-solid border-neutral-100">
-                  <td className="px-4 py-2.5 font-medium text-neutral-900">{s.email}</td>
-                  <td className="px-4 py-2.5">
-                    <span className={`inline-flex rounded-md px-2 py-0.5 text-[11.5px] font-semibold ring-1 ring-inset ${CHIP[s.status]}`}>
-                      {s.status === "PENDING" ? "Awaiting" : s.status === "SUBSCRIBED" ? "Subscribed" : "Unsubscribed"}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2.5 text-neutral-600">{fmt(s.createdAt)}</td>
-                  <td className="px-4 py-2.5 text-neutral-600">{fmt(s.confirmedAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {!data?.items.length ? <ListState what="newsletter list" cause={cause} loading={loading} empty={data?.notMigrated ? "The newsletter table is not in the database yet." : query ? "No email matches that search." : stop ? "Nobody stands here." : "Nobody has signed up yet. The form is at the bottom of every page on the website."} onRetry={load} /> : (
+          <ul className={css.people}>
+            {data.items.map((person) => {
+              const on = person.status === "SUBSCRIBED", left = person.status === "UNSUBSCRIBED", live = open(person), Icon = STOPS.find(({ key }) => key === person.status)!.Icon;
+              return (
+                <li key={person.email} data-status={person.status}>
+                  <i className={css.face} aria-hidden><Icon /></i>
+                  <p className={css.email}><b>{person.email}</b></p>
+                  <ol className={css.path}>
+                    <li data-on><b>Signed up</b><small>{eatDate(person.createdAt)}</small></li>
+                    <li data-on={person.confirmedAt ? "" : undefined} data-wait={person.status === "PENDING" ? "" : undefined}><b>{person.status === "PENDING" ? live ? "Has the link" : person.linkSent ? "Link expired" : "No link sent" : person.confirmedAt ? "Confirmed" : "Never confirmed"}</b><small>{person.status === "PENDING" ? live ? `until ${eatDate(person.linkUntil!)}, ${eatTime(person.linkUntil!)}` : person.linkSent && person.linkUntil ? eatDate(person.linkUntil) : "" : person.confirmedAt ? eatDate(person.confirmedAt) : ""}</small></li>
+                    {left ? <li data-on data-left><b>Left</b><small>{person.unsubscribedAt ? eatDate(person.unsubscribedAt) : ""}</small></li> : null}
+                  </ol>
+                  {!on && !left && !live ? <button type="button" className={desk.quiet} disabled={Boolean(sending)} onClick={() => void resend(person.email)}>{sending === person.email ? <Loader2 className={desk.turn} aria-hidden /> : <Send aria-hidden />}Send a new link</button> : <span />}
+                </li>
+              );
+            })}
+          </ul>
         )}
-
-        {pages > 1 && (
-          <div className="flex items-center justify-between border-0 border-t border-solid border-neutral-200 px-4 py-2.5 text-[12.5px] text-neutral-500">
-            <span>
-              Page {page} of {pages} · {total.toLocaleString()} total
-            </span>
-            <div className="flex gap-2">
-              <button type="button" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} className="rounded-md border border-solid border-neutral-200 bg-white px-3 py-1 font-semibold disabled:opacity-40">
-                Previous
-              </button>
-              <button type="button" disabled={page >= pages} onClick={() => setPage((p) => p + 1)} className="rounded-md border border-solid border-neutral-200 bg-white px-3 py-1 font-semibold disabled:opacity-40">
-                Next
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+        {pages > 1 ? <div className={desk.pager}><span>{data!.total.toLocaleString("en-US")} people</span><button type="button" aria-label="Newer" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}><ChevronLeft aria-hidden /></button><b>{page} of {pages}</b><button type="button" aria-label="Older" disabled={page >= pages || loading} onClick={() => setPage(page + 1)}><ChevronRight aria-hidden /></button></div> : null}
+      </section>
     </div>
   );
 }

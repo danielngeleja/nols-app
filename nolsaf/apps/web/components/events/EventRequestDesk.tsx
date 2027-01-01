@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { noteAct } from "@/lib/visitSteps";
 import { Dialog, DialogDescription, DialogPanel, DialogTitle } from "@headlessui/react";
 import Link from "next/link";
 import { ArrowRight, CalendarClock, Check, ChevronDown, Clock3, CreditCard, Handshake, RefreshCw, ShieldCheck, UsersRound } from "lucide-react";
@@ -305,6 +306,8 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
     if (!selected || !checkoutReady || !quoteAccepted || busy) return;
     setBusy(selected.reference);
     setCheckoutError(null);
+    noteAct("PAY", "Event venue");
+    noteAct("TRY");
     try {
       const { data } = await apiClient.post<{ checkoutUrl: string }>("/api/customer/event-hire/checkout", { requestRef: selected.reference, consent: true });
       const url = new URL(data.checkoutUrl);
@@ -312,6 +315,7 @@ export default function EventRequestDesk({ audience, propertyId, embedded = fals
       window.location.assign(url.toString());
     } catch (cause) {
       const code = (cause as { response?: { data?: { code?: string } } }).response?.data?.code;
+      noteAct("TROUBLE", "NOT_SENT");
       setCheckoutError({ message: errorText(cause), verifyPhone: code === "PHONE_REQUIRED" });
       void load();
     } finally { setBusy(""); }

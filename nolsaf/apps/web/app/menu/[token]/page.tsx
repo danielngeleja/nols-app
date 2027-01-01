@@ -56,7 +56,7 @@ type Outlet = {
 
 type MenuData = {
   property: { title: string };
-  point: { type: "ROOM" | "TABLE"; label: string };
+  point: { type: "ROOM" | "TABLE" | "PREVIEW"; label: string };
   // False only for the read-only preview linked from a public property page,
   // browsed before ever booking. Absent (older cached response shape) is
   // treated as enabled, same as every real QR scan.
@@ -539,7 +539,7 @@ export default function GuestMenuPage() {
     );
   }
 
-  const pointLabel = `${menu.point.type === "ROOM" ? "Room" : "Table"} ${menu.point.label}`;
+  const pointLabel = menu.point.type === "PREVIEW" ? "Menu preview" : `${menu.point.type === "ROOM" ? "Room" : "Table"} ${menu.point.label}`;
 
   // Live order tracking view (replaces the menu while an order is open).
   if (order && trackedCode) {

@@ -1,0 +1,56 @@
+/* Questions on the left, the chosen answer on the right. On a phone the answer opens under its question. */
+.ask, .ask * { box-sizing: border-box; }
+.ask { margin: 22px 0 0; padding: 0; border: 1px solid #bcd8d0; border-radius: 8px; background: #fff; list-style: none; overflow: hidden; }
+.ask :where(h3, p, dl, dd) { margin: 0; }
+.ask li + li { border-top: 1px solid #dcebe6; }
+.ask h3 { font-size: 16.5px; font-weight: 600; line-height: 1.35; }
+.ask button { display: flex; align-items: center; gap: 13px; width: 100%; min-height: 66px; padding: 10px 14px; border: 0; background: none; color: #17332d; font: inherit; text-align: left; cursor: pointer; transition: background .4s, color .4s; }
+.ask button > span { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: #eaf5f1; color: #02665e; transition: background .4s, color .4s; }
+.ask button > i { flex: none; width: 9px; height: 9px; margin: 0 4px 4px auto; border: solid #7b938c; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .4s; }
+.ask button:hover { background: #f5faf8; }
+.ask button:focus-visible { outline: 2px solid #02665e; outline-offset: -3px; border-radius: 12px; }
+.ask button[aria-expanded="true"] { background: #eef6f3; color: #02665e; font-weight: 700; }
+.ask button[aria-expanded="true"] > span { background: #02665e; color: #fff; }
+.ask button[aria-expanded="true"] > i { transform: translateY(4px) rotate(225deg); }
+
+.answer { padding: 18px 16px 20px; background: #eef6f3; animation: show .6s ease both; }
+.answer[hidden] { display: none; }
+.answer > p { color: #10221f; font-size: 20px; line-height: 1.3; font-weight: 700; letter-spacing: -.01em; text-wrap: balance; }
+.answer dl { position: relative; margin-top: 15px; }
+.answer dl > div { position: relative; display: grid; grid-template-columns: 44px 1fr; column-gap: 13px; align-items: center; padding: 8px 0; animation: show .6s ease both; }
+.answer dl > div:nth-child(2) { animation-delay: .12s; }
+.answer dl > div:nth-child(3) { animation-delay: .24s; }
+.answer dl > div:nth-child(4) { animation-delay: .36s; }
+.answer dl > div:nth-child(5) { animation-delay: .48s; }
+.answer dl > div::before { content: ""; position: absolute; left: 21px; top: 0; bottom: 0; width: 2px; background: #b6d6cc; }
+.answer dl > div:first-child::before { top: 50%; }
+.answer dl > div:last-child::before { bottom: 50%; }
+.answer dl span { position: relative; z-index: 1; grid-row: 1 / 3; display: grid; place-items: center; width: 44px; height: 44px; border: 2px solid #b6d6cc; border-radius: 50%; background: #fff; color: #02665e; }
+.answer dt { align-self: end; color: #3c544e; font-size: 14.5px; line-height: 1.35; }
+.answer dd { align-self: start; display: flex; align-items: flex-start; gap: 6px; color: #0c5f46; font-size: 16px; line-height: 1.35; font-weight: 700; }
+.answer dd svg { flex: none; margin-top: 3px; }
+.answer :is([data-kind="wait"], [data-kind="some"]) dd { color: #a8560c; }
+.answer :is([data-kind="wait"], [data-kind="some"]) span { border-color: #e7b27b; color: #a8560c; }
+.answer [data-kind="no"] dd { color: #b3261e; }
+.answer [data-kind="no"] span { border-color: #e7a9a4; color: #b3261e; }
+
+@media (min-width: 900px) {
+  .ask { display: grid; grid-template-columns: minmax(340px, 1fr) minmax(0, 1.35fr); grid-template-rows: repeat(6, minmax(78px, 1fr)); margin-top: 30px; }
+  .ask li { display: contents; }
+  .ask h3 { grid-column: 1; }
+  .ask li + li h3 { border-top: 1px solid #dcebe6; }
+  .ask button { height: 100%; gap: 16px; padding: 0 24px; font-size: 17px; }
+  .ask button > span { width: 46px; height: 46px; }
+  .ask button > i, .ask button[aria-expanded="true"] > i { transform: rotate(-45deg); margin-bottom: 0; }
+  .ask button[aria-expanded="true"] > i { border-color: #02665e; }
+  .answer { grid-column: 2; grid-row: 1 / 7; align-self: stretch; display: flex; flex-direction: column; justify-content: center; padding: 30px 48px; border-left: 1px solid #dcebe6; }
+  .answer > p { font-size: 27px; }
+  .answer dl { margin-top: 20px; }
+  .answer dl > div { grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1.15fr); column-gap: 18px; padding: 9px 0; }
+  .answer dl > div::before { left: 23px; }
+  .answer dl span { grid-row: 1; width: 48px; height: 48px; }
+  .answer dt, .answer dd { align-self: center; }
+  .answer dt { font-size: 16px; }
+}
+@keyframes show { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ask * { animation: none !important; transition: none !important; } }

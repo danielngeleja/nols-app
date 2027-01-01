@@ -7,6 +7,7 @@
  * only asks.
  */
 import { useCallback, useEffect, useState } from "react";
+import { noteAct } from "@/lib/visitSteps";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronDown, House, Loader2, Lock, MapPin, MessageCircle, Phone, ReceiptText, Send, XCircle } from "lucide-react";
 import apiClient from "@/lib/apiClient";
@@ -125,6 +126,14 @@ export default function TenancyDetail({ side, tenancyRef, backHref }: { side: Si
       // ignore
     }
   }, []);
+
+  // Back from the card page: how it ended is noted once, for the team's view of where paying fails.
+  const ended = cardReturn === "failed" ? "no" : cardReturn === "success" && view && view.status !== "AWAITING_PAYMENT" ? "yes" : "";
+  useEffect(() => {
+    if (!ended) return;
+    noteAct("PAY", "Long stay");
+    if (ended === "yes") noteAct("PAID"); else noteAct("TROUBLE", "REFUSED");
+  }, [ended]);
 
   const load = useCallback(async (silent = false) => {
     try {
