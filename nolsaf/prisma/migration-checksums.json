@@ -289,6 +289,8 @@
     "20261231150000_event_programme_join": "a4ac410af35c7ae9b091ba43e1cb8d711dbdc46a9455d19257b6cf84e3bc1c1b",
     "20261231180000_event_programme_sell": "e183c5ef24e2101ec25b1a9a05e73e2fd815f1cbac503712cc9cd451c7fa54c8",
     "20261231190000_event_programme_entries_taken": "f51e8e4bcb9a78e4ad9310dd475523654cab84684456ba1397334c9e9cd58393",
-    "20261231210000_event_programme_route_and_gates": "48125c332bca6d4c9742464a143de8f538a82a0cdedc3a95e56f9afdd73149b8"
+    "20261231210000_event_programme_route_and_gates": "48125c332bca6d4c9742464a143de8f538a82a0cdedc3a95e56f9afdd73149b8",
+    "20261231230000_event_programme_deals": "d146a4b3672c82d8d668b859ae9ae8dedb3b1f498885b9f6e982a7ec7e824f04",
+    "20261231235000_sales_event_kind": "b8a4d647e0f4eb79cc36a3d461d3e30927956e4aecd2db833e28941b6fc7e23d"
   }
 }
