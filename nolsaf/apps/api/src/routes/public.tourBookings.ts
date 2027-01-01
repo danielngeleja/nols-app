@@ -36,6 +36,7 @@ import { recordPortfolioTourBooking } from "../lib/salesDistributionTours.js";
 import { recordAcquisitionSource } from "../lib/acquisitionSource.js";
 import { publicOperatorProfile } from "../lib/operatorPackages.js";
 import { tourGuestExtras } from "../lib/tourGuestExtras.js";
+import { lastRefusal, notPaid, providerRefused } from "../lib/payRefusal.js";
 
 const router = Router();
 
@@ -607,6 +608,7 @@ router.get(
         // Booked signed out: the page asks for the account, because the voucher opens only from one.
         needsAccount: booking.customerId === null,
       },
+      refusal: booking.paymentStatus === "PAID" ? null : await lastRefusal({ tourBookingId: booking.id }),
     });
   }),
 );
@@ -736,7 +738,7 @@ router.post(
     try {
       token = await getAzamPayToken();
     } catch {
-      return res.status(503).json({ ok: false, error: "payment_unavailable", message: "Payment service temporarily unavailable." });
+      return res.status(503).json({ ok: false, error: "payment_unavailable", ...notPaid("SERVICE_DOWN") });
     }
 
     let apiRes = await azampayPost("/api/v1/Partner/PostCheckout", azampayBody, token);
@@ -748,7 +750,7 @@ router.post(
 
     if (!apiRes.ok) {
       console.error(`[TourPay/MNO] Checkout HTTP ${apiRes.status} — body: ${apiRes.body.slice(0, 500)}`);
-      return res.status(502).json({ ok: false, error: "payment_failed", message: "Payment could not be initiated. Please try again." });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...notPaid("OTHER") });
     }
 
     // MNO PostCheckout is a USSD push to the phone — the real payment surface is the
@@ -763,10 +765,14 @@ router.post(
       } else {
         try {
           const parsed = JSON.parse(trimmed);
+          if (parsed.success === false) {
+            console.error("[TourPay/MNO] push refused by AzamPay", { tourBookingId: booking.id, paymentRef, message: parsed.message, messageCode: parsed.messageCode });
+            return res.status(502).json({ ok: false, error: "payment_failed", ...providerRefused(parsed.message) });
+          }
           azampayData = { transactionId: parsed.transactionId ?? null };
         } catch {
           console.error(`[TourPay/MNO] Non-JSON response HTTP ${apiRes.status} — body: ${trimmed.slice(0, 500)}`);
-          return res.status(502).json({ ok: false, error: "payment_failed", message: "Unexpected response from payment provider." });
+          return res.status(502).json({ ok: false, error: "payment_failed", ...notPaid("OTHER") });
         }
       }
     }
@@ -920,14 +926,18 @@ router.post(
     }
     if (!apiRes.ok) {
       console.error(`[TourPay/Bank] Checkout HTTP ${apiRes.status} — body: ${apiRes.body.slice(0, 500)}`);
-      return res.status(502).json({ ok: false, error: "payment_failed", message: "Bank payment could not be initiated." });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...notPaid("OTHER") });
     }
 
     let azampayData: any;
     try { azampayData = JSON.parse(apiRes.body); }
     catch {
       console.error(`[TourPay/Bank] Non-JSON response HTTP ${apiRes.status} — body: ${apiRes.body.slice(0, 500) || "(empty)"}`);
-      return res.status(502).json({ ok: false, error: "payment_failed", message: "Unexpected response from payment provider." });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...notPaid("OTHER") });
+    }
+    if (azampayData?.success === false) {
+      console.error("[TourPay/Bank] refused by AzamPay", { tourBookingId: booking.id, paymentRef, message: azampayData.message, messageCode: azampayData.messageCode });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...providerRefused(azampayData.message) });
     }
 
     await prisma.tourBooking.update({
@@ -989,7 +999,7 @@ router.post(
 
     const coralConfig = requiredCoralTourConfig();
     if (!coralConfig) {
-      return res.status(503).json({ ok: false, error: "payment_unavailable", message: "Card payments are not configured." });
+      return res.status(503).json({ ok: false, error: "payment_unavailable", ...notPaid("WAY_CLOSED") });
     }
 
     const booking = await prisma.tourBooking.findUnique({
@@ -1064,18 +1074,18 @@ router.post(
       apiRes = await coralPostJson64(coralBody);
     } catch (err: any) {
       console.error("[TourPay/Card] CoralCommerce request failed:", err?.message ?? "unknown");
-      return res.status(503).json({ ok: false, error: "payment_unavailable", message: "Payment service temporarily unavailable." });
+      return res.status(503).json({ ok: false, error: "payment_unavailable", ...notPaid("SERVICE_DOWN") });
     }
     if (!apiRes.ok) {
       console.error(`[TourPay/Card] CoralCommerce HTTP ${apiRes.status} via ${CORAL_UCF_API_URL} - body: ${apiRes.body.slice(0, 500)}`);
-      return res.status(502).json({ ok: false, error: "payment_failed", message: "Card payment could not be initiated." });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...notPaid("OTHER") });
     }
 
     let coralResult;
     try { coralResult = parseCoralInitiateResponse(apiRes.body); }
     catch {
       console.error(`[TourPay/Card] CoralCommerce non-JSON response HTTP ${apiRes.status} - body: ${apiRes.body.slice(0, 500) || "(empty)"}`);
-      return res.status(502).json({ ok: false, error: "payment_failed", message: "Unexpected response from payment provider." });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...notPaid("OTHER") });
     }
 
     const checkoutUrl = coralResult.redirectUrl;
@@ -1087,7 +1097,7 @@ router.post(
         message: coralResult.message,
         zone: coralResult.zone,
       }));
-      return res.status(502).json({ ok: false, error: "payment_failed", message: coralResult.message || "Card payment could not be initiated." });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...providerRefused(coralResult.message) });
     }
 
     await prisma.tourBooking.update({

@@ -10,6 +10,8 @@ export const DEFAULT_NOTIFICATION_PREFS = {
   bookings: true,
   promotions: false,
   referrals: true,
+  /** Greeting SMS such as New Year, for partners. Also off after "Acha/Stop" in an offer. */
+  greetings: true,
 };
 
 export type NotificationPrefs = typeof DEFAULT_NOTIFICATION_PREFS;
@@ -18,7 +20,7 @@ export type OptionalNotificationKind = "promotions" | "referrals";
 export function mergeNotificationPrefs(stored: unknown): NotificationPrefs {
   const value = stored && typeof stored === "object" ? (stored as Record<string, unknown>) : {};
   const pick = (key: keyof NotificationPrefs) => (typeof value[key] === "boolean" ? (value[key] as boolean) : DEFAULT_NOTIFICATION_PREFS[key]);
-  return { bookings: pick("bookings"), promotions: pick("promotions"), referrals: pick("referrals") };
+  return { bookings: pick("bookings"), promotions: pick("promotions"), referrals: pick("referrals"), greetings: pick("greetings") };
 }
 
 /**

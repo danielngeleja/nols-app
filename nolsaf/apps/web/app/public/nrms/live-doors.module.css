@@ -1,0 +1,118 @@
+/* Channels that write on one side, channels that book on the other, reception between them, one calendar under all. */
+.doors, .doors * { box-sizing: border-box; }
+.doors { --wire: #c3dbd3; margin-top: 22px; border: 1px solid #bcd8d0; border-radius: 8px; background: #fff; overflow: hidden; }
+.doors :where(p, ul, li, h3) { margin: 0; padding: 0; list-style: none; }
+.doors :where(i, em) { font-style: normal; }
+.plan { display: grid; padding: 16px 12px 18px; }
+
+.side h3 { color: #3c544e; font-size: 14px; font-weight: 600; text-align: center; }
+.side ul { display: flex; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+.side li { width: 20%; }
+.side[data-side="sell"] li { width: 33.33%; }
+.side button { display: grid; justify-items: center; align-content: start; gap: 5px; width: 100%; min-height: 78px; padding: 4px 2px; border: 0; background: none; color: #24403a; font: inherit; font-size: 12px; line-height: 1.25; text-align: center; cursor: pointer; }
+.side i, .list i { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid #cfe0db; border-radius: 8px; background: #fff; color: var(--who); transition: background .7s, border-color .7s, color .7s; }
+.side i b { font-size: 19px; font-weight: 700; }
+.side button[aria-pressed="true"] i { border-color: var(--who); background: var(--who); color: #fff; }
+.side button[aria-pressed="true"] span { font-weight: 700; }
+.side small { display: block; color: #5d6f6a; font-size: 11.5px; font-weight: 400; }
+.side button:focus-visible, .foot button:focus-visible { outline: 2px solid #02665e; outline-offset: 2px; border-radius: 10px; }
+
+.inbox { margin-top: 8px; border: 1px solid #b9d3cb; border-radius: 6px; background: #fff; overflow: hidden; box-shadow: 0 22px 40px -32px rgba(2, 60, 54, .8); }
+.bar { display: flex; align-items: center; gap: 10px; height: 54px; padding: 0 16px; background: linear-gradient(90deg, #043d33, #065f46); color: #fff; }
+.bar b { font-size: 16px; font-weight: 700; }
+.bar em { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; padding: 5px 10px; border-radius: 5px; background: rgba(255, 255, 255, .13); font-size: 12.5px; font-weight: 600; }
+.bar em::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #6ee7b7; }
+.list { display: none; }
+.chat { display: flex; flex-direction: column; height: 244px; padding: 16px; }
+.who { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px !important; animation: show .7s ease both; }
+.who b { font-size: 16px; font-weight: 700; }
+.who em { padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--who) 11%, #fff); color: var(--who); font-size: 12.5px; font-weight: 700; }
+.asks, .reply { max-width: 84%; padding: 11px 14px !important; border-radius: 4px 15px 15px 15px; background: #eef3f1; color: #10221f; font-size: 14.5px; line-height: 1.4; animation: show .8s .5s ease both; }
+.reply { align-self: flex-end; margin-top: 9px !important; border-radius: 15px 4px 15px 15px; background: #065f46; color: #fff; animation-delay: 1.9s; }
+.held, .self p { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: auto !important; color: #02665e; font-size: 14.5px; font-weight: 700; animation: show .8s 3.2s ease both; }
+.self { display: grid; justify-items: center; align-content: center; height: 100%; text-align: center; animation: show .9s .2s ease both; }
+.self > i { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 10px; background: var(--who); color: #fff; }
+.self > i b { font-size: 27px; }
+.self > b { margin-top: 13px; font-size: 18px; font-weight: 700; }
+.self small { margin-top: 2px; color: #3c544e; font-size: 14px; }
+.self p { margin-top: 16px !important; animation-delay: 1.6s; }
+
+/* Phones: reception, then the calendar, then those who book by themselves. */
+.down { position: relative; justify-self: center; width: 3px; height: 24px; background: var(--wire); overflow: hidden; }
+.down i { position: absolute; inset: 0; background: var(--now); transform: translateY(-101%); animation: fall 1s 3.4s ease-in-out forwards; }
+.down[data-from="sell"] i { animation-delay: .9s; }
+.calendar { padding: 14px; border: 1px solid #b6d6cc; border-radius: 6px; background: #eef6f3; }
+.calendar p { display: flex; align-items: center; justify-content: center; gap: 9px; color: #02665e; }
+.calendar p b { color: #10221f; font-size: 16px; font-weight: 700; }
+.days { position: relative; display: grid; grid-template-columns: repeat(var(--days), 1fr); height: 40px; margin: 12px 0 9px; border-radius: 9px; background: #fff; overflow: hidden; }
+.days i { border-right: 1px solid #dcebe6; }
+.days i:last-of-type { border: 0; }
+.days span { position: absolute; top: 5px; bottom: 5px; border-radius: 7px; background: var(--now); transform-origin: 0 50%; animation: fill 1s 1.9s ease-out both; }
+.days span[data-late="true"] { animation-delay: 4.3s; }
+.calendar small { display: block; color: #3c544e; font-size: 13.5px; text-align: center; }
+.side[data-side="sell"] { order: 5; margin-top: 20px; }
+
+.foot small { display: block; font-size: 13px; }
+@media (hover: hover) { .foot small span { display: none; } }
+.foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 6px 14px 8px; border-top: 1px solid #e0ebe7; color: #3c544e; font-size: 13px; }
+.foot button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 4px; border: 0; background: none; color: #02665e; font: inherit; font-weight: 600; cursor: pointer; }
+
+@media (min-width: 1000px) {
+  .doors { margin-top: 30px; }
+  .plan { grid-template-columns: 196px minmax(0, 1fr) 236px; column-gap: 44px; padding: 28px 32px 30px; }
+  .side { position: relative; display: flex; flex-direction: column; }
+  .side h3 { height: 32px; font-size: 15px; text-align: left; }
+  .side ul { flex: 1; display: grid; justify-content: stretch; margin: 0; }
+  .side li, .side[data-side="sell"] li { position: relative; width: auto; display: grid; align-items: center; }
+  .side button { display: flex; align-items: center; gap: 13px; min-height: 52px; padding: 0; font-size: 15px; text-align: left; }
+  .side i { flex: none; }
+  .side small { font-size: 13px; }
+  .side button:hover i { border-color: var(--who); }
+  /* Each channel reaches one post, and the post reaches reception or the calendar. */
+  .side li::before { content: ""; position: absolute; top: calc(50% - 1.5px); width: 22px; height: 3px; background: var(--wire); transition: background .7s; }
+  .side li:has([aria-pressed="true"])::before { background: var(--now); }
+  .side[data-side="talk"] li::before { right: -22px; }
+  .side[data-side="sell"] li::before { left: -22px; }
+  .side ul { position: relative; }
+  .side ul::before { content: ""; position: absolute; top: 10%; bottom: 10%; width: 3px; background: var(--wire); }
+  .side[data-side="talk"] ul::before { right: -23.5px; }
+  .side[data-side="talk"] ul::after { content: ""; position: absolute; right: -44px; top: calc(50% - 1.5px); width: 21px; height: 3px; background: var(--wire); transition: background .7s; }
+  .side[data-side="talk"][data-on="true"] ul::after { background: var(--now); }
+  .side[data-side="sell"] { order: 0; margin: 0; }
+  .side[data-side="sell"] ul::before { left: -23.5px; top: 8.33%; bottom: -36px; }
+
+  .inbox { margin: 0; }
+  .room { display: grid; grid-template-columns: minmax(200px, 2fr) 3fr; }
+  .list { display: grid; border-right: 1px solid #e0ebe7; }
+  .list li { display: flex; align-items: center; gap: 11px; min-width: 0; height: 68px; padding: 0 14px; border-bottom: 1px solid #e9f0ee; transition: background .7s; }
+  .list li:last-child { border: 0; }
+  .list li[data-on="true"] { background: #e6f4ef; }
+  .list i { flex: none; width: 36px; height: 36px; border-radius: 10px; }
+  .list div { min-width: 0; }
+  .list b { display: block; font-size: 15px; font-weight: 700; }
+  .list small { display: block; overflow: hidden; color: #546b65; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+  .chat { height: 340px; padding: 22px 24px; }
+  .who { margin-bottom: 20px !important; }
+  .who b { font-size: 18px; }
+  .asks, .reply { font-size: 15.5px; }
+  .reply { margin-top: 12px !important; }
+  .self > i { width: 72px; height: 72px; border-radius: 10px; }
+  .self > b { font-size: 21px; }
+  .self small { font-size: 15.5px; }
+
+  .down { grid-column: 2; height: 36px; }
+  .down[data-from="sell"] { justify-self: end; margin-right: -22px; }
+  .calendar { grid-column: 1 / -1; display: grid; grid-template-columns: 196px 1fr 236px; align-items: center; column-gap: 44px; padding: 16px 24px; }
+  .calendar p { justify-content: flex-start; }
+  .calendar small { font-size: 14px; text-align: left; }
+  .days { height: 46px; margin: 0; }
+  .foot { padding: 8px 22px 10px; }
+}
+
+@keyframes show { from { opacity: 0; } }
+@keyframes fall { to { transform: none; } }
+@keyframes fill { from { transform: scaleX(0); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .doors *, .doors *::before, .doors *::after { animation: none !important; transition: none !important; }
+  .down i { transform: none; }
+}

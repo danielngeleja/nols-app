@@ -1,0 +1,76 @@
+/* One A4 page, in millimetres and points. Never seen on the screen. */
+.paper { display: none; }
+@media print {
+  .paper { display: flex; flex-direction: column; box-sizing: border-box; width: 210mm; height: 296mm; padding: 13mm 15mm 0; background: #fff; color: #10221f; font-family: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 10pt; line-height: 1.35; overflow: hidden; }
+  .paper, .paper * { visibility: visible !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .paper * { box-sizing: border-box; }
+  .paper :is(p, h1, h2, dl, dd, ol, ul, li) { margin: 0; padding: 0; list-style: none; }
+  .paper :is(i, u) { font-style: normal; text-decoration: none; }
+  .paper :is(small, b) { display: block; }
+  .paper small { color: #40564f; }
+
+  .top { display: flex; align-items: center; justify-content: space-between; color: #02665e; }
+  .top p { display: flex; align-items: center; gap: 3.5mm; }
+  .top p:last-child { display: block; text-align: right; }
+  .top b { font-size: 15pt; line-height: 1.15; font-weight: 700; }
+  .top small { font-size: 9.5pt; }
+
+  .hero { display: grid; grid-template-columns: 1fr 68mm; margin-top: 8mm; border: .3mm solid #a9cdc2; border-radius: 4mm; overflow: hidden; }
+  .hero > div { padding: 8mm 8mm 7mm; }
+  .hero > div > small { font-size: 10pt; }
+  .hero h1 { font-size: 17pt; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+  .hero > div > p { margin-top: 6mm; }
+  .hero > div > p b { color: #a8560c; font-size: 35pt; line-height: 1.05; font-weight: 700; letter-spacing: -.025em; white-space: nowrap; }
+  .hero > div > p span { color: #40564f; font-size: 11pt; }
+  .hero dl { display: grid; background: #eef6f3; border-left: .3mm solid #a9cdc2; }
+  .hero dl div { display: grid; align-content: center; padding: 3.5mm 6mm; }
+  .hero dl div + div { border-top: .25mm solid #c6ddd5; }
+  .hero dt { color: #02665e; font-size: 15pt; line-height: 1.2; font-weight: 700; }
+  .hero dd { color: #40564f; font-size: 9.5pt; line-height: 1.3; }
+
+  .paper h2 { margin-top: 8mm; font-size: 12.5pt; line-height: 1.2; font-weight: 700; }
+
+  /* All the nights, what falls away, and what is left to pay. */
+  .road { display: grid; grid-template-columns: repeat(4, 1fr) 1.35fr; margin-top: 4mm !important; }
+  .road li { position: relative; text-align: center; }
+  .road li + li::before { content: ""; position: absolute; z-index: 0; top: 6.2mm; right: 50%; width: 100%; height: .7mm; background: #b9d5cc; }
+  .road i { position: relative; z-index: 1; display: grid; place-items: center; width: 13mm; height: 13mm; margin: 0 auto 2mm; border: .5mm solid #b9d5cc; border-radius: 50%; background: #fff; color: #546b65; }
+  .road svg { width: 5.6mm; height: 5.6mm; }
+  .road b { font-size: 15pt; line-height: 1.15; font-weight: 700; }
+  .road span { display: block; font-size: 10pt; }
+  .road small { font-size: 9.5pt; }
+  .road [data-kind="ours"] i { border-color: #02665e; color: #02665e; }
+  .road [data-kind="paid"] i { border-color: #dd8b38; color: #a8560c; }
+  .road [data-kind="total"] i { border-color: #a8560c; background: #a8560c; color: #fff; }
+  .road [data-kind="total"] b { color: #a8560c; white-space: nowrap; }
+
+  .bars { display: flex; gap: 1mm; margin-top: 3.5mm; }
+  .bars > div { flex: 1; min-width: 0; }
+  .bars p { display: flex; flex-direction: column; gap: .3mm; height: 30mm; border-radius: .8mm; overflow: hidden; }
+  .bars u { flex: 0 1 0; background: #e6ecea; }
+  .bars u[data-kind="paid"], .key i[data-kind="paid"] { background: #dd8b38; }
+  .bars u[data-kind="ours"], .key i[data-kind="ours"] { background: #02665e; }
+  .bars small { height: 4.5mm; margin-top: .8mm; font-size: 8.5pt; line-height: 1.2; text-align: center; }
+  .key { display: flex; gap: 8mm; font-size: 9.5pt; }
+  .key i { display: inline-block; width: 3mm; height: 3mm; margin-right: 2mm; border-radius: .8mm; background: #d5dedb; vertical-align: -.3mm; }
+
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14mm; }
+  .pair h2 { margin-top: 7mm; }
+  .pair dl { margin-top: 1mm; }
+  .pair dl div { display: flex; justify-content: space-between; gap: 4mm; padding: 1.7mm 0; border-bottom: .2mm solid #d9e6e1; }
+  .pair dd { font-weight: 700; white-space: nowrap; }
+
+  .foot { margin: auto -15mm 0; }
+  .foot > p { padding: 0 15mm 4mm !important; color: #40564f; font-size: 8.5pt; line-height: 1.4; }
+  .reach { display: flex; align-items: center; justify-content: space-between; height: 29mm; padding: 0 15mm; border-top: .6mm solid #02665e; background: #eef6f3; }
+  .reach ul { display: flex; gap: 9mm; }
+  .reach li { display: flex; align-items: center; gap: 2.8mm; }
+  .reach i { display: grid; place-items: center; width: 9.5mm; height: 9.5mm; border-radius: 50%; background: #02665e; color: #fff; }
+  .reach i svg { width: 4.4mm; height: 4.4mm; }
+  .reach li small { font-size: 8.5pt; line-height: 1.2; }
+  .reach li b { font-size: 10.5pt; line-height: 1.25; font-weight: 700; white-space: nowrap; }
+  .paper a { color: #10221f; text-decoration: none; }
+  .reach > p { text-align: center; }
+  .reach > p svg { display: block; width: 18mm; height: 18mm; margin: 0 auto; padding: 1mm; border-radius: 1mm; background: #fff; }
+  .reach > p small { margin-top: .6mm; font-size: 8pt; line-height: 1.1; }
+}

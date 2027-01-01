@@ -180,6 +180,7 @@ export const PRIVACY_SECTIONS: TermsSection[] = [
           c. Features accessed<br />
           d. Click patterns and navigation paths<br />
           e. Date and time of access<br />
+          If you allow analytics, we note which pages of our website and mobile app you open and when, with your account if you are signed in, and whether you finished there, such as a request you sent, or something went wrong, such as a payment that did not go through. We use this to improve NoLSAF, and our team may contact you to help you finish. It never includes what you type, your messages, passwords or payment details.<br />
           <strong>2.2.3 Location Information</strong><br />
           With your permission, we may collect location data, including;<br />
           a. GPS coordinates (for Drivers providing transportation services)<br />
@@ -502,6 +503,11 @@ export const PRIVACY_SECTIONS: TermsSection[] = [
         <p>
           <strong>6.7 Karibu Preferences, Welcomes, and Data Copy Records</strong><br />
           You can change or clear your optional Karibu preferences in your account. Clearing them removes the saved preference record, including a birthday day and month supplied for this feature; it does not erase booking records or a welcome already issued or served. We keep welcome and feedback records for service, payment, dispute, and accounting purposes for as long as those purposes or applicable obligations require. We keep data-copy request, download, and security audit records as needed to investigate access and meet record-keeping duties. A PDF or JSON copy you save on your own device is under your control.
+        </p>
+
+        <p>
+          <strong>6.8 Pages You Open</strong><br />
+          The pages noted under 2.2.2 when you allow analytics are kept for thirty (30) days and then deleted, and sooner if you delete your account. After that only daily totals remain, which name nobody. Only administrators chosen for it can open one person's pages, and each time is recorded. You can say no to analytics and still use everything on NoLSAF.
         </p>
 
         <p>

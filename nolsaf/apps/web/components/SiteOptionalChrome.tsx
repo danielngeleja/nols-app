@@ -1,10 +1,12 @@
 "use client";
 
+import { Suspense } from "react";
 import { usePathname } from "next/navigation";
 import { isSharedTripPage } from "@/lib/publicMobileNavigation";
 import AcquisitionTracker from "./AcquisitionTracker";
 import ClientErrorReporter from "./ClientErrorReporter";
 import CookieConsent from "./CookieConsent";
+import VisitSteps from "./VisitSteps";
 
 export default function SiteOptionalChrome() {
   const pathname = usePathname();
@@ -15,6 +17,7 @@ export default function SiteOptionalChrome() {
       <ClientErrorReporter />
       <CookieConsent />
       <AcquisitionTracker />
+      <Suspense fallback={null}><VisitSteps /></Suspense>
     </>
   );
 }

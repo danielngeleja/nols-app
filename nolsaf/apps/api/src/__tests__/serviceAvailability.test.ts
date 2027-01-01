@@ -167,7 +167,7 @@ describe("payment method service availability", () => {
 
     await expect(getPaymentMethodAvailability("BANK_NBC")).resolves.toEqual({
       enabled: false,
-      reason: "This payment method is not configured for checkout yet.",
+      reason: "This way to pay is not open yet.",
     });
   });
 

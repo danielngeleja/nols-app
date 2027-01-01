@@ -32,6 +32,7 @@ import {
   isCustomerRecordReference,
   matchesCustomerRecordReference,
 } from "../lib/customerBookingReference.js";
+import { lastRefusal, notPaid, providerRefused } from "../lib/payRefusal.js";
 
 export const router = Router();
 router.use(requireAuth as RequestHandler);
@@ -637,6 +638,7 @@ router.get("/:id/deposit-status", async (req, res) => {
       depositPaid: booking.depositPaid,
       depositPaidAt: booking.depositPaidAt,
       depositDueAt: (booking as any).depositDueAt ?? null,
+      refusal: booking.depositPaid ? null : await lastRefusal({ groupBookingId: bookingId }),
     });
   } catch (error: any) {
     console.error("GET /customer/group-stays/:id/deposit-status error:", error);
@@ -888,7 +890,7 @@ router.post("/:id/deposit/initiate-mno", depositPaymentLimiter, async (req, res)
     try {
       token = await getAzamPayToken();
     } catch {
-      return res.status(503).json({ ok: false, error: "payment_unavailable", message: "Payment service temporarily unavailable." });
+      return res.status(503).json({ ok: false, error: "payment_unavailable", ...notPaid("SERVICE_DOWN") });
     }
 
     let apiRes = await azampayPost("/api/v1/Partner/PostCheckout", azampayBody, token);
@@ -900,7 +902,7 @@ router.post("/:id/deposit/initiate-mno", depositPaymentLimiter, async (req, res)
 
     if (!apiRes.ok) {
       console.error(`[GroupStayDeposit/MNO] Checkout HTTP ${apiRes.status} — body: ${apiRes.body.slice(0, 500)}`);
-      return res.status(502).json({ ok: false, error: "payment_failed", message: "Payment could not be initiated. Please try again." });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...notPaid("OTHER") });
     }
 
     const responseSummary = describeAzamPayResponseBody(apiRes.body);
@@ -912,10 +914,14 @@ router.post("/:id/deposit/initiate-mno", depositPaymentLimiter, async (req, res)
       } else {
         try {
           const parsed = JSON.parse(trimmed);
+          if (parsed.success === false) {
+            console.error("[GroupStayDeposit/MNO] push refused by AzamPay", { groupBookingId: booking.id, paymentRef, message: parsed.message, messageCode: parsed.messageCode });
+            return res.status(502).json({ ok: false, error: "payment_failed", ...providerRefused(parsed.message) });
+          }
           azampayData = { transactionId: parsed.transactionId ?? null };
         } catch {
           console.error(`[GroupStayDeposit/MNO] Non-JSON response HTTP ${apiRes.status} — body: ${trimmed.slice(0, 500)}`);
-          return res.status(502).json({ ok: false, error: "payment_failed", message: "Unexpected response from payment provider." });
+          return res.status(502).json({ ok: false, error: "payment_failed", ...notPaid("OTHER") });
         }
       }
     }
@@ -1025,7 +1031,7 @@ router.post("/:id/deposit/initiate-bank", depositPaymentLimiter, async (req, res
     try {
       token = await getAzamPayToken();
     } catch {
-      return res.status(503).json({ ok: false, error: "payment_unavailable", message: "Payment service temporarily unavailable." });
+      return res.status(503).json({ ok: false, error: "payment_unavailable", ...notPaid("SERVICE_DOWN") });
     }
 
     let apiRes = await azampayPost("/api/v1/Partner/BankCheckout", azampayBody, token);
@@ -1036,7 +1042,7 @@ router.post("/:id/deposit/initiate-bank", depositPaymentLimiter, async (req, res
     }
     if (!apiRes.ok) {
       console.error(`[GroupStayDeposit/Bank] Checkout HTTP ${apiRes.status} — body: ${apiRes.body.slice(0, 500)}`);
-      return res.status(502).json({ ok: false, error: "payment_failed", message: "Bank payment could not be initiated." });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...notPaid("OTHER") });
     }
 
     let azampayData: any;
@@ -1044,7 +1050,11 @@ router.post("/:id/deposit/initiate-bank", depositPaymentLimiter, async (req, res
       azampayData = JSON.parse(apiRes.body);
     } catch {
       console.error(`[GroupStayDeposit/Bank] Non-JSON response HTTP ${apiRes.status} — body: ${apiRes.body.slice(0, 500) || "(empty)"}`);
-      return res.status(502).json({ ok: false, error: "payment_failed", message: "Unexpected response from payment provider." });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...notPaid("OTHER") });
+    }
+    if (azampayData?.success === false) {
+      console.error("[GroupStayDeposit/Bank] refused by AzamPay", { groupBookingId: booking.id, paymentRef, message: azampayData.message, messageCode: azampayData.messageCode });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...providerRefused(azampayData.message) });
     }
 
     await prisma.groupBooking.update({
@@ -1141,7 +1151,7 @@ router.post("/:id/deposit/initiate-card", depositPaymentLimiter, async (req, res
 
     const coralConfig = requiredCoralConfig();
     if (!coralConfig) {
-      return res.status(503).json({ ok: false, error: "payment_unavailable", message: "Card payments are not configured." });
+      return res.status(503).json({ ok: false, error: "payment_unavailable", ...notPaid("WAY_CLOSED") });
     }
 
     const result = await loadAwaitingDepositBooking(bookingId, userId);
@@ -1214,18 +1224,18 @@ router.post("/:id/deposit/initiate-card", depositPaymentLimiter, async (req, res
       apiRes = await coralPostJson64(coralBody);
     } catch (err: any) {
       console.error("[GroupStayDeposit/Card] CoralCommerce request failed:", err?.message ?? "unknown");
-      return res.status(503).json({ ok: false, error: "payment_unavailable", message: "Payment service temporarily unavailable." });
+      return res.status(503).json({ ok: false, error: "payment_unavailable", ...notPaid("SERVICE_DOWN") });
     }
     if (!apiRes.ok) {
       console.error(`[GroupStayDeposit/Card] CoralCommerce HTTP ${apiRes.status} via ${CORAL_UCF_API_URL} - body: ${apiRes.body.slice(0, 500)}`);
-      return res.status(502).json({ ok: false, error: "payment_failed", message: "Card payment could not be initiated." });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...notPaid("OTHER") });
     }
 
     let coralResult;
     try { coralResult = parseCoralInitiateResponse(apiRes.body); }
     catch {
       console.error(`[GroupStayDeposit/Card] CoralCommerce non-JSON response HTTP ${apiRes.status} - body: ${apiRes.body.slice(0, 500) || "(empty)"}`);
-      return res.status(502).json({ ok: false, error: "payment_failed", message: "Unexpected response from payment provider." });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...notPaid("OTHER") });
     }
 
     const checkoutUrl = coralResult.redirectUrl;
@@ -1237,7 +1247,7 @@ router.post("/:id/deposit/initiate-card", depositPaymentLimiter, async (req, res
         message: coralResult.message,
         zone: coralResult.zone,
       }));
-      return res.status(502).json({ ok: false, error: "payment_failed", message: coralResult.message || "Card payment could not be initiated." });
+      return res.status(502).json({ ok: false, error: "payment_failed", ...providerRefused(coralResult.message) });
     }
 
     await prisma.groupBooking.update({

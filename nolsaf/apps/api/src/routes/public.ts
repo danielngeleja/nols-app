@@ -20,9 +20,12 @@ import { router as publicEmailVerify } from "./public.email.verify";
 import publicGroupStayReceiptRouter from "./public.groupStayReceipt";
 import publicInvoicesRouter from "./public.invoices";
 import publicNewsletterRouter from "./public.newsletter";
+import publicMessageStopRouter from "./public.messageStop";
+import publicVisitStepsRouter from "./public.visitSteps";
 import publicNolScopeRouter from "./public.nolscope";
 import publicNrmsMenuRouter from "./public.nrmsMenu";
 import publicNrmsGuestRouter from "./public.nrmsGuest";
+import publicNrmsPriceRouter from "./public.nrmsPrice";
 import publicNrmsAgentAuthRouter from "./public.nrmsAgentAuth";
 import publicNrmsRoomingListRouter from "./public.nrmsRoomingList";
 import publicNrmsMasterFolioPaymentRouter from "./public.nrmsMasterFolioPayment";
@@ -62,6 +65,8 @@ export function registerPublicContentRoutes(app: Express): void {
   app.use("/api/public/app-distribution", publicAppDistributionRouter);
   app.use("/api/public/updates", publicUpdatesRouter);
   app.use("/api/public/newsletter", publicNewsletterRouter);
+  app.use("/api/public/message-stop", publicMessageStopRouter);
+  app.use("/api/public/visit-steps", publicVisitStepsRouter);
   app.use("/api/public/podcasts", publicPodcastsRouter);
   app.use("/api/public/booking", publicBookingRouter);
   app.use("/api/public/bookings", publicBookingsRouter);
@@ -81,6 +86,7 @@ export function registerPublicContentRoutes(app: Express): void {
   app.use("/api/public/trip-shares", publicTripSharesRouter);
   app.use("/api/public/nolscope", publicNolScopeRouter);
   app.use("/api/public/nrms/guest", publicNrmsGuestRouter);
+  app.use("/api/public/nrms/price", publicNrmsPriceRouter);
   // Mounted before the menu router so /nrms/rooming-lists/* never falls through
   // to its parameterized routes.
   app.use("/api/public/nrms/rooming-lists", publicNrmsRoomingListRouter);

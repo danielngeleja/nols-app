@@ -7,6 +7,7 @@
  * side accepts the lease by sending the fingerprint of the exact text it was shown.
  */
 import { useEffect, useMemo, useState } from "react";
+import { noteAct } from "@/lib/visitSteps";
 import Link from "next/link";
 import { CalendarRange, Check, CheckCircle2, ChevronDown, ClipboardCheck, Clock3, CreditCard, FileSignature, FileText, KeyRound, Loader2, Printer, ShieldCheck, Wallet } from "lucide-react";
 import apiClient from "@/lib/apiClient";
@@ -448,11 +449,14 @@ function PayBox({ view }: { view: OfferLeaseView }) {
   const pay = async () => {
     setBusy(true);
     setError("");
+    noteAct("PAY", "Long stay");
+    noteAct("TRY");
     try {
       const response = await apiClient.post<{ checkoutUrl: string }>("/api/payments/coralcommerce/card/tenancy/initiate", { ref: view.ref });
       if (!response.data?.checkoutUrl) throw new Error("no_checkout");
       window.location.assign(response.data.checkoutUrl);
     } catch (requestError: any) {
+      noteAct("TROUBLE", requestError?.response?.data?.reason === "WAY_CLOSED" ? "WAY_CLOSED" : "NOT_SENT");
       setError(requestError?.response?.data?.message || "Could not open the card payment. Try again.");
       setBusy(false);
     }

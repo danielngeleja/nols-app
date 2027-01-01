@@ -68,7 +68,7 @@ const SOURCES: Source[] = [
       { big: "7 years", clause: "6.2", says: "The least we keep booking and payment records, for tax rules." },
       { big: "Not happy?", clause: "7.8", says: "Write to us, or go to the Personal Data Protection Commission at any time." },
     ],
-    changed: { on: "1 January 2027", what: ["The list of companies that process payments is up to date.", "From 24 December 2026: trip estimates made on the website in the 90 days before you sign in may join your account."] },
+    changed: { on: "1 January 2027", what: ["If you allow analytics, the pages you open on our website and app are kept for 30 days, with your account if you are signed in.", "The list of companies that process payments is up to date.", "From 24 December 2026: trip estimates made on the website in the 90 days before you sign in may join your account."] },
   },
   {
     key: "verification", title: "Verification policy", path: "/verification-policy", ask: "Is the place real?",
@@ -94,7 +94,7 @@ const SOURCES: Source[] = [
       { big: "In the app", clause: "7", says: "Your sign-in and settings are kept on the phone." },
       { big: "Up to 400 days", clause: "5.2", says: "How long our website remembers a device, counted from the last renewal." },
     ],
-    changed: { on: "24 December 2026", what: ["A new cookie that remembers a device you have signed in on, so we can warn you about a new one."] },
+    changed: { on: "1 January 2027", what: ["Statistics now note the pages you open for 30 days, with your account if you are signed in. We ask you again first.", "From 24 December 2026: a new cookie that remembers a device you have signed in on, so we can warn you about a new one."] },
   },
   {
     key: "disbursement", title: "Disbursement policy", path: "/disbursement-policy", ask: "How owners and drivers are paid",

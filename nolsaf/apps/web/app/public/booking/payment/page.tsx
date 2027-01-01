@@ -13,6 +13,8 @@ import { Extra, Paid } from "@/components/booking/pay/States";
 import { cleanPhone, formatCountdown, isFullPhone, PHONE_RULE, type Channel, type PaymentStatus } from "@/components/booking/pay/methods";
 import css from "@/components/booking/pay/pay.module.css";
 import { usePayFields } from "@/components/booking/pay/usePayFields";
+import { usePaySteps } from "@/components/booking/pay/usePaySteps";
+import { useRefusal } from "@/components/booking/pay/useRefusal";
 import PageProblem from "@/components/ui/PageProblem";
 import { fetchAccountSession } from "@/lib/accountSession";
 import { forgetBookingDetails } from "@/lib/bookingDetails";
@@ -109,6 +111,7 @@ export default function PaymentPage() {
   const { account: bankAccountNumber, phone: bankMobileNumber, otp: bankOtp } = fields.bank;
 
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>("idle");
+  const refusal = useRefusal();
   const [authRequired, setAuthRequired] = useState(false);
   const [paymentRef, setPaymentRef] = useState<string | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState(PAYMENT_WAIT_SECONDS);
@@ -138,9 +141,12 @@ export default function PaymentPage() {
         }
 
         setInvoice(data);
+        refusal.fresh(data.refusal);
 
         if (data.status === "PAID") {
           setPaymentStatus("success");
+        } else if (data.refusal && new URLSearchParams(window.location.search).get("cardReturn") === "failed") {
+          setError(data.refusal.message);
         }
       } catch (err: any) {
         setError(toDisplayMessage(err, "Failed to load invoice"));
@@ -148,6 +154,7 @@ export default function PaymentPage() {
         setLoading(false);
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
 
@@ -304,6 +311,15 @@ export default function PaymentPage() {
         return true;
       }
 
+      // They cancelled, or had too little: say so now, not when the time is up.
+      const refused = refusal.fresh(data.refusal);
+      if (refused) {
+        setError(refused.message);
+        setPaymentStatus("failed");
+        setSubmitting(false);
+        return true;
+      }
+
       return false;
     };
 
@@ -409,6 +425,7 @@ export default function PaymentPage() {
           setPaymentStatus("failed");
           return;
         }
+        refusal.note(result);
         throw new Error(message);
       }
 
@@ -481,6 +498,7 @@ export default function PaymentPage() {
           setPaymentStatus("failed");
           return;
         }
+        refusal.note(result);
         throw new Error(formatPaymentError(result.message ?? result.error));
       }
 
@@ -528,6 +546,7 @@ export default function PaymentPage() {
           setPaymentStatus("failed");
           return;
         }
+        refusal.note(result);
         throw new Error(formatPaymentError(result.message ?? result.error));
       }
 
@@ -537,7 +556,7 @@ export default function PaymentPage() {
         return; // keep submitting=true — page is navigating away
       }
 
-      throw new Error("No checkout URL returned from payment provider");
+      throw new Error("The card page did not open, and nothing was taken. Try again, or pay another way.");
     } catch (err: any) {
       setError(formatPaymentError(err));
       setSubmitting(false);
@@ -551,6 +570,8 @@ export default function PaymentPage() {
     // What failed belonged to the other way of paying.
     if (paymentStatus === "failed") setPaymentStatus("idle");
   }
+
+  usePaySteps(paymentStatus, { why: refusal.why, refused: searchParams?.get("cardReturn") === "failed", excused: authRequired || paymentCooldownSeconds > 0, gone: Boolean(invoice?.draftAvailability && !invoice.draftAvailability.available) });
 
   if (loading) return <TicketLoader kind="stay" />;
   if (!invoice) {

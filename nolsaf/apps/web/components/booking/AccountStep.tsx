@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Check, CreditCard, UserRound, X } from "lucide-react";
 import { accountHref } from "@/lib/bookingDetails";
+import { noteAct } from "@/lib/visitSteps";
 import css from "./account-step.module.css";
 
 type Words = { first: string; last: string; icon: ReactNode; title: string; text: string };
@@ -12,6 +13,7 @@ type Words = { first: string; last: string; icon: ReactNode; title: string; text
 /** The account a booking needs, asked for once, with the way back already set. `words` is for a request that is not paid here. */
 export default function AccountStep({ next, name = "", words, onClose }: { next: string; name?: string; words?: Words; onClose?: () => void }) {
   const box = useRef<HTMLDivElement>(null);
+  useEffect(() => noteAct("TROUBLE", "ASKED_SIGN_IN"), []);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null, overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";

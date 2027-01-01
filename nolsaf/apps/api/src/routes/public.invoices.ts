@@ -12,6 +12,7 @@ import { buildPropertySlug } from "../lib/publicPropertyDto.js";
 import { generateBookingCodeForBooking } from "../lib/bookingCodeService.js";
 import { startPaidRidesNow } from "../lib/rideNow.js";
 import { confirmNoLsafBooking, MARKETPLACE_CONNECT_TX_OPTIONS, NoLsafInventoryConflictError } from "../lib/nolsafMarketplaceNrms.js";
+import { lastRefusal } from "../lib/payRefusal.js";
 
 async function getEffectiveCommissionPercent(params: {
   propertyServices: unknown;
@@ -810,6 +811,7 @@ router.get("/:id", publicInvoiceReadLimiter, async (req: Request, res: Response)
         basePrice: basePrice,
       },
       draftAvailability,
+      refusal: invoice.status === "PAID" ? null : await lastRefusal({ invoiceId: invoice.id }),
       // Provide QR as data URL regenerated from the text payload.
       receiptQrPng: receiptQrDataUrl,
       priceBreakdown: {

@@ -10,6 +10,8 @@ import PayTicket, { PayPage } from "@/components/booking/pay/PayTicket";
 import { Extra, Paid } from "@/components/booking/pay/States";
 import { cleanPhone, isFullPhone, numberFits, PHONE_RULE, type Channel, type PaymentStatus } from "@/components/booking/pay/methods";
 import { usePayFields } from "@/components/booking/pay/usePayFields";
+import { usePaySteps } from "@/components/booking/pay/usePaySteps";
+import { useRefusal } from "@/components/booking/pay/useRefusal";
 import PageProblem from "@/components/ui/PageProblem";
 import { fetchAccountSession } from "@/lib/accountSession";
 import { forgetBookingDetails } from "@/lib/bookingDetails";
@@ -54,6 +56,7 @@ export default function TourPaymentPage() {
 
   const [submitting, setSubmitting]                         = useState(false);
   const [paymentStatus, setPaymentStatus]                   = useState<PaymentStatus>("idle");
+  const refusal = useRefusal();
   const [paymentRef, setPaymentRef]                        = useState<string | null>(null);
   const [remainingSeconds, setRemainingSeconds]             = useState(PAYMENT_WAIT_SECONDS);
   const [paymentCooldownSeconds, setPaymentCooldownSeconds] = useState(0);
@@ -73,8 +76,11 @@ export default function TourPaymentPage() {
         const data = await res.json();
         if (!res.ok) throw new Error(paymentApiMessage(data, "Failed to load booking"));
         setBooking(data.booking);
+        refusal.fresh(data.refusal);
         if (data.booking?.paymentStatus === "PAID") {
           setPaymentStatus("success");
+        } else if (data.refusal && new URLSearchParams(window.location.search).get("cardReturn") === "failed") {
+          setError(data.refusal.message);
         }
       } catch (err: any) {
         setError(err?.message || "Failed to load booking information.");
@@ -82,6 +88,7 @@ export default function TourPaymentPage() {
         setLoading(false);
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
 
@@ -186,6 +193,14 @@ export default function TourPaymentPage() {
         setSubmitting(false);
         return true;
       }
+      // They cancelled, or had too little: say so now, not when the time is up.
+      const refused = refusal.fresh(data.refusal);
+      if (refused) {
+        setError(refused.message);
+        setPaymentStatus("failed");
+        setSubmitting(false);
+        return true;
+      }
       return false;
     };
 
@@ -281,6 +296,7 @@ export default function TourPaymentPage() {
           setPaymentStatus("failed");
           return;
         }
+        refusal.note(result);
         throw new Error(paymentApiMessage(result, "Payment initiation failed."));
       }
 
@@ -352,6 +368,7 @@ export default function TourPaymentPage() {
           setPaymentStatus("failed");
           return;
         }
+        refusal.note(result);
         throw new Error(paymentApiMessage(result, "Bank payment initiation failed."));
       }
 
@@ -385,6 +402,7 @@ export default function TourPaymentPage() {
       const result = await res.json();
 
       if (!res.ok) {
+        refusal.note(result);
         throw new Error(paymentApiMessage(result, "Card payment initiation failed."));
       }
 
@@ -394,13 +412,15 @@ export default function TourPaymentPage() {
         return; // keep submitting=true — page is navigating away
       }
 
-      throw new Error("No checkout URL returned from payment provider");
+      throw new Error("The card page did not open, and nothing was taken. Try again, or pay another way.");
     } catch (err: any) {
       setError(err?.message || "Card payment failed. Please try again.");
       setSubmitting(false);
       setPaymentStatus("failed");
     }
   }
+
+  usePaySteps(paymentStatus, { why: refusal.why, refused: searchParams?.get("cardReturn") === "failed", excused: accountNeeded || paymentCooldownSeconds > 0 });
 
   if (loading) return <TicketLoader kind="tour" />;
   if (!booking) {

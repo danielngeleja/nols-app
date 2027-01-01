@@ -37,6 +37,7 @@ import {
   azampayMnoPost,
   makePaymentRateLimiter,
 } from "../lib/azampay.helpers.js";
+import { notPaid, providerRefused } from "../lib/payRefusal.js";
 
 const router = Router();
 
@@ -227,7 +228,7 @@ router.post("/initiate", requireAuth, paymentUserLimiter, paymentTargetLimiter, 
       token = await getAzamPayToken();
     } catch (authErr: any) {
       console.error("[AzamPay] Token acquisition failed:", authErr?.message ?? "unknown");
-      return res.status(503).json({ error: "payment_unavailable", message: "Payment service temporarily unavailable" });
+      return res.status(503).json({ error: "payment_unavailable", ...notPaid("SERVICE_DOWN") });
     }
 
     // 8. Call AzamPay MNO direct push endpoint; retry once on 401 (stale token)
@@ -242,7 +243,7 @@ router.post("/initiate", requireAuth, paymentUserLimiter, paymentTargetLimiter, 
 
     if (!apiRes.ok) {
       console.error(`[AzamPay] Checkout HTTP ${apiRes.status} for invoice ${invoice.id} — body: ${apiRes.body.slice(0, 500)}`);
-      return res.status(502).json({ error: "payment_failed", message: "Payment could not be initiated — please try again" });
+      return res.status(502).json({ error: "payment_failed", ...notPaid("OTHER") });
     }
 
     // MNO PostCheckout is a USSD push to the phone. The real payment surface is the
@@ -279,14 +280,14 @@ if (parsed.success === false) {
 
   return res.status(502).json({
     error: "payment_failed",
-    message: parsed.message || "Payment push could not be initiated. Please verify the payment details and try again.",
+    ...providerRefused(parsed.message),
   });
 }
 
           azampayData = { transactionId: parsed.transactionId ?? null };
         } catch {
           console.error(`[AzamPay] Non-JSON response HTTP ${apiRes.status} — body: ${trimmed.slice(0, 500)}`);
-          return res.status(502).json({ error: "payment_failed", message: "Unexpected response from payment provider" });
+          return res.status(502).json({ error: "payment_failed", ...notPaid("OTHER") });
         }
       }
     }
@@ -392,7 +393,7 @@ router.post("/ride/initiate", requireAuth, noSupportSession, paymentUserLimiter,
       token = await getAzamPayToken();
     } catch (error: any) {
       console.error("[AzamPay] Token acquisition failed:", error?.message ?? "unknown");
-      return res.status(503).json({ error: "payment_unavailable", message: "Payment service temporarily unavailable" });
+      return res.status(503).json({ error: "payment_unavailable", ...notPaid("SERVICE_DOWN") });
     }
 
     const paymentRef = open = await startRidePayment(ride.id, amount, { provider: "AZAMPAY", channel: "MNO", phone });

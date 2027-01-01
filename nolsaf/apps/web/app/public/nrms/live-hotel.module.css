@@ -1,0 +1,102 @@
+.hotel, .hotel * { box-sizing: border-box; }
+.hotel { --line: #c9ddd7; border: 1px solid #bcd8d0; border-radius: 8px; background: #fff; box-shadow: 0 30px 60px -44px rgba(2, 60, 54, .55); overflow: hidden; }
+.hotel [data-who="nolsaf"] { --who: #02665e; }
+.hotel [data-who="booking"] { --who: #2b62a8; }
+.hotel [data-who="airbnb"] { --who: #b8485a; }
+.hotel [data-who="walkin"] { --who: #a86a14; }
+
+/* The stay, as one road. */
+.road { display: flex; padding: 16px 6px 0; }
+.stop { position: relative; flex: 1; min-width: 0; display: grid; justify-items: center; gap: 6px; padding: 0; border: 0; background: none; color: #5d736d; font: inherit; font-size: 12px; line-height: 1.25; cursor: pointer; }
+.stop + .stop::before { content: ""; position: absolute; top: 18px; right: 50%; width: 100%; height: 3px; background: linear-gradient(90deg, #02665e 50%, #dbe8e4 50%) 100% 0 / 200% 100%; transition: background-position .6s ease; }
+.stop:is([data-at="now"], [data-at="done"])::before { background-position: 0 0; }
+.stop > span { position: relative; z-index: 1; display: grid; place-items: center; width: 38px; height: 38px; border: 2px solid #cfe0db; border-radius: 50%; background: #fff; color: #5d736d; transition: background .4s .3s, border-color .4s .3s, color .4s .3s; }
+.stop[data-at="done"] > span { border-color: #02665e; color: #02665e; }
+.stop[data-at="now"] { color: #10221f; font-weight: 700; }
+.stop[data-at="now"] > span { border-color: #02665e; background: #02665e; color: #fff; }
+.stop:focus-visible { outline: none; }
+.stop:focus-visible > span, .foot button:focus-visible { outline: 2px solid #02665e; outline-offset: 3px; }
+.hotel .tells { display: grid; place-items: center; min-height: 66px; margin: 0; padding: 10px 18px 12px; color: #24403a; font-size: 15px; line-height: 1.45; text-align: center; text-wrap: balance; border-bottom: 1px solid #e0ebe7; }
+.tells span { animation: come .45s ease both; }
+
+/* Phones: the sources above, the calendar, and who knows about it below. */
+.stage { display: grid; padding: 14px 12px 4px; background: #f6faf8; }
+.wires { display: none; }
+.hotel :is(.sources, .parts) { margin: 0; padding: 0; list-style: none; }
+.sources { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.sources li { display: grid; align-content: start; justify-items: center; gap: 3px; color: #24403a; font-size: 11.5px; line-height: 1.2; font-weight: 600; text-align: center; }
+.sources i { width: 12px; height: 12px; border-radius: 4px; background: var(--who); }
+.sources small { color: var(--who); font-size: 11px; font-weight: 600; opacity: 0; transition: opacity .4s .8s; }
+.sources [data-lit="true"] small { opacity: 1; }
+.drop { justify-self: center; position: relative; width: 3px; height: 20px; margin: 2px 0; background: var(--line); overflow: hidden; }
+.drop[data-lit="true"]::after { content: ""; position: absolute; inset: 0; background: #0aa08f; animation: fall 1.1s ease-in-out infinite; }
+
+.calendar { border: 1px solid #c4dbd4; border-radius: 10px; background: #fff; overflow: hidden; }
+.days, .row { display: grid; grid-template-columns: 50px minmax(0, 1fr); align-items: stretch; }
+.days { grid-template-columns: 50px repeat(5, minmax(0, 1fr)); background: #edf5f2; color: #4c635d; font-size: 12px; text-align: center; }
+.days > * { padding: 9px 0; font-weight: 600; }
+.days b, .row b { padding-left: 10px; text-align: left; font-size: 12px; font-weight: 700; color: #24403a; }
+.days [data-today="true"] { color: #02665e; font-weight: 700; }
+.row { border-top: 1px solid #e6efec; }
+.row b { align-self: center; }
+.row[data-hers="true"] b { color: #02665e; }
+.nights { position: relative; height: 40px; background: repeating-linear-gradient(90deg, transparent 0 calc(20% - 1px), #e6efec calc(20% - 1px) 20%); }
+.nights em { position: absolute; top: 0; bottom: 0; left: calc(var(--day) * 20%); width: 20%; background: #e0f2ed; transition: left .6s ease; }
+.nights span { position: absolute; top: 6px; bottom: 6px; padding: 0 3px; }
+.nights i { display: flex; align-items: center; height: 100%; padding: 0 9px; border-radius: 6px; background: var(--who); color: #fff; font-size: 12.5px; font-style: normal; font-weight: 700; opacity: .42; }
+.nights [data-hers="true"] i { opacity: 1; animation: fill .9s .5s cubic-bezier(.3, .8, .3, 1) both; transform-origin: 0 50%; }
+.nights [data-over="true"] i { opacity: .5; }
+
+.parts { display: grid; }
+.parts li { position: relative; display: flex; align-items: center; gap: 12px; min-height: 56px; }
+.parts li + li::before { content: ""; position: absolute; left: 18px; top: -10px; width: 3px; height: 20px; background: var(--line); }
+.parts span { position: relative; flex: none; display: grid; place-items: center; width: 40px; height: 40px; border: 2px solid #b6d3ca; border-radius: 10px; background: #fff; color: #456059; transition: background .4s .7s, border-color .4s .7s, color .4s .7s; }
+.parts [data-lit="true"] span { border-color: #02665e; background: #02665e; color: #fff; }
+.parts b { display: block; color: #10221f; font-size: 14px; line-height: 1.3; }
+.parts small { display: block; color: #546b65; font-size: 13px; line-height: 1.35; animation: come .5s .7s ease both; }
+.parts [data-lit="true"] small { color: #02665e; font-weight: 700; }
+
+.foot small { display: block; font-size: 13px; }
+@media (hover: hover) { .foot small span { display: none; } }
+.foot { display: flex; align-items: center; justify-content: space-between; padding: 6px 14px 10px; background: #f6faf8; color: #5d736d; font-size: 12px; }
+.foot button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 4px; border: 0; background: none; color: #02665e; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+
+@media (min-width: 900px) {
+  .road { max-width: 860px; margin: 0 auto; padding-top: 22px; }
+  .stop { font-size: 13.5px; }
+  .stop > span { width: 44px; height: 44px; }
+  .stop + .stop::before { top: 21px; }
+  .hotel .tells { min-height: 60px; font-size: 17px; }
+  .stage { grid-template-columns: 148px 72px minmax(0, 1fr) 72px 236px; align-items: center; padding: 20px 28px 8px; }
+  .wires { display: block; width: 72px; height: 360px; fill: none; stroke: var(--line); stroke-width: 2.5px; }
+  .drop { display: none; }
+  .sources { grid-template-columns: none; grid-auto-rows: 76px; gap: 0; align-content: center; height: 360px; }
+  .sources li { grid-template-columns: auto 1fr; align-content: center; justify-items: start; column-gap: 9px; font-size: 14px; text-align: left; }
+  .sources small { grid-column: 2; height: 0; margin-top: -3px; font-size: 12.5px; transition: height .4s .8s, opacity .4s .8s; }
+  .sources [data-lit="true"] small { height: 17px; margin-top: 0; }
+  .parts { grid-auto-rows: 72px; }
+  .parts li { min-height: 0; }
+  .parts li + li::before { display: none; }
+  .days { font-size: 13px; }
+  .days > * { padding: 12px 0; }
+  .nights { height: 46px; }
+}
+@media (min-width: 1280px) {
+  .stage { grid-template-columns: 170px 72px minmax(0, 1fr) 72px 270px; padding-inline: 48px; }
+  .parts b { font-size: 15px; }
+  .parts small { font-size: 14px; }
+}
+
+/* The light that runs along a line. */
+.flow { stroke: #0aa08f; stroke-width: 3.5px; stroke-linecap: round; stroke-dasharray: 26 174; animation: run 1.5s ease-in-out 2 both; }
+.flow[data-back="true"] { animation: run-back 1.5s .9s ease-in-out 2 both; }
+@keyframes run { from { stroke-dashoffset: 27; } to { stroke-dashoffset: -101; } }
+@keyframes run-back { from { stroke-dashoffset: -101; } to { stroke-dashoffset: 27; } }
+@keyframes fall { from { transform: translateY(-100%); } to { transform: translateY(100%); } }
+@keyframes come { from { opacity: 0; transform: translateY(5px); } }
+@keyframes fill { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .hotel *, .hotel *::before, .hotel *::after { animation: none !important; transition: none !important; }
+  .flow { stroke-dasharray: none; }
+}
+@media (max-width: 639px) { .hotel { margin-left: -8px; margin-right: -8px; border-left: 0; border-right: 0; border-radius: 0; } }

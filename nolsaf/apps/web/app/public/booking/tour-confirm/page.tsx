@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import DatePickerField from "@/components/DatePickerField";
 import TicketLoader, { ticketArrive } from "@/components/booking/TicketLoader";
 import AccountStep from "@/components/booking/AccountStep";
+import { noteAct } from "@/lib/visitSteps";
 import { fetchAccountSession } from "@/lib/accountSession";
 import { bookingKey, keepBookingDetails, readBookingDetails, tourReturnPath } from "@/lib/bookingDetails";
 import { readAgencyRef } from "@/lib/agencyRef";
@@ -323,6 +324,7 @@ export default function TourConfirmPage() {
       );
     } catch (err: any) {
       setFormError(err?.message || "Booking failed. Please try again.");
+      noteAct("TROUBLE", "NOT_BOOKED");
       setSubmitting(false);
     }
   }

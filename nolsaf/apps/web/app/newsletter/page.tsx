@@ -3,16 +3,19 @@ import Link from "next/link";
 import { CheckCircle2, Clock, MailX, TriangleAlert } from "lucide-react";
 import PublicHeader from "@/components/PublicHeader";
 import PublicFooter from "@/components/PublicFooter";
+import LeaveNewsletter from "./LeaveNewsletter";
 
 export const metadata: Metadata = {
   title: "Newsletter",
   description: "Manage your NoLSAF travel updates subscription.",
   robots: { index: false, follow: false },
+  referrer: "no-referrer",
 };
 
 /**
  * Landing page for the newsletter confirm and unsubscribe links. The API does the
- * work and redirects here with ?status=confirmed | unsubscribed | invalid | unavailable.
+ * work and redirects here with ?status=confirmed | leave | invalid | unavailable.
+ * "leave" shows a button: opening an unsubscribe link alone changes nothing.
  */
 const STATES = {
   confirmed: {
@@ -47,6 +50,7 @@ export default async function NewsletterStatusPage({
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = searchParams ? await searchParams : undefined;
+  const token = typeof sp?.token === "string" && /^[a-f0-9]{64}$/.test(sp.token) ? sp.token : null;
   const raw = Array.isArray(sp?.status) ? sp?.status[0] : sp?.status;
   const key = (raw && raw in STATES ? raw : "invalid") as keyof typeof STATES;
   const { Icon, tone, title, body } = STATES[key];
@@ -55,7 +59,7 @@ export default async function NewsletterStatusPage({
     <div className="flex min-h-screen flex-col bg-neutral-50">
       <PublicHeader />
       <main className="public-container flex flex-1 items-center justify-center py-16">
-        <div className="box-border w-full max-w-md rounded-2xl bg-white p-8 text-center ring-1 ring-inset ring-slate-200/80 shadow-[0_18px_44px_-28px_rgba(2,40,36,0.35)]">
+        {raw === "leave" && token ? <LeaveNewsletter token={token} /> : <div className="box-border w-full max-w-md rounded-2xl bg-white p-8 text-center ring-1 ring-inset ring-slate-200/80 shadow-[0_18px_44px_-28px_rgba(2,40,36,0.35)]">
           <span className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl ${tone}`}>
             <Icon className="h-7 w-7" aria-hidden />
           </span>
@@ -67,7 +71,7 @@ export default async function NewsletterStatusPage({
           >
             Back to NoLSAF
           </Link>
-        </div>
+        </div>}
       </main>
       <PublicFooter />
     </div>

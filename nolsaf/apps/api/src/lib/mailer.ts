@@ -67,6 +67,9 @@ function getSmtp() {
   return _smtp;
 }
 
+/** False where no email service is set: there, emails are only written to the log. */
+export const mailReady = (): boolean => Boolean(process.env.RESEND_API_KEY || process.env.SMTP_HOST);
+
 export interface MailAttachment {
   /** Filename shown to the recipient (e.g. "Booking-ABCD1234.pdf") */
   filename: string;
@@ -102,6 +105,8 @@ export async function sendMail(
     replyTo?: string;
     /** Prevent secrets such as single-use links from appearing in dev logs. */
     sensitiveContent?: boolean;
+    /** Extra mail headers, such as the one-click unsubscribe of a newsletter. */
+    headers?: Record<string, string>;
   }
 ) {
   if (!options?.bypassEligibilityCheck) {
@@ -148,6 +153,7 @@ export async function sendMail(
       html: clean,
       text: plainText,
       ...(replyTo ? { reply_to: replyTo } : {}),
+      ...(options?.headers ? { headers: options.headers } : {}),
       ...(attachments?.length ? {
         attachments: attachments.map(a => ({
           filename: a.filename,
@@ -176,6 +182,7 @@ export async function sendMail(
         html: clean,
         text: plainText,
         ...(replyTo ? { replyTo } : {}),
+        ...(options?.headers ? { headers: options.headers } : {}),
         ...(attachments?.length ? {
           attachments: attachments.map(a => ({
             filename: a.filename,

@@ -9,6 +9,7 @@ import { discountedNightlyNet, roomDiscountPercent } from "@/lib/roomDiscount";
 import { AlertCircle, BedDouble, Bike, Bus, Calendar, Car, CarFront, CarTaxiFront, Check, CheckCircle2, CircleAlert, Info, MapPin, Navigation, Plane, ShieldCheck, Ship, TrainFront, Users } from "lucide-react";
 import TicketLoader from "@/components/booking/TicketLoader";
 import AccountStep from "@/components/booking/AccountStep";
+import { noteAct } from "@/lib/visitSteps";
 import Bill, { type BillLine } from "@/components/booking/pay/Bill";
 import PayButton from "@/components/booking/pay/PayButton";
 import PayTicket, { PayPage } from "@/components/booking/pay/PayTicket";
@@ -994,6 +995,7 @@ export default function BookingConfirmPage() {
       }
       
       setError(errorMessage);
+      noteAct("TROUBLE", "NOT_BOOKED");
       setSubmitting(false);
     }
   }

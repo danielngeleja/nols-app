@@ -49,7 +49,7 @@ router.get("/impact-summary", asyncHandler(async (_req, res) => {
   const sinceActive = new Date(Date.now() - windowMs);
   const [problems, presence] = await Promise.all([
     getProblems(),
-    Promise.resolve(getActiveSnapshot(windowMs)),
+    getActiveSnapshot(windowMs),
   ]);
 
   let activeSessionsDb = 0;
@@ -63,7 +63,7 @@ router.get("/impact-summary", asyncHandler(async (_req, res) => {
   } catch {
     activeSessionsDb = 0;
   }
-  // Presence is process-local; DB sessions keep the ratio useful across instances.
+  // Presence falls back to one server's memory without Redis; DB sessions keep the ratio useful.
   const activeClients = Math.max(presence.total, activeSessionsDb);
 
   res.json({

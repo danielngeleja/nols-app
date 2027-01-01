@@ -1,0 +1,114 @@
+.page, .page * { box-sizing: border-box; }
+.page { padding: 0 0 56px; background: linear-gradient(#fff, #eef6f3 420px, #f8fafc 1100px); color: #10221f; }
+.page :where(h1, h2, h3, p, ul, ol) { margin: 0; padding: 0; }
+.page :where(ul, ol) { list-style: none; }
+
+.hero { display: grid; justify-items: center; padding: 32px 8px 0; text-align: center; }
+.name { display: flex; align-items: center; justify-content: center; gap: 8px; color: #4c635d; font-size: 12.5px; white-space: nowrap; }
+.name b { color: #02665e; font-size: 16px; font-weight: 700; }
+.name span { padding-left: 8px; border-left: 1px solid #b6d3ca; }
+.hero h1 { margin-top: 18px; font-size: clamp(24px, 7.7vw, 54px); line-height: 1.14; font-weight: 700; letter-spacing: -.028em; }
+.hero h1 span { display: block; color: #02665e; background: linear-gradient(100deg, #02665e 42%, #12a594 50%, #02665e 58%) 100% 0 / 260% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: gleam 9s 1s ease-in-out infinite; }
+.lead { max-width: 560px; margin-top: 14px; color: #4c635d; font-size: 16.5px; line-height: 1.6; text-wrap: balance; }
+/* One control in two joined parts. */
+.acts { display: inline-flex; max-width: 100%; margin-top: 24px; padding: 5px; border: 1px solid #b6d6cc; border-radius: 999px; background: #fff; box-shadow: 0 18px 34px -26px rgba(2, 60, 54, .7); }
+.main, .also { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 46px; border-radius: 999px; font-size: 14.5px; font-weight: 600; white-space: nowrap; text-decoration: none; transition: background .25s, color .25s; }
+.main { padding: 0 5px 0 17px; background: #02665e; color: #fff; }
+.main span { display: grid; place-items: center; width: 36px; height: 36px; margin-left: 2px; border-radius: 50%; background: rgba(255, 255, 255, .17); transition: background .25s, color .25s, transform .25s; }
+.main:hover { background: #014e48; color: #fff; text-decoration: none; }
+.main:hover span { background: #fff; color: #02665e; transform: translateX(2px); }
+.also { padding: 0 13px 0 11px; color: #02665e; }
+.also:hover { background: #e6f4ef; color: #014e48; text-decoration: none; }
+/* From the heading into the picture: the same light that runs through the hotel. */
+.join { position: relative; width: 3px; height: 34px; margin-top: 18px; overflow: hidden; background: linear-gradient(transparent, #9fcabe); }
+.join::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent, #0aa08f); animation: fall 2.2s ease-in-out infinite; }
+.main:focus-visible, .also:focus-visible { outline: 2px solid #02665e; outline-offset: 3px; }
+
+.part { padding-top: 64px; }
+.part > h2, .begin h2 { font-size: clamp(25px, 6vw, 36px); line-height: 1.15; font-weight: 700; letter-spacing: -.025em; text-align: center; text-wrap: balance; }
+.under { color: #40564f; font-size: 16px; line-height: 1.55; }
+.part > .under { margin-top: 8px; text-align: center; }
+
+/* The trail of money, joined from end to end. */
+.trail { margin-top: 24px; }
+.trail li { position: relative; display: flex; align-items: center; gap: 14px; min-height: 78px; }
+.trail li + li::before { content: ""; position: absolute; left: 26px; top: -13px; width: 3px; height: 26px; background: linear-gradient(#02665e, #02665e) no-repeat 0 0 / 100% 100%, #cfe0db; animation: grow-down 6s calc(var(--i) * .7s) infinite both; }
+.trail span { flex: none; display: grid; place-items: center; width: 54px; height: 54px; border: 2px solid #02665e; border-radius: 10px; background: #fff; color: #02665e; }
+.trail li:nth-child(4) span { background: #02665e; color: #fff; }
+.trail b { display: block; font-size: 17px; }
+.trail small { display: block; color: #40564f; font-size: 14.5px; line-height: 1.4; }
+
+
+
+.begin { margin-top: 64px; padding-top: 44px; border-top: 1px solid #d5e4df; }
+.begin ol { max-width: 420px; margin: 22px auto 0; }
+.begin li { position: relative; display: flex; gap: 14px; padding-bottom: 24px; }
+.begin li:not(:last-child)::before { content: ""; position: absolute; left: 20px; top: 44px; bottom: 0; width: 2px; background: #9fcabe; }
+.begin li > span { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; border: 2px solid #02665e; background: #fff; color: #02665e; font-size: 17px; font-weight: 700; }
+.begin b { display: block; font-size: 17px; }
+.begin small { color: #40564f; font-size: 14.5px; line-height: 1.4; }
+.begin { text-align: center; }
+.begin ol { text-align: left; }
+.begin .acts { margin-top: 6px; }
+
+/* One worry, one answer further down the page. */
+.find { margin-top: 40px; }
+.find h2 { font-size: clamp(21px, 5.4vw, 28px); line-height: 1.2; font-weight: 700; letter-spacing: -.02em; text-align: center; }
+.find ul { display: flex; margin-top: 18px; border: 1px solid #bcd8d0; border-radius: 8px; background: #fff; overflow: auto hidden; scroll-snap-type: x proximity; scrollbar-width: none; }
+.find li { flex: 1 0 148px; scroll-snap-align: start; }
+.find li + li { border-left: 1px solid #dcebe6; }
+.find a { display: grid; justify-items: center; align-content: start; height: 100%; padding: 18px 10px 16px; color: #10221f; text-align: center; text-decoration: none; transition: background .3s; }
+.find i { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: #fbeee0; color: #a8560c; transition: background .3s, color .3s; }
+.find b { display: grid; place-items: center; min-height: 42px; margin-top: 10px; font-size: 15.5px; line-height: 1.3; font-weight: 700; text-wrap: balance; }
+.find small { display: inline-flex; align-items: center; gap: 4px; margin-top: 5px; color: #02665e; font-size: 14px; font-weight: 600; }
+.find a:hover { background: #eef6f3; color: #10221f; text-decoration: none; }
+.find a:hover i { background: #02665e; color: #fff; }
+.find a:focus-visible { outline: 2px solid #02665e; outline-offset: -3px; }
+.part h2 { scroll-margin-top: 96px; }
+
+/* Phones: every picture runs from edge to edge, and the trail slides. */
+@media (max-width: 639px) {
+  .part > .under { padding: 0 10px; }
+  .begin ol { padding: 0 10px; }
+  .part > :is(div, ul), .find ul { margin-left: -8px; margin-right: -8px; border-left: 0; border-right: 0; border-radius: 0; }
+}
+@media (max-width: 899px) {
+  .trail { display: flex; margin: 20px -8px 0; padding: 4px 0 10px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
+  .trail li { flex: 0 0 158px; flex-direction: column; align-items: center; gap: 10px; padding: 0 10px; scroll-snap-align: center; text-align: center; }
+  .trail li + li::before { left: calc(-50% + 30px); right: calc(50% + 30px); top: 26px; width: auto; height: 3px; animation-name: grow-right; }
+}
+
+@media (min-width: 900px) {
+  .find { margin-top: 56px; }
+  .find a { padding: 22px 12px 20px; }
+  .find i { width: 52px; height: 52px; }
+  .hero { padding: 46px 0 0; }
+  .name { font-size: 14.5px; }
+  .main, .also { min-height: 52px; font-size: 16.5px; }
+  .main { padding-left: 26px; gap: 12px; }
+  .main span { width: 40px; height: 40px; }
+  .also { padding: 0 24px 0 20px; }
+  .lead { margin-top: 16px; font-size: 18px; }
+  .join { height: 44px; }
+  .part { padding-top: 88px; }
+  .part > .under { font-size: 18px; }
+
+  .trail { display: grid; grid-template-columns: repeat(5, 1fr); margin-top: 34px; }
+  .trail li { flex-direction: column; text-align: center; padding: 0 10px; }
+  .trail li + li::before { left: calc(-50% + 34px); right: calc(50% + 34px); top: 31px; width: auto; height: 3px; animation-name: grow-right; }
+  .trail span { width: 64px; height: 64px; }
+
+
+  .begin { margin-top: 88px; }
+  .begin ol { display: grid; grid-template-columns: repeat(3, 1fr); max-width: 980px; margin-top: 30px; }
+  .begin li { flex-direction: column; align-items: center; gap: 12px; padding: 0 12px; text-align: center; }
+  .begin li:not(:last-child)::before { left: calc(50% + 29px); right: calc(-50% + 29px); top: 20px; bottom: auto; width: auto; height: 2px; }
+  .begin .acts { margin-top: 32px; }
+}
+
+@keyframes gleam { 0%, 30% { background-position: 100% 0; } 70%, 100% { background-position: 0 0; } }
+@keyframes fall { from { transform: translateY(-100%); } to { transform: translateY(100%); } }
+@keyframes come { from { opacity: 0; transform: translateY(6px); } }
+@keyframes grow-right { 0% { background-size: 0 100%, 100% 100%; } 12%, 85% { background-size: 100% 100%, 100% 100%; } 100% { background-size: 100% 100%, 100% 100%; opacity: 1; } }
+@keyframes grow-down { 0% { background-size: 100% 0, 100% 100%; } 12%, 100% { background-size: 100% 100%, 100% 100%; } }
+@media (prefers-reduced-motion: reduce) { .page *, .page *::before, .page *::after { animation: none !important; transition: none !important; } }

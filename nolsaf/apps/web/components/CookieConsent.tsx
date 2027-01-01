@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, BarChart3, Check, Cookie, LockKeyhole, Megaphone, SlidersHorizontal, type LucideIcon } from "lucide-react";
 
+import { ANALYTICS_WORDING } from "@/lib/visitSteps";
+
 const STORAGE_KEY = "nolsaf_cookie_consent";
 
 type ConsentState = "accepted" | "declined";
@@ -27,7 +29,11 @@ export default function CookieConsent() {
 
   useEffect(() => {
     try {
-      if (!localStorage.getItem(STORAGE_KEY)) setVisible(true);
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (!saved) return setVisible(true);
+      // A yes to analytics from before it meant signed-in steps is asked once more.
+      const before = JSON.parse(saved) as { analytics?: boolean; marketing?: boolean; v?: number } | null;
+      if (before?.analytics && before.v !== ANALYTICS_WORDING) { setMarketing(before.marketing === true); setVisible(true); }
     } catch {
       setVisible(true);
     }
@@ -42,7 +48,7 @@ export default function CookieConsent() {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ consent, ...preferences, at: Date.now() })
+        JSON.stringify({ consent, ...preferences, v: ANALYTICS_WORDING, at: Date.now() })
       );
     } catch {
       // Storage can be blocked by the browser; still respect the choice for this view.
@@ -197,7 +203,7 @@ export default function CookieConsent() {
                 />
                 <ConsentRow
                   label="Analytics"
-                  description="Helps us understand usage and improve NoLSAF."
+                  description="The pages you open, kept 30 days. With your name if you are signed in."
                   Icon={BarChart3}
                   checked={analytics}
                   onChange={setAnalytics}

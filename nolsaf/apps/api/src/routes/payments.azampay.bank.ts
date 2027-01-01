@@ -34,6 +34,7 @@ import {
   maskAzamPayPhone,
   CHECKOUT_BANK_CODES,
 } from "../lib/azampay.helpers.js";
+import { notPaid, providerRefused } from "../lib/payRefusal.js";
 
 const router = Router();
 
@@ -225,7 +226,7 @@ const azamBankMobileNumber = normalizedBankMobile.replace(/^\+/, "");
         token = await getAzamPayToken();
       } catch (authErr: any) {
         console.error("[AzamPay/Bank] Token acquisition failed:", authErr?.message ?? "unknown");
-        return res.status(503).json({ error: "payment_unavailable", message: "Payment service temporarily unavailable" });
+        return res.status(503).json({ error: "payment_unavailable", ...notPaid("SERVICE_DOWN") });
       }
 
       // 10. Call AzamPay; retry once on 401
@@ -238,7 +239,7 @@ const azamBankMobileNumber = normalizedBankMobile.replace(/^\+/, "");
 
       if (!apiRes.ok) {
         console.error(`[AzamPay/Bank] Checkout HTTP ${apiRes.status} for invoice ${invoice.id} — body: ${apiRes.body.slice(0, 500)}`);
-        return res.status(502).json({ error: "payment_failed", message: "Bank payment could not be initiated — please try again" });
+        return res.status(502).json({ error: "payment_failed", ...notPaid("OTHER") });
       }
 
       let azampayData: any;
@@ -265,12 +266,12 @@ const azamBankMobileNumber = normalizedBankMobile.replace(/^\+/, "");
 
             return res.status(502).json({
               error: "payment_failed",
-              message: azampayData.message || "Bank payment could not be initiated. Please verify the bank details and try again.",
+              ...providerRefused(azampayData.message),
             });
           }
         } catch {
           console.error(`[AzamPay/Bank] Non-JSON response HTTP ${apiRes.status} — body: ${apiRes.body.slice(0, 500) || "(empty)"}`);
-          return res.status(502).json({ error: "payment_failed", message: "Unexpected response from payment provider" });
+          return res.status(502).json({ error: "payment_failed", ...notPaid("OTHER") });
         }
 
       // 11. Update invoice

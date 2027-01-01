@@ -3,7 +3,8 @@
 // Footer newsletter, double opt-in:
 //   POST /api/public/newsletter              { email }  -> sends a confirmation email
 //   GET  /api/public/newsletter/confirm?token=...       -> redirects to /newsletter?status=...
-//   GET  /api/public/newsletter/unsubscribe?token=...   -> redirects to /newsletter?status=...
+//   GET  /api/public/newsletter/unsubscribe?token=...   -> redirects to the page with the button
+//   POST /api/public/newsletter/unsubscribe?token=...   -> leaves the list
 //
 // The POST answers the same way whether the address is new, pending or already
 // subscribed, so the endpoint cannot be used to find out who is on the list.
@@ -11,15 +12,12 @@
 import { Router, type RequestHandler } from "express";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@nolsaf/prisma";
-import { limitNewsletterSubscribe } from "../middleware/rateLimit.js";
-import { sendMail } from "../lib/mailer.js";
-import { proButton, proEmail } from "../lib/emailBase.js";
+import { limitMessageStop, limitNewsletterSubscribe } from "../middleware/rateLimit.js";
+import { newsletterOrigin, sendConfirmation } from "../lib/newsletterMail.js";
 import {
-  CONFIRM_TOKEN_TTL_MS,
   NEWSLETTER_STATUS,
   hashToken,
   isWellFormedToken,
-  newToken,
   normaliseNewsletterEmail,
   shouldSendConfirmation,
 } from "../lib/newsletter.js";
@@ -27,13 +25,8 @@ import {
 const router = Router();
 const db = prisma as any;
 
-function webOrigin(): string {
-  const raw = process.env.FRONTEND_URL || process.env.WEB_ORIGIN || process.env.APP_ORIGIN || "https://www.nolsaf.com";
-  return String(raw).split(",")[0].trim().replace(/\/+$/, "");
-}
-
-function statusPage(status: "confirmed" | "unsubscribed" | "invalid" | "unavailable"): string {
-  return `${webOrigin()}/newsletter?status=${status}`;
+function statusPage(status: "confirmed" | "unsubscribed" | "invalid" | "unavailable" | "leave"): string {
+  return `${newsletterOrigin()}/newsletter?status=${status}`;
 }
 
 /** The table ships in a separate migration; answer politely until it exists. */
@@ -58,39 +51,8 @@ const subscribe: RequestHandler = async (req, res) => {
       return res.json({ ok: true, message: ACCEPTED_MESSAGE });
     }
 
-    const token = newToken();
-    const tokenFields = {
-      confirmTokenHash: hashToken(token),
-      confirmTokenExpiresAt: new Date(now.getTime() + CONFIRM_TOKEN_TTL_MS),
-      lastConfirmationSentAt: now,
-    };
-
-    if (existing) {
-      // Re-signup after unsubscribing goes back to PENDING until confirmed again.
-      await db.newsletterSubscriber.update({
-        where: { id: existing.id },
-        data: { ...tokenFields, status: NEWSLETTER_STATUS.PENDING },
-      });
-    } else {
-      await db.newsletterSubscriber.create({
-        data: { email, source: "footer", unsubscribeToken: newToken(), ...tokenFields },
-      });
-    }
-
-    // The web app proxies /api/* to this API, so links stay on the nolsaf.com domain.
-    const confirmUrl = `${webOrigin()}/api/public/newsletter/confirm?token=${token}`;
-    const html = proEmail(
-      "Confirm your NoLSAF updates",
-      `<p style="margin:0 0 16px;">Someone, hopefully you, asked to receive NoLSAF travel updates at this address: new stays, destinations and features, about once a month.</p>
-       <p style="margin:0 0 22px;">Confirm to start receiving them. The link is valid for 48 hours.</p>
-       ${proButton(confirmUrl, "Confirm my email")}
-       <p style="margin:22px 0 0;font-size:13px;color:#6b7280;">Didn't ask for this? Ignore this email and you won't hear from us.</p>`
-    );
-    try {
-      await sendMail(email, "Confirm your NoLSAF updates", html, undefined, { sensitiveContent: true });
-    } catch (mailError) {
-      // The signup is saved; the visitor can request a new link after the resend gap.
-      console.error("newsletter.confirmation.send_failed", mailError);
+    if (!(await sendConfirmation(email, existing?.id ?? null, now))) {
+      return res.status(503).json({ ok: false, message: "We could not send the confirmation email. Please try again in a few minutes." });
     }
 
     return res.json({ ok: true, message: ACCEPTED_MESSAGE });
@@ -109,8 +71,11 @@ const confirm: RequestHandler = async (req, res) => {
   try {
     const subscriber = await db.newsletterSubscriber.findUnique({
       where: { confirmTokenHash: hashToken(token) },
-      select: { id: true, confirmTokenExpiresAt: true },
+      select: { id: true, status: true, confirmTokenExpiresAt: true },
     });
+    // Mail programs open links to check them, so the person is often the second to
+    // open it. The link keeps saying "confirmed"; leaving the list clears it.
+    if (subscriber?.status === NEWSLETTER_STATUS.SUBSCRIBED) return res.redirect(302, statusPage("confirmed"));
     if (!subscriber || !subscriber.confirmTokenExpiresAt || subscriber.confirmTokenExpiresAt.getTime() < Date.now()) {
       return res.redirect(302, statusPage("invalid"));
     }
@@ -120,9 +85,6 @@ const confirm: RequestHandler = async (req, res) => {
         status: NEWSLETTER_STATUS.SUBSCRIBED,
         confirmedAt: new Date(),
         unsubscribedAt: null,
-        // Single use.
-        confirmTokenHash: null,
-        confirmTokenExpiresAt: null,
       },
     });
     return res.redirect(302, statusPage("confirmed"));
@@ -133,24 +95,31 @@ const confirm: RequestHandler = async (req, res) => {
   }
 };
 
+/** Opening the link only shows the button, or a mail program checking links would unsubscribe people. */
+const unsubscribePage: RequestHandler = (req, res) => {
+  const token = req.query.token;
+  return res.redirect(302, isWellFormedToken(token) ? `${statusPage("leave")}&token=${token}` : statusPage("invalid"));
+};
+
+/** The button, and the one-click unsubscribe of mail programs, which post to the same link. */
 const unsubscribe: RequestHandler = async (req, res) => {
   const token = req.query.token;
-  if (!isWellFormedToken(token)) return res.redirect(302, statusPage("invalid"));
+  if (!isWellFormedToken(token)) return res.status(404).json({ ok: false });
   try {
     const result = await db.newsletterSubscriber.updateMany({
       where: { unsubscribeToken: token },
       data: { status: NEWSLETTER_STATUS.UNSUBSCRIBED, unsubscribedAt: new Date(), confirmTokenHash: null, confirmTokenExpiresAt: null },
     });
-    return res.redirect(302, statusPage(result.count > 0 ? "unsubscribed" : "invalid"));
+    return result.count > 0 ? res.json({ ok: true }) : res.status(404).json({ ok: false });
   } catch (error) {
-    if (isMissingTable(error)) return res.redirect(302, statusPage("unavailable"));
     console.error("newsletter.unsubscribe.failed", error);
-    return res.redirect(302, statusPage("invalid"));
+    return res.status(503).json({ ok: false });
   }
 };
 
 router.post("/", limitNewsletterSubscribe, subscribe);
 router.get("/confirm", confirm);
-router.get("/unsubscribe", unsubscribe);
+router.get("/unsubscribe", unsubscribePage);
+router.post("/unsubscribe", limitMessageStop, unsubscribe);
 
 export default router;

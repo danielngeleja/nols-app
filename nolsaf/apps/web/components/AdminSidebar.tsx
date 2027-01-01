@@ -152,6 +152,7 @@ const userDetails: Item[] = [
 
 const managementDetails: Item[] = [
   { href: "/admin/management", label: "Dashboard", Icon: LayoutDashboard },
+  { href: "/admin/management/online", label: "Online now", Icon: Eye },
   { href: "/admin/lifecycle-health", label: "Lifecycle Health", Icon: Activity },
   { href: "/admin/observability", label: "Observability", Icon: Activity },
   { href: "/admin/management/reports", label: "Reports", Icon: FileText },
@@ -172,6 +173,7 @@ const managementDetails: Item[] = [
   { href: "/admin/management/settings", label: "Settings", Icon: Settings },
   { href: "/admin/management/app-distribution", label: "App Distribution", Icon: Smartphone },
   { href: "/admin/management/updates", label: "Updates", Icon: Megaphone },
+  { href: "/admin/management/broadcasts", label: "Messages to users", Icon: Megaphone },
   { href: "/admin/management/newsletter", label: "Newsletter", Icon: Send },
   { href: "/admin/management/users", label: "Users", Icon: Users },
 ];

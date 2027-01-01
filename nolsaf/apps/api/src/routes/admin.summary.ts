@@ -46,7 +46,7 @@ router.get("/", async (_req, res) => {
           const since24h = new Date(now.getTime() - 24 * 60 * 60 * 1000);
 
           // Primary definition of "online": active HTTP or Socket.IO usage seen within the window.
-          const presence = getActiveSnapshot(activeWindowMinutes * 60 * 1000);
+          const presence = await getActiveSnapshot(activeWindowMinutes * 60 * 1000);
 
           // Execute all counts in parallel for better performance
           const [activeSessionsDb, pendingApprovals, invoicesReceived, bookingsCount] = await Promise.all([
@@ -98,6 +98,7 @@ router.get("/", async (_req, res) => {
           return {
             activeSessions,
             activeSessionsByRole: presence.byRole,
+            activeVisitors: presence.visitors,
             activeSessionsWindowMinutes: activeWindowMinutes,
             pendingApprovals,
             invoicesReceived,

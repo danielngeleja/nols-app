@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, List, Loader2, Lock, RefreshCw, Search, Unplug, type LucideIcon } from "lucide-react";
 import { problemKind, problemNote, type ProblemKind } from "@/lib/pageProblem";
+import { noteAct } from "@/lib/visitSteps";
 import css from "./page-problem.module.css";
 
 type Action = { label: string; Icon: LucideIcon; href?: string; onClick?: () => unknown };
@@ -54,6 +55,7 @@ export default function PageProblem({ what, title, cause, note, kind, back, onRe
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const is = kind ?? problemKind(cause), words = problemNote(cause, note);
+  useEffect(() => { if (is !== "missing") noteAct("TROUBLE", "NOT_OPENED"); }, [is]);
 
   if (is === "missing") {
     const goBack = () => (window.history.length > 1 ? router.back() : back && router.push(back.href));

@@ -24,7 +24,7 @@ export const FONT_STACK   = "'Trebuchet MS','Segoe UI',Tahoma,sans-serif";
  * wordmark, a generic support contact, a why-you-got-this note, and copyright.
  * Action-specific contacts (e.g. bookings@) belong in the email body, not here.
  */
-function buildProFooter(): string {
+function buildProFooter(why: string): string {
   const year = new Date().getFullYear();
   return `
     <tr>
@@ -36,7 +36,7 @@ function buildProFooter(): string {
           <a href="https://nolsaf.com" style="color:#b8e0d6;text-decoration:none;">nolsaf.com</a>
         </div>
         <div style="margin-top:16px;font-size:11px;color:rgba(255,255,255,0.62);line-height:1.7;max-width:320px;margin-left:auto;margin-right:auto;">
-          You are receiving this email because you have an account or a booking with NoLSAF.
+          ${why}
         </div>
         <div style="margin-top:14px;font-size:11px;color:rgba(255,255,255,0.45);">&copy; ${year} NoLSAF. All rights reserved.</div>
       </td>
@@ -51,8 +51,9 @@ function buildProFooter(): string {
  *
  * @param headline - the big bold headline (plain text; <br> allowed)
  * @param body     - inner HTML for the email body
+ * @param why      - why the person gets it, when they may have no account (HTML)
  */
-export function proEmail(headline: string, body: string): string {
+export function proEmail(headline: string, body: string, why = "You are receiving this email because you have an account or a booking with NoLSAF."): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -90,7 +91,7 @@ export function proEmail(headline: string, body: string): string {
           </td>
         </tr>
 
-        ${buildProFooter()}
+        ${buildProFooter(why)}
 
       </table>
       <!-- /Card -->

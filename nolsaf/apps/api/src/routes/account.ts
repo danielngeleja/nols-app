@@ -3081,6 +3081,7 @@ const notificationPrefsSchema = z.object({
   bookings: z.boolean().optional(),
   promotions: z.boolean().optional(),
   referrals: z.boolean().optional(),
+  greetings: z.boolean().optional(),
 }).strict();
 
 /** GET /account/notification-preferences */
@@ -3240,7 +3241,7 @@ const exportAccountData: RequestHandler = async (req, res) => {
     ]);
     if (!user) return sendError(res, 404, "Account not found");
     // Everything else this person has done on NoLSAF, read the same way the admin customer statement reads it.
-    const [tours, groupStays, cancellations, reviews, saved, estimates, referralsJoined] = await Promise.all([
+    const [tours, groupStays, cancellations, reviews, saved, estimates, referralsJoined, pagesOpened] = await Promise.all([
       optional(db.tourBooking.findMany({ where: { customerId: userId }, orderBy: { createdAt: "desc" }, take: EXPORT_ROW_LIMIT,
         select: { id: true, title: true, destination: true, startDate: true, status: true, grossAmount: true, currency: true, createdAt: true } }), [] as any[]),
       optional(db.groupBooking.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: EXPORT_ROW_LIMIT,
@@ -3254,6 +3255,8 @@ const exportAccountData: RequestHandler = async (req, res) => {
       optional(db.tripEstimate.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: EXPORT_ROW_LIMIT,
         select: { destination: true, startDate: true, endDate: true, travelers: true, totalCost: true, currency: true, createdAt: true } }), [] as any[]),
       optional(db.user.count({ where: { referredBy: userId } }), 0),
+      // Website pages kept for 30 days from people who allowed analytics.
+      optional<any[]>(db.visitStep?.findMany({ where: { userId }, orderBy: { id: "desc" }, take: EXPORT_ROW_LIMIT, select: { step: true, subject: true, device: true, createdAt: true } }) ?? Promise.resolve([]), []),
     ]);
     const exportedAt = new Date().toISOString();
     const payload = {
@@ -3284,6 +3287,7 @@ const exportAccountData: RequestHandler = async (req, res) => {
         welcomes: karibuWelcomes.map((g: any) => ({ stay: customerBookingReference(g.bookingId), status: g.status, issuedAt: g.issuedAt, servedAt: g.servedAt,
           feedback: g.guestConfirmedReceived == null ? null : { received: g.guestConfirmedReceived, rating: g.guestFeedbackRating, note: g.guestFeedbackNote } })),
       },
+      pagesOpened,
     };
     await audit(req as AuthedRequest, "USER_DATA_EXPORT", `user:${userId}`, null, { stays: payload.stays.length, rides: payload.rides.length, tours: payload.tours.length, groupStays: payload.groupStays.length, country: grant.country, reason: grant.reason, otherReason: grant.otherReason, format: grant.format, verifiedVia: grant.sentVia });
     // Tell the owner a copy left the account, so a download they did not make never goes unnoticed. Never contains the data.

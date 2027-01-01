@@ -1,13 +1,13 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { BadgePercent, CalendarCheck, Gift, ShieldCheck } from "lucide-react"
+import { BadgePercent, CalendarCheck, Gift, PartyPopper, ShieldCheck } from "lucide-react"
 import apiClient from "@/lib/apiClient"
 import { Lead, Part, Said, Switch, Wait, Way, Ways } from "@/components/account-security/parts"
 import PageProblem from "@/components/ui/PageProblem"
 
-type Prefs = { bookings: boolean; promotions: boolean; referrals: boolean }
-type Key = "promotions" | "referrals"
+type Prefs = { bookings: boolean; promotions: boolean; referrals: boolean; greetings: boolean }
+type Key = "promotions" | "referrals" | "greetings"
 
 const unwrap = (payload: any): Prefs | null => payload?.data?.preferences ?? payload?.preferences ?? null
 
@@ -56,12 +56,13 @@ export default function AccountNotificationsPage() {
   const extra: Array<{ key: Key; Icon: typeof Gift; name: string; text: string }> = [
     { key: "promotions", Icon: BadgePercent, name: "Offers and news", text: "Seasonal prices, new places and travel ideas." },
     { key: "referrals", Icon: Gift, name: "Invites", text: "When someone joins or books with your link." },
+    { key: "greetings", Icon: PartyPopper, name: "Greetings", text: "Wishes by text on days such as New Year." },
   ]
   const on = extra.filter(({ key }) => prefs[key]).length
 
   return (
     <>
-      <Lead label="By email and text" big={on === 2 ? "Everything" : on ? "Needed, plus one extra" : "Only what you need"} says="We never give your contacts to advertisers." />
+      <Lead label="By email and text" big={on === extra.length ? "Everything" : on ? `Needed, plus ${on === 1 ? "one extra" : "two extras"}` : "Only what you need"} says="We never give your contacts to advertisers." />
       {note ? <Said {...note} /> : null}
       <Part title="Your choice" side="Saves at once">
         <Ways>

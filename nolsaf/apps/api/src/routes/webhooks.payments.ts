@@ -48,6 +48,7 @@ import {
   isPaymentAmountWithinTolerance,
   PaymentAmountMismatchError,
 } from "../lib/paymentAmount.js";
+import { refusalCode } from "../lib/payRefusal.js";
 
 const router = Router();
 
@@ -1380,6 +1381,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
             currency: webhookCurrency,
             payload: { ...(priorPayload || {}), webhookVerified: true, webhookAmount: amount, webhookCurrency, webhookAuth: auth.method },
           } : {}),
+          ...(normalizedStatus === "FAILED" ? { payload: { ...(priorPayload || {}), refusal: refusalCode(`${status} ${payload.message ?? ""}`) } } : {}),
           // Only backfill channel if it was not already recorded
           ...(existing.paymentChannel ? {} : { paymentChannel: paymentChannel ?? undefined }),
           ...(existing.phone          ? {} : { phone: phone ?? undefined }),
@@ -1581,6 +1583,7 @@ router.post("/azampay", webhookLimiter, async (req: any, res) => {
           provider:      fields.provider ?? null,
           webhookAuth:   auth.method,
           ...(normalizedStatus === "SUCCESS" ? { webhookVerified: true, webhookAmount: amount, webhookCurrency } : {}),
+          ...(normalizedStatus === "FAILED" ? { refusal: refusalCode(`${status} ${payload.message ?? ""}`) } : {}),
         },
       },
     });

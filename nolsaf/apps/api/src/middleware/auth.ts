@@ -407,7 +407,7 @@ export const maybeAuth: RequestHandler = async (req, res, next) => {
         (req as AuthedRequest).sessionId = user.sessionId;
         markPrivateNoStore(res);
         try {
-          touchActiveUser(user.id, user.role);
+          if (!user.imp) touchActiveUser(user.id, user.role, deviceContextOf(req).ua);
         } catch {}
       }
     } catch {
@@ -447,7 +447,7 @@ export const requireAuth: RequestHandler = async (req, res, next) => {
         if (denySupportWrite(req, res, user) || denySupportRead(req, res, user)) return;
         verifiedRequests.set(req, user);
         try {
-          touchActiveUser(user.id, user.role);
+          if (!user.imp) touchActiveUser(user.id, user.role, deviceContextOf(req).ua);
         } catch {}
         return next();
       }
@@ -496,7 +496,7 @@ export function requireRole(required?: Role) {
             (req as AuthedRequest).user = verified;
             (req as AuthedRequest).sessionId = verified.sessionId;
             try {
-              touchActiveUser(verified.id, verified.role);
+              if (!verified.imp) touchActiveUser(verified.id, verified.role, deviceContextOf(req).ua);
             } catch {}
           } else {
             // token verified but user not found/suspended etc
